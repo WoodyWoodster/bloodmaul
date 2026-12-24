@@ -3,9 +3,10 @@ import { wake } from './blood.js';
 import { makeRenderer } from './gl.js';
 import { makeSound } from './sound.js';
 import { WASM } from './wasm.js';
+import { makeOnline } from './online.js';
 import { $, show, text, make, store, calm, tune, move, cascade, slide, roll, grab } from './ui.js';
 
-const MAUL = 0, WAR = 1, BATH = 2, DEMO = 3, NONE = 99, OUT = 999;
+const MAUL = 0, WAR = 1, BATH = 2, DEMO = 3, TOGETHER = 4, VERSUS = 5, NONE = 99, OUT = 999;
 const TINT = ['#d4213d', '#e4d3a8', '#f2bb35', '#67bfe6', '#ff8226', '#9a56f5'], BEATS = e => (e + 1) % 6, FEARS = e => (e + 5) % 6;
 const HARD = [['Very easy', 100], ['Easy', 40], ['Normal', 20], ['Hard', 10], ['Perfection', 1]];
 const WHY = ['', 'That spot is taken', 'Not enough gold', 'Element not unlocked', 'That would seal the maze', 'A creep is in the way'];
@@ -20,17 +21,18 @@ const boot = async saved => {
   const pics = {}, pic = (k, l = 1) => pics[k + '.' + l] ??= (() => { const p = blood.portrait(k, l); return gfx.portrait(p.inst, p.runs, k >= 100 ? [1, 0.8, 0.5, 1.2, 1.05, 0.8, 0.55, 0.95, 2.4][k - 100] : [1, 1.2, 1.62, 1.72][cat.towers[k].role] + (k > 23 ? 0.3 : 0), 168); })();
 
   let h = 0n, mode = DEMO, seed = 1, hard = store.get('hard') ?? 2, hud = new Float32Array(64), speed = 1, sheet = null, tab = 'build', me = 0, looking = 0;
-  let stainAt = -9, ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0];
+  let stainAt = -9, ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0], party = null, table = new Float32Array(80);
+  const fights = () => mode === WAR || mode === VERSUS, solo = () => !party, nameOf = s => party ? (s === me ? 'You' : party.names[s]) : s === me ? 'You' : 'Rival';
 
-  const open = (m, s, hd, run) => {
-    if (h) e.bm_close(h); mode = m; seed = s; hard = hd; h = run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = 0;
+  const open = (m, s, hd, run, team) => {
+    if (h) e.bm_close(h); mode = m; seed = s; hard = hd; party = team ?? null; h = team ? blood.party(m, s, hd, team.seat, team.joining, team.seats) : run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = team?.seat ?? 0;
     ghost = NONE; picked = OUT; cell = -1; acc = 0; hurt = 0; speed = 1; tab = 'build'; shopKey = selKey = ''; overSeen = 0; stainAt = -9; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; doneSeen = hud[20];
-    const play = m !== DEMO; for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR); show($('tabs'), m === WAR); show($('speed'), m !== BATH); closeSheet(); text($('speed'), '1x');
+    const play = m !== DEMO; for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR || !!team); $('fields').replaceChildren(); show($('tabs'), fights()); show($('speed'), m !== BATH && !team); show($('chatB'), !!team); $('chatB').classList.remove('new'); $('menu').setAttribute('aria-label', team ? 'Menu' : 'Pause'); $('menu').classList.toggle('lines', !!team); closeSheet(); text($('speed'), '1x');
     if (m === BATH) command(9, 10, 0); layout();
     if (play) { move($('top'), { transform: 'translateY(0)', opacity: 1 }, 'settle', { from: { transform: 'translateY(-60px)', opacity: 0 } }); move($('dock'), { transform: 'translateY(0)', opacity: 1 }, 'settle', { from: { transform: 'translateY(170px)', opacity: 0 } }); } else titleScreen(true);
   };
-  const command = (op, a = 0, c = 0) => e.bm_command(h, op, a, c);
-  const nope = r => { toast(WHY[r]); sound.play(26); };
+  const command = (op, a = 0, c = 0) => party ? e.bm_say(h, op, a, c) : e.bm_command(h, op, a, c);
+  const nope = r => { if (!WHY[r]) return; toast(WHY[r]); sound.play(26); };
   const toast = s => {
     const box = $('toast'), el = make('div', { textContent: s }); for (const o of box.children) move(o, { transform: 'translateY(-14px) scale(.94)', opacity: 0 }, 'quick', { done: () => o.remove() });
     box.append(el); move(el, { transform: 'translateY(0) scale(1)', opacity: 1 }, 'snap', { from: { transform: 'translateY(-22px) scale(.9)', opacity: 0 } });
@@ -64,27 +66,28 @@ const boot = async saved => {
   };
   const fresh = () => (Math.random() * 1e9) >>> 0;
   $('resume').onclick = () => { sound.start(); const run = store.get('run'); if (!run) return; text($('waitS'), 'Loading'); show($('wait'), true); setTimeout(() => { open(MAUL, run.seed, run.hard, run); show($('wait'), false); pause(); }, 60); };
+  $('online').onclick = () => { sound.start(); sound.play(40); online.open(); };
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { sound.start(); sound.play(15); open(+b.dataset.mode, fresh(), hard); });
 
   // ── Sheets ──
   const card = (name, ...kids) => {
-    const was = sheet; sheet = name; if (!was) sound.play(41); const c = $('card'); c.replaceChildren(make('div', { class: 'grab' }), ...kids.filter(Boolean)); show($('sheet'), true); c.scrollTop = 0;
+    const was = sheet; sheet = name; $('card').classList.remove('tall'); if (!was) sound.play(41); const c = $('card'); c.replaceChildren(make('div', { class: 'grab' }), ...kids.filter(Boolean)); show($('sheet'), true); c.scrollTop = 0;
     if (was) return; move($('veil'), { opacity: 0.6 }, 'settle', { from: { opacity: 0 } }); move(c, { transform: 'translateY(0)' }, 'settle', { from: { transform: `translateY(${c.offsetHeight + 40}px)` } }); cascade(c.querySelectorAll('.els>*,.modes>*,dl'), 24, 30);
-    if (name === 'pause') grabSheet(c);
+    if (name === 'pause' || name === 'chat') grabSheet(c);
   };
-  const closeSheet = () => { if (!sheet) { show($('sheet'), false); return; } sheet = null; sound.play(42); const c = $('card'); move($('veil'), { opacity: 0 }, 'settle'); move(c, { transform: `translateY(${c.offsetHeight + 40}px)` }, 'settle', { done: () => { if (!sheet) show($('sheet'), false); } }); };
+  const closeSheet = () => { if (!sheet) { show($('sheet'), false); return; } sheet = null; online.closed(); sound.play(42); const c = $('card'); move($('veil'), { opacity: 0 }, 'settle'); move(c, { transform: `translateY(${c.offsetHeight + 40}px)` }, 'settle', { done: () => { if (!sheet) show($('sheet'), false); } }); };
   // The pause sheet follows a finger down and goes away if it is flung or taken far enough.
   const grabSheet = c => { const g = c.querySelector('.grab'); let y0 = null, y = 0, v = 0, t = 0; g.onpointerdown = ev => { y0 = ev.clientY; y = v = 0; t = ev.timeStamp; g.setPointerCapture(ev.pointerId); c._go?.cancel(); };
     g.onpointermove = ev => { if (y0 === null) return; const d = ev.clientY - y0, n = d < 0 ? d * 0.18 : d; v = (n - y) / Math.max(ev.timeStamp - t, 1); t = ev.timeStamp; y = n; c.style.transform = `translateY(${y}px)`; $('veil').style.opacity = 0.6 * (1 - Math.max(0, y) / c.offsetHeight); };
     g.onpointerup = g.onpointercancel = () => { if (y0 === null) return; y0 = null; if (v > 0.5 || y > c.offsetHeight * 0.35) closeSheet(); else { move(c, { transform: 'translateY(0)' }, 'snap'); move($('veil'), { opacity: 0.6 }, 'snap'); } }; };
-  $('veil').onclick = () => { if (sheet === 'pause') closeSheet(); };
+  $('veil').onclick = () => { if (sheet === 'pause' || sheet === 'chat') closeSheet(); };
   const big = (label, note, on, main) => make('button', { class: 'mode key' + (main ? ' main' : ''), onclick: on }, make('b', { textContent: label }), note ? make('small', { textContent: note }) : '');
   const choose = () => {
     const have = i => hud[11 + i], first = !hud.slice(11, 17).some(Boolean);
     const rows = cat.elems.map((el, i) => {
       const lv = have(i), duo = lv ? [] : cat.towers.map((t, k) => [t, k]).filter(([t, k]) => k > 23 && (t.a === i && have(t.b) || t.b === i && have(t.a))).map(([t]) => t.name);
       const p = make('span', { class: 'pips' }, ...[1, 2, 3].map(j => make('i', { class: j <= lv ? 'on' : '' }))); p.style.setProperty('--c', TINT[i]);
-      return make('button', { class: 'el key', disabled: lv >= 3, onclick() { sound.start(); if (command(6, i) === 0) { sound.play(21); closeSheet(); if (hud[3] > 0 && !store.get('infuse')) { store.set('infuse', 1); toast('Build over old towers. Their price counts.'); } shopKey = ''; refresh(); if (hud[10] > 0) choose(); } } },
+      return make('button', { class: 'el key', disabled: lv >= 3, onclick() { sound.start(); if (command(6, i) === 0) { choose.t = performance.now(); sound.play(21); closeSheet(); if (hud[3] > 0 && !store.get('infuse')) { store.set('infuse', 1); toast('Build over old towers. Their price counts.'); } shopKey = ''; refresh(); if (hud[10] > 0 && !party) choose(); } } },
         make('span', { class: 'quad' }, ...[0, 1, 2, 3].map(r => make('img', { src: pic(i * 4 + r), alt: '' }))),
         make('span', {}, make('b', { textContent: el.name }), make('small', { textContent: lv === 1 ? `Level 2, and ${cat.towers[i * 4 + 3].name}` : lv ? 'Level 3' : el.text }), make('small', { textContent: `Beats ${cat.elems[BEATS(i)].name}` }), duo.length ? make('small', { class: 'duo', textContent: '+ ' + duo.join(', ') }) : ''), first ? '' : p);
     });
@@ -92,10 +95,11 @@ const boot = async saved => {
   };
   const pause = () => {
     save(); const flip = (k, label) => big(`${label} ${sound[k] ? 'on' : 'off'}`, '', ev => { sound.start(); sound[k] = !sound[k]; store.set(k === 'on' ? 'sound' : k, sound[k]); ev.currentTarget.firstChild.textContent = `${label} ${sound[k] ? 'on' : 'off'}`; });
-    card('pause', make('h2', { textContent: 'Paused' }), make('div', { class: 'modes' }, big('Resume', '', closeSheet, true), make('div', { class: 'two' }, flip('on', 'Sound'), flip('music', 'Music')),
-      make('claude-share', { style: 'justify-self:center' }), big('Leave to title', mode === MAUL ? 'Saved' : '', () => { save(); open(DEMO, fresh(), hard); })));
+    card('pause', make('h2', { textContent: party ? 'Menu' : 'Paused' }), make('div', { class: 'modes' }, big('Resume', '', closeSheet, true), make('div', { class: 'two' }, flip('on', 'Sound'), flip('music', 'Music')),
+      make('claude-share', { style: 'justify-self:center' }), big(party ? 'Leave match' : 'Leave to title', mode === MAUL ? 'Saved' : '', () => { save(); if (party) online.leave(); open(DEMO, fresh(), hard); })));
   };
   const finish = () => {
+    if (party) { finishParty(); return; }
     const won = hud[1] === 1, lv = hud[3]; if (mode === MAUL) { store.set('run', null); const best = store.get('best') ?? {}; if (lv > (best[hard] ?? 0)) { best[hard] = lv; store.set('best', best); } }
     const best = (store.get('best') ?? {})[hard];
     card('over', make('h2', { textContent: won ? (mode === WAR ? 'Their Heart stopped' : 'The Heart still beats') : 'The Heart has stopped' }),
@@ -103,6 +107,39 @@ const boot = async saved => {
       make('dl', {}, ...[['Killed', hud[9]], ['Leaked', hud[22]], mode === MAUL && best ? ['Best level', best] : null].filter(Boolean).flatMap(([a, b]) => [make('dt', { textContent: a }), make('dd', { textContent: b.toLocaleString() })])),
       make('div', { class: 'modes' }, won && mode === MAUL ? big('Keep going', 'Endless levels', () => { command(8); overSeen = 0; closeSheet(); }, true) : '', big('Play again', '', () => open(mode, fresh(), hard), !(won && mode === MAUL)), big('Title', '', () => open(DEMO, fresh(), hard))));
   };
+
+  const finishParty = () => {
+    const won = hud[1] === 1, rows = party.names.map((n, s) => [s, table[16 + s * 8 + 6], table[16 + s * 8 + 7]]);
+    card('over', make('h2', { textContent: won ? 'Victory' : 'Defeat' }), make('p', { textContent: mode === TOGETHER ? `Level ${hud[3]}, ${HARD[hard][0]}` : `Level ${hud[3]}` }),
+      make('dl', { class: 'three' }, make('dt', { textContent: '' }), make('dd', { textContent: 'Killed' }), make('dd', { textContent: 'Leaked' }), ...rows.flatMap(([s, k, l]) => [make('dt', { textContent: nameOf(s) }), make('dd', { textContent: k.toLocaleString() }), make('dd', { textContent: String(l) })])),
+      make('div', { class: 'modes' }, big('Lobby', '', () => { const o = online; open(DEMO, fresh(), hard); o.after(); }, true), big('Title', '', () => { online.leave(); open(DEMO, fresh(), hard); })));
+  };
+
+  // ── Playing with others ──
+  const startParty = cfg => { sound.start(); open(cfg.mode, cfg.seed, cfg.hard, null, { ...cfg, heard: new Map(), beat: 0, sent: 0, look: 0, from: performance.now(), hold: '' }); };
+  const online = makeOnline({ sound, toast: s => toast(s), card: (...a) => card(...a), closeSheet: () => closeSheet(), start: startParty,
+    resume: back => { const b = $('rejoin'); show(b, true); b.onclick = () => { sound.start(); show(b, false); back(); }; },
+    onChat: (where, l) => { if (where !== 'game' || !party) return; sound.play(24); if (sheet === 'chat') chat(); else { toast(`${l.n}: ${l.m}`); $('chatB').classList.add('new'); } } });
+  const chat = () => {
+    const box = make('input', { placeholder: 'Message', maxLength: 120, autocomplete: 'off', enterKeyHint: 'send' }), f = make('form', { class: 'sayer' }, box, make('button', { class: 'key', type: 'submit', textContent: 'Send' })), was = document.activeElement?.closest?.('.sayer'), draft = was?.firstChild.value ?? '';
+    f.onsubmit = ev => { ev.preventDefault(); if (box.value.trim()) { online.say(box.value); box.value = ''; closeSheet(); } }; box.setAttribute('aria-label', 'Message'); $('chatB').classList.remove('new');
+    card('chat', make('h2', { textContent: 'Chat' }), make('div', { class: 'log short' }, ...online.talk.slice(-30).map(l => l.n ? make('p', { class: l.mine ? 'mine' : '' }, make('b', { textContent: l.n }), ' ' + l.m) : make('p', { class: 'note', textContent: l.m }))), f); const log = $('card').querySelector('.log'); log.scrollTop = 1e6; box.value = draft; if (was) box.focus();
+  };
+  $('chatB').onclick = () => { sound.start(); chat(); };
+  // One beat of a shared match: read what has come, let time pass, say what is new.
+  const playParty = dt => {
+    const p = party, now = performance.now(), peers = p.room.peers();
+    for (const q of peers) { if (q.sameTab || p.heard.get(q.peer) === q.presence.q || q.presence.q == null) continue; p.heard.set(q.peer, q.presence.q); const s = p.keys.indexOf(q.presence.k); if (s >= 0 && s !== p.seat) blood.hear(h, [q.presence.p0, q.presence.p1, q.presence.p2].filter(x => typeof x === 'string').join('')); }
+    if (now - p.look > 300) { p.look = now; p.keys.forEach((k, s) => { if (!k || s === p.seat) return; const here = peers.some(q => !q.sameTab && q.presence.k === k && (q.presence.q != null || now - p.from < 9000)); e.bm_seen(h, s, here ? 1 : 0); }); }
+    e.bm_pass(h, Math.min(dt, 1.6)); table = blood.table(h);
+    if (now - p.sent > 32) { p.sent = now; const d = blood.pack(h), cut = i => d.slice(i * 1000, i * 1000 + 1000) || null; p.room.presence({ q: ++p.beat, p0: cut(0), p1: cut(1), p2: cut(2) }); }
+    // Out of step: take the match again from the host's log.
+    if (table[5]) { const keep = { ...p, joining: 1 }; open(mode, seed, hard, null, keep); }
+    if (p.joining && !table[3]) { p.joining = 0; }
+    const late = table[3] ? `Joining, ${Math.round(table[4] * 100)}%` : table[2] > 1 ? 'Waiting for ' + p.names.filter((_, s) => table[1] >> s & 1).join(', ') : ''; if (late !== p.hold) { p.hold = late; text($('holdS'), late); show($('hold'), !!late); }
+    if (table[3] && now - p.from > 15000 && table[4] === 0) { toast('That match is over'); online.leave(); open(DEMO, fresh(), hard); }
+  };
+  setInterval(() => { if (party && document.hidden) playParty(Math.min((performance.now() - last) / 1000, 1.6)), last = performance.now(); }, 250);
 
   // ── Dock ──
   const cap = k => { const t = cat.towers[k], a = hud[11 + t.a]; if (t.b < 6) return Math.min(a, hud[11 + t.b]); return !a ? 0 : t.role === 0 ? 1 : t.role === 1 ? 3 : t.role === 3 && a < 2 ? 0 : a; };
@@ -115,7 +152,7 @@ const boot = async saved => {
     const shut = () => cap(k) === 0, no = () => toast(`${t.name} needs ${cat.elems[t.a].name} at level 2`);
     b.onclick = () => { if (performance.now() - (b._dragged ?? -999) < 250) return; sound.start(); sound.play(40); if (shut()) { no(); return; } arm(ghost === k ? NONE : k); if (ghost === k && !told[k]) { told[k] = 1; toast(t.text ?? cap1(traits(t)) + '.'); } };
     // Pull a tower straight up out of the tray and drop it on the field.
-    grab(b, { start() { if (shut() || looking !== me) return false; sound.start(); arm(k); carried = b; b.classList.add('away'); move($('tray'), { transform: 'translateY(58%)' }, 'settle'); return true; }, drag(ev) { aim(ev.clientX, ev.clientY - 62); },
+    grab(b, { start() { if (shut() || looking !== me || hud[46]) return false; sound.start(); arm(k); carried = b; b.classList.add('away'); move($('tray'), { transform: 'translateY(58%)' }, 'settle'); return true; }, drag(ev) { aim(ev.clientX, ev.clientY - 62); },
       drop(ev, lost) { carried = null; b.classList.remove('away'); move($('tray'), { transform: 'translateY(0)' }, 'snap'); if (!lost && cell >= 0) place(cell); arm(NONE); } });
     b._cost = cost; return b;
   };
@@ -125,7 +162,7 @@ const boot = async saved => {
     for (const k of list) { const t = cat.towers[k], b = tiles.get(k), shut = cap(k) === 0, s = (shut ? 1 : 0) + (hud[5] < t.cost ? 2 : 0) + (k === ghost ? 4 : 0); if (b._s === s) continue; b._s = s; b.classList.toggle('poor', s % 4 > 0); b.classList.toggle('on', s > 3); text(b._cost, shut ? cat.elems[t.a].name + ' 2' : String(t.cost)); b.setAttribute('aria-label', `${t.name}, ${shut ? 'locked' : t.cost + ' gold'}. ${t.text ?? traits(t)}`); }
   };
   const drawSends = () => { const row = $('sends');
-    if (!row.firstChild) row.append(...cat.sends.map((s, i) => make('button', { class: 'tile key', onclick() { const r = command(7, i); r ? nope(2) : (sound.play(40), toast(`Sent. +${s.income} income`)); } }, make('img', { src: pic(100 + s.kind), alt: '', draggable: false }), make('b', { textContent: `${s.count} ${cat.creeps[s.kind]}` }), make('span', { textContent: s.cost }))));
+    if (!row.firstChild) row.append(...cat.sends.map((s, i) => make('button', { class: 'tile key', onclick() { const r = command(7, i | (party && looking !== me ? looking + 1 << 4 : 0)); r ? nope(2) : (sound.play(40), toast(`Sent to ${nameOf(party && looking !== me ? looking : mode === WAR ? 1 : table[9] - 1)}, +${s.income} income`)); } }, make('img', { src: pic(100 + s.kind), alt: '', draggable: false }), make('b', { textContent: `${s.count} ${cat.creeps[s.kind]}` }), make('span', { textContent: s.cost }))));
     cat.sends.forEach((s, i) => row.children[i].classList.toggle('poor', hud[5] < s.cost)); };
   const drawSel = () => {
     const k = hud[33], t = cat.towers[k], lv = hud[34], up = hud[38], key = [picked, k, lv, hud[5] >= up, hud[39], hud[40], hud[41], hud[42].toFixed(1), hud[43]].join(); if (key === selKey) return; selKey = key;
@@ -133,14 +170,16 @@ const boot = async saved => {
     el.replaceChildren(make('img', { src: pic(k, lv), alt: '' }), make('div', {}, make('h2', { textContent: t.name }), make('p', { textContent: stat }), wall ? '' : make('p', { textContent: t.text ?? cap1(traits(t)) + '.' })), close,
       make('div', { class: 'acts' }, wall ? '' : make('button', { class: 'act main key', disabled: !up || locked, onclick() { const r = command(2, 0, picked); if (r) nope(r); }, textContent: !up ? 'Fully raised' : locked ? (t.b < 6 ? 'Raise both elements' : `Needs more ${cat.elems[t.a].name}`) : `Upgrade for ${Math.round(up)}` }), wall ? '' : make('button', { class: 'act key', onclick() { command(4, (hud[40] + 1) % 3, picked); }, textContent: ['First', 'Toughest', 'Closest'][hud[40]] }), make('button', { class: 'act key', onclick() { if (command(3, 0, picked) === 0) { picked = OUT; } }, textContent: `Sell for ${Math.round(hud[39])}` })));
   };
+  // Looking at a teammate's field: help them out.
+  const drawAlly = () => { const k = looking + ':' + (hud[5] >= 50) + (hud[5] >= 200), el = $('ally'); if (el._k === k) return; el._k = k; const give = n => make('button', { class: 'act key', disabled: hud[5] < n, textContent: `Give ${n} gold`, onclick() { if (!command(12, n / 10, looking)) { sound.play(23); toast(`Gave ${nameOf(looking)} ${n} gold`); } } }); el.replaceChildren(make('h2', { textContent: nameOf(looking) }), make('div', { class: 'acts' }, give(50), give(200)), make('button', { class: 'act key', textContent: 'Back to your field', onclick() { lookAt(me); } })); };
   // One panel at a time in the tray; the new one comes from the side it belongs to.
-  let panel = 'shop'; const ORDER = ['shop', 'sends', 'sel'];
+  let panel = 'shop'; const ORDER = ['shop', 'sends', 'ally', 'sel'];
   const flipTo = p => { if (p === panel) return; const from = $(panel), to = $(p), up = p === 'sel' || panel === 'sel', dir = ORDER.indexOf(p) > ORDER.indexOf(panel) ? 1 : -1, off = d => up ? `translateY(${d * 26}px) scale(.97)` : `translateX(${d * 60}px)`; panel = p;
     show(to, true); move(to, { transform: 'translate(0,0)', opacity: 1 }, 'settle', { from: { transform: off(dir), opacity: 0 } }); move(from, { transform: off(-dir), opacity: 0 }, 'quick', { done: () => { if (panel !== from.id) show(from, false); } }); };
   const arm = k => { ghost = k; picked = OUT; cell = -1; if (k === NONE) e.bm_ghost(h, me, NONE, OUT); if (k !== NONE && looking !== me) lookAt(me); refresh(); };
   const lookAt = s => { looking = s; stainAt = -9; refresh(); };
   const place = c => { const r = command(1, ghost, c); if (r) nope(r); else navigator.vibrate?.(8); return r; };
-  $('tabs').onclick = ev => { const t = ev.target.dataset.t; if (!t) return; tab = t; arm(NONE); sound.play(40); };
+  $('tabs').onclick = ev => { const t = ev.target.dataset.t; if (!t) return; tab = t; if (looking !== me && t === 'build') lookAt(me); arm(NONE); sound.play(40); };
   $('speed').onclick = () => { speed = speed % 3 + 1; text($('speed'), speed + 'x'); };
   $('menu').onclick = () => { sound.start(); pause(); };
   $('call').onclick = () => { sound.start(); if (mode === BATH) { command(9, 10, 0); return; } if (command(5)) toast('Still spawning'); };
@@ -151,24 +190,27 @@ const boot = async saved => {
     roll($('livesN'), mode === BATH ? '∞' : String(Math.max(0, hud[4]))); if (hud[4] < lastLives) { hurt = 1; const l = $('lives'); l.animate(calm.matches ? [{ background: '#b3122a' }, {}] : [{ background: '#b3122a', transform: 'scale(1.16)' }, { transform: 'scale(.97)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 480, easing: 'ease-out' }); navigator.vibrate?.(30); } lastLives = hud[4];
     roll($('gold'), mode === BATH ? '∞' : Math.floor(hud[5]).toLocaleString('en-US'));
     const lv = hud[3], next = blood.wave(seed, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = `${next.count} ${next.count === 1 ? (lv + 1 === 30 ? 'Red Duke' : 'Colossus') : cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
+    if (!party) table = blood.table(h);
     if (mode === BATH) { text($('lvlN'), `${hud[8].toLocaleString()} creeps`); text($('lvlS'), `${hud[9].toLocaleString()} killed`); call.disabled = false; label(call, '1,000 more', ''); }
     else {
-      text($('lvlN'), lv < 1 ? (mode === WAR ? 'Before level 1' : 'Level 1 of 30') : lv > 30 || hud[28] || mode === WAR ? `Level ${lv}` : `Level ${lv} of 30`);
+      text($('lvlN'), lv < 1 ? (party ? 'Level 1' : fights() ? 'Build your maze' : 'Level 1 of 30') : lv > 30 || hud[28] || fights() ? `Level ${lv}` : party ? `Level ${lv}` : `Level ${lv} of 30`);
       const cur = blood.wave(seed, Math.max(lv, 1)), weak = cur.elem < 6 ? `, weak to ${cat.elems[FEARS(cur.elem)].name}` : '';
-      text($('lvlS'), mode === WAR ? `+${Math.round(hud[6])} gold in ${Math.ceil(hud[18])} s` : hud[8] > 0 || hud[17] > 0 ? `${hud[8]} left${weak}` : lv < 1 ? 'Build your maze' : 'Clear');
-      const early = Math.floor(Math.max(0, hud[7]) * 0.6), busy = mode === WAR || hud[17] > 0;
-      call.disabled = busy; label(call, mode === WAR ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : lv < 1 ? 'Start level 1' : hud[7] > 0 ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : busy ? `Level ${lv + 1} is next` : `Call level ${lv + 1} early`, desc + (early && !busy && lv > 0 ? `, +${early} gold` : ''));
+      text($('lvlS'), fights() ? `+${Math.round(hud[6])} gold in ${Math.ceil(hud[18])} s` : hud[8] > 0 || hud[17] > 0 ? `${hud[8]} left${weak}` : lv < 1 ? (party ? `${hud[4]} lives, shared` : 'Build your maze') : 'Clear');
+      const early = Math.floor(Math.max(0, hud[7]) * 0.6), asked = !!party && !!table[16 + me * 8 + 4], waits = party ? party.names.filter((_, s) => !table[16 + s * 8 + 4] && !table[16 + s * 8 + 1] && !table[16 + s * 8 + 2]).length : 0, spawn = hud[17] > 0, busy = fights() && !(mode === VERSUS && lv < 1) || spawn;
+      call.disabled = busy || asked; label(call, asked && waits ? `Waiting for ${waits}` : mode === VERSUS && lv < 1 && !asked ? 'Ready' : fights() ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : lv < 1 ? (party && waits > 1 ? 'Ready for level 1' : 'Start level 1') : hud[7] > 0 ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : busy ? `Level ${lv + 1} is next` : `Call level ${lv + 1} early`, desc + (early && !busy && lv > 0 ? `, +${early} gold` : ''));
     }
-    if (mode === WAR) drawFields();
+    if (mode === WAR || party) drawFields();
+    const gone = !!table[16 + me * 8 + 2] || !!table[16 + me * 8 + 1] && !!party, ally = looking !== me && !(fights() && table[16 + looking * 8 + 5] !== table[16 + me * 8 + 5]) && !!party; hud[46] = gone ? 1 : 0; if (gone && ghost !== NONE) arm(NONE);
     if (picked !== OUT && !hud[32]) picked = OUT; const sel = picked !== OUT;
-    if (mode === WAR) { for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.t === tab); slide($('tabs').firstChild, $('tabs').querySelector('.on')); }
-    if (sel) drawSel(); else { selKey = ''; tab === 'send' ? drawSends() : drawShop(); } flipTo(sel ? 'sel' : tab === 'send' ? 'sends' : 'shop');
+    if (fights()) { for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.t === (looking !== me ? 'send' : tab)); slide($('tabs').firstChild, $('tabs').querySelector('.on')); }
+    const foeField = looking !== me && fights() && !ally, sends = tab === 'send' || foeField; if (ally) drawAlly(); else if (sel) drawSel(); else { selKey = ''; sends ? drawSends() : drawShop(); } flipTo(ally ? 'ally' : sel ? 'sel' : sends ? 'sends' : 'shop');
     if (hud[20] > doneSeen) { doneSeen = hud[20]; if (hud[19] && mode !== BATH) toast(`Level ${hud[20]} clear, +${Math.round(hud[19])} gold`); save(); }
     if (hud[1] && !overSeen) { overSeen = 1; sound.end(); setTimeout(finish, 1500); }
-    if (hud[10] > 0 && !sheet && !hud[1] && mode !== BATH) choose(); 
+    if (sheet === 'pick' && hud[10] < 1) closeSheet();
+    if (hud[10] > 0 && !sheet && !hud[1] && !hud[46] && mode !== BATH && !(party && performance.now() - (choose.t ?? 0) < 4000)) choose(); 
   };
-  const drawFields = () => { const box = $('fields'), n = 2; while (box.children.length < n) { const i = box.children.length; box.append(make('button', { class: 'key', onclick() { arm(NONE); lookAt(i); sound.play(40); } }, make('span'), make('b'))); }
-    for (let i = 0; i < n; i++) { const b = box.children[i]; b.classList.toggle('on', i === looking); text(b.children[0], i === me ? 'You' : 'Rival'); text(b.children[1], String(Math.max(0, i === me ? hud[4] : hud[23]))); } };
+  const drawFields = () => { const box = $('fields'), n = table[0]; while (box.children.length < n) { const i = box.children.length; box.append(make('button', { class: 'key', onclick() { arm(NONE); lookAt(i); sound.play(40); } }, make('i'), make('span'), make('b'))); }
+    for (let i = 0; i < n; i++) { const o = 16 + i * 8, b = box.children[i]; b.classList.toggle('on', i === looking); b.classList.toggle('out', !!table[o + 2]); b.children[0].style.background = mode === VERSUS ? ['#d4213d', '#4f9be8', '#e8b65a', '#5fb87a'][table[o + 5]] : 'none'; b.children[0].hidden = mode !== VERSUS; text(b.children[1], nameOf(i)); text(b.children[2], mode === TOGETHER ? (table[o + 3] ? String(table[o + 3]) : '') : table[o + 2] ? 'out' : String(Math.max(0, table[o]))); } };
 
   // ── Touch ──
   const fingers = new Map(); let pinched = false, moved = 0, startAt = null, was = null, wasT = 0;
@@ -197,18 +239,18 @@ const boot = async saved => {
   document.addEventListener('gesturestart', ev => ev.preventDefault());
   addEventListener('keydown', ev => {
     if (mode === DEMO || ev.metaKey || ev.ctrlKey || ev.target.tagName === 'INPUT') return; const k = ev.key.toLowerCase();
-    if (k === 'escape') { if (sheet === 'pause') closeSheet(); else if (ghost !== NONE || picked !== OUT) arm(NONE); else if (!sheet) pause(); return; }
+    if (k === 'escape') { if (sheet === 'pause' || sheet === 'chat') closeSheet(); else if (ghost !== NONE || picked !== OUT) arm(NONE); else if (!sheet) pause(); return; }
     if (sheet) return; if (k === ' ' && ev.target === document.body) { ev.preventDefault(); pause(); } if (k === 'g') $('call').click(); if (k === 'f') $('speed').click(); if (k === 'u' && picked !== OUT) command(2, 0, picked); if (k === 'x' && picked !== OUT) command(3, 0, picked);
     if (k >= '1' && k <= '9') { const list = cat.towers.map((t, i) => i).filter(i => cap(i) > 0), t = list[+k - 1]; if (t !== undefined) { tab = 'build'; arm(t); } }
   });
-  document.addEventListener('visibilitychange', () => { sound.rest(document.hidden); if (document.hidden) { save(); if (mode !== DEMO && !sheet && !hud[1]) pause(); } }); addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', () => { sound.rest(document.hidden); if (document.hidden) { save(); if (!party && mode !== DEMO && !sheet && !hud[1]) pause(); } }); addEventListener('pagehide', save);
 
   // ── The loop ──
   const ring = new Float32Array(4), spot = new Float32Array(3), DT = 1 / 60; let last = performance.now(), n = 0;
   const frame = now => { requestAnimationFrame(frame); const dt = (now - last) / 1000; last = now; judge(dt); step(Math.min(dt, 0.1)); };
   const step = dt => {
     time += dt; n++;
-    if (!sheet || mode === DEMO) {
+    if (party) playParty(dt); else if (!sheet || mode === DEMO) {
       acc += dt * (mode === DEMO ? 1 : speed); let k = Math.floor(acc / DT); acc -= k * DT; k = Math.min(k, mode === BATH ? 3 : 12);
       if (k) e.bm_step(h, k);
     }
@@ -224,8 +266,8 @@ const boot = async saved => {
   };
   const hot = window.claude?.hot; hot?.snapshot(() => { save(); return mode === MAUL && hud[3] > 0 ? { v: 3, seed, hard, tick: hud[2], log: blood.log(h) } : {}; });
   if (saved?.log && saved.v === 3) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);
-  move($('wait'), { opacity: 0 }, 'glide', { from: { opacity: 1 }, done: () => { show($('wait'), false); $('wait').style.opacity = 1; } }); requestAnimationFrame(t => { last = t; frame(t); });
-  window.bloodmaul = { gfx, sound, step, open, blood, command, get h() { return h; }, get hud() { return hud; }, arm, refresh, stop() { window.requestAnimationFrame = () => 0; }, pick: c => { picked = c; refresh(); }, choose, closeSheet, set side(v) { lookAt(v); }, pause };
+  move($('wait'), { opacity: 0 }, 'glide', { from: { opacity: 1 }, done: () => { show($('wait'), false); $('wait').style.opacity = 1; } }); requestAnimationFrame(t => { last = t; frame(t); }); if (window.claude?.use || store.get('match')) online.warm();
+  window.bloodmaul = { online, get table() { return table; }, get party() { return party; }, gfx, sound, step, open, blood, command, get h() { return h; }, get hud() { return hud; }, arm, refresh, stop() { window.requestAnimationFrame = () => 0; }, pick: c => { picked = c; refresh(); }, choose, closeSheet, set side(v) { lookAt(v); }, pause };
 };
 const go = d => boot(d).catch(err => { console.error(err); text($('waitS'), 'The game could not start: ' + err.message); show($('wait'), true); });
 window.claude?.hot?.ready ? window.claude.hot.ready(go) : go(window.claude?.hot?.data);

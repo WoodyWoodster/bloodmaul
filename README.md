@@ -4,6 +4,12 @@ A maze tower defense written in [Blood](https://github.com/anomalyco/blood) (0.0
 WebAssembly module with no imports. Models, textures and sound effects are all Blood functions. The
 one recorded thing is the soundtrack, in `sound/`.
 
+## Modes
+
+Maul (30 levels alone), War (against a bot), Bloodbath (thousands of creeps), and online for up to
+eight: Together, where what gets past you walks into the next player's maze and everyone shares one
+Heart, and Versus, where teams send creeps at each other.
+
 ## Build and play
 
     sh build.sh                            # needs blood 0.0.22, clang 16+ and wasm-ld
@@ -28,11 +34,12 @@ one recorded thing is the soundtrack, in `sound/`.
 | `src/synth.blood` | Sound effects: blows, spells, and a voice for every creature |
 | `src/fx.blood` | Droplets, lightning, bodies and the stain map |
 | `src/view.blood`, `src/atlas.blood`, `src/exports.blood` | Camera, frame layout, the list of models and the functions the page calls |
-| `web/` | The host: WebGL drawing and shaders, buttons, touch, and the conductor that cuts the soundtrack to fit the fight |
+| `web/online.js`, `web/net.js` | The channel, game list and lobby. Off claude.ai, other tabs of the same browser stand in for other players |
+| `web/` | The rest of the host: WebGL drawing and shaders, buttons, touch, and the conductor that cuts the soundtrack to fit the fight |
 
 ## Check it
 
-    blood test                             # 36 tests, one of them property-based
+    blood test                             # 37 tests, one of them property-based
     blood run --release maul.tune.main     # twelve full matches by the bot, leaks per level
     blood run --release maul.duel.main     # bot against bot in War mode
     blood run --release maul.storm.main    # sixty network matches with loss, lag and dropouts

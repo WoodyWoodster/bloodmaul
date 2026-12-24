@@ -5,21 +5,114 @@ namespace maul.web
 struct App {
     game: maul.Game
     scene: view.Scene
+    /// The link to the other players, when there are any.
+    net: Vec<maul.Link>
 }
 
 @export("bm_open")
 pub fn bm_open(mode: u32, seed: u32, hard: u32) -> u64 {
-    std.hot.box_new<App>(App { game: maul.Game.new(mode, seed.to_u64(), hard), scene: view.Scene.new() })
+    std.hot.box_new<App>(App { game: maul.Game.new(mode, seed.to_u64(), hard), scene: view.Scene.new(), net: [] })
 }
 
 /// Rebuild a match from its saved log.
 @export("bm_replay")
 pub fn bm_replay(mode: u32, seed: u32, hard: u32, tick: u32, log: [u32]) -> u64 {
-    std.hot.box_new<App>(App { game: maul.Game.replay(mode, seed.to_u64(), hard, log, tick), scene: view.Scene.new() })
+    std.hot.box_new<App>(App { game: maul.Game.replay(mode, seed.to_u64(), hard, log, tick), scene: view.Scene.new(), net: [] })
 }
 
 @export("bm_close")
 pub fn bm_close(h: u64) -> bool { std.hot.try_box_drop<App>(h) }
+
+/// Open a match shared with others. `joining` means it is already under way and its log is still
+/// to come from the host.
+@export("bm_party")
+pub fn bm_party(mode: u32, seed: u32, hard: u32, me: u32, joining: u32, seats: [u32]) -> u64 {
+    if seats.len() == 0 || seats.len() > maul.SEATS || me.to_u64() >= seats.len() { return 0 }
+    std.hot.box_new<App>(App {
+        game: maul.Game.party(mode, seed.to_u64(), hard, seats), scene: view.Scene.new(), net: [maul.Link.new(me.to_u64(), seats.len(), joining != 0)]
+    })
+}
+
+/// Let time pass in a shared match. Returns the ticks played.
+@export("bm_pass")
+pub fn bm_pass(h: u64, dt: f32) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    if a.net.len() == 0 { return 0 }
+    let n: u32 = a.net[0].pass(mut a.game, dt)
+    a.scene.ordered = a.net[0].pending()
+    n
+}
+
+/// Do something in a shared match. Returns why it can't be done, or 0.
+@export("bm_say")
+pub fn bm_say(h: u64, op: u32, x: u32, cell: u32) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 9u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    if a.net.len() == 0 { return 9 }
+    let me: u64 = a.net[0].me
+    let no: u32 = a.game.probe(me, op, x, cell)
+    if no != 0 { return no }
+    if a.net[0].say(a.game, op, x, cell) { 0 } else { 9 }
+}
+
+@export("bm_pack")
+pub fn bm_pack(h: u64, mut out: [u32]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    if a.net.len() == 0 { return 0 }
+    let w: Vec<u32> = []
+    a.net[0].pack(a.game, mut w)
+    let n: u64 = std.num.min(w.len(), out.len())
+    for i in 0..n { out[i] = w[i] }
+    n.to_u32()
+}
+
+@export("bm_hear")
+pub fn bm_hear(h: u64, words: [u32]) {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return }
+    defer { std.hot.box_put<App>(h, move a) }
+    if a.net.len() > 0 { a.net[0].hear(mut a.game, words) }
+}
+
+@export("bm_seen")
+pub fn bm_seen(h: u64, seat: u32, here: u32) {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return }
+    defer { std.hot.box_put<App>(h, move a) }
+    if a.net.len() > 0 { a.net[0].seen(seat.to_u64(), here != 0) }
+}
+
+/// How the match and its players stand: 16 numbers, then 8 for each seat.
+@export("bm_table")
+pub fn bm_table(h: u64, mut out: [f32]) {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return }
+    defer { std.hot.box_put<App>(h, move a) }
+    for i in 0..out.len() { out[i] = 0.0 }
+    if out.len() < 80 { return }
+    out[0] = a.game.boards.len().to_f32()
+    if a.net.len() > 0 {
+        out[1] = a.net[0].missing(a.game).to_f32()
+        out[2] = a.net[0].waiting
+        out[3] = if a.net[0].joining { 1.0 } else { 0.0 }
+        out[4] = a.net[0].loaded()
+        out[5] = if a.net[0].broken { 1.0 } else { 0.0 }
+        out[6] = a.net[0].host(a.game).to_f32()
+        out[7] = a.net[0].delay.to_f32()
+        out[8] = a.net[0].turn.to_f32()
+        if a.game.foe(a.net[0].me) is .Some(f) { out[9] = f.to_f32() + 1.0 }
+    }
+    for s in 0..std.num.min(a.game.boards.len(), maul.SEATS) {
+        let o: u64 = 16 + s * 8
+        out[o] = a.game.boards[s].lives.to_f32()
+        out[o + 1] = a.game.seats[s].bot.to_f32()
+        out[o + 2] = if a.game.boards[s].fallen { 1.0 } else { 0.0 }
+        out[o + 3] = a.game.boards[s].live.to_f32()
+        out[o + 4] = if a.game.seats[s].ready { 1.0 } else { 0.0 }
+        out[o + 5] = a.game.seats[s].team.to_f32()
+        out[o + 6] = a.game.boards[s].kills.to_f32()
+        out[o + 7] = a.game.boards[s].leaks.to_f32()
+    }
+}
 
 @export("bm_step")
 pub fn bm_step(h: u64, n: u32) {
@@ -314,7 +407,7 @@ pub fn bm_effect(id: u32, sr: f32, mut out: [f32]) -> u32 {
     n.to_u32()
 }
 
-/// Wind and fire, left channel then right.
+/// The crackle of the fires, left channel then right.
 @export("bm_bed")
 pub fn bm_bed(sr: f32, mut out: [f32]) { synth.bed(sr, mut out) }
 
@@ -341,6 +434,13 @@ pub fn main(flag: u32) -> u32 {
         bm_look(h, 0, 0.0)
         let _ = bm_zoom(h)
         let _ = bm_pick(h, 0.0, 0.0)
+        let _ = bm_party(4, 1, 2, 0, 0, u[0..2])
+        let _ = bm_pass(h, 0.1)
+        let _ = bm_say(h, 1, 0, 0)
+        let _ = bm_pack(h, mut u)
+        bm_hear(h, u)
+        bm_seen(h, 0, 1)
+        bm_table(h, mut f)
         let _ = bm_ghost(h, 0, 0, 0)
         let _ = bm_frame(h, 0, 0.0, 0.0, 0, mut i, mut u, mut f, mut g, mut w)
         let _ = bm_stain(h, 0, mut b)

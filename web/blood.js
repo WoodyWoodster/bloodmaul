@@ -28,6 +28,11 @@ export async function wake(bytes) {
     portrait(kind, level) { e.bm_portrait(kind, level, pInst, MAX * 16, pRuns, N * 2); return { inst: f32(pInst, 160).slice(), runs: u32(pRuns, N * 2).slice() }; },
     frame(h, me, t, dt, fine) { const marks = e.bm_frame(h, me, t, dt, fine, pInst, MAX * 16, pRuns, N * 2, pMarks, 72000, pMats, 64, pLight, LIGHT); return { marks, side: f32(pMats, 64)[38], inst: f32(pInst, MAX * 16), runs: u32(pRuns, N * 2), mark: f32(pMarks, 72000), mats: f32(pMats, 64), light: f32(pLight, LIGHT) }; },
     hud(h, me, cell) { e.bm_hud(h, me, cell, pHud, 64); return f32(pHud, 64); },
+    party: (mode, seed, hard, me, joining, seats) => scratch(32, p => { u32(p, seats.length).set(seats); return e.bm_party(mode, seed, hard, me, joining ? 1 : 0, p, seats.length); }),
+    table(h) { this.pt ??= P(320); e.bm_table(h, this.pt, 80); return f32(this.pt, 80).slice(); },
+    // Packets travel as text.
+    pack(h) { this.pp ??= P(2400); const n = e.bm_pack(h, this.pp, 600); let s = ''; for (const c of u8(this.pp, n * 4)) s += String.fromCharCode(c); return btoa(s); },
+    hear(h, d) { let s; try { s = atob(d); } catch { return; } const n = s.length >> 2; if (!n || n > 600) return; this.ph ??= P(2400); const b = u8(this.ph, n * 4); for (let i = 0; i < n * 4; i++) b[i] = s.charCodeAt(i); e.bm_hear(h, this.ph, n); },
     stain(h, side) { e.bm_stain(h, side, pStain, 197600); return u8(pStain, 197600); },
     cues(h) { const n = e.bm_cues(h, pCue, 256), a = f32(pCue, 256), r = []; for (let i = 0; i < n; i++) r.push([a[i * 4], a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3]]); return r; },
     wave(seed, n) { e.bm_wave(seed, n, pWave, 16); const a = f32(pWave, 4); return { kind: a[0], elem: a[1], count: a[2], hp: a[3] }; },

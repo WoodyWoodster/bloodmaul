@@ -15,8 +15,8 @@ const HEAD: u64 = 7
 /// Seconds of silence before someone counts as gone, and before their seat is given to a bot.
 const SILENT: f32 = 6.0
 const GRACE: f32 = 1.2
-/// Words of the log that fit in one packet.
-const CHUNK: u64 = 390
+/// Most words in a packet. The room carries four kilobytes for each player.
+const ROOM: u64 = 500
 
 @derive(Copy)
 struct Deed { turn: u32, word: u32 }
@@ -91,6 +91,10 @@ priv fn Link.counts(l: Link, g: Game, s: u64) -> bool { g.seats[s].bot == 0 && l
 pub fn Link.say(mut l: Link, g: Game, op: u32, a: u32, c: u32) -> bool {
     if l.joining || g.seats[l.me].bot != 0 || l.streams[l.me].seal < g.seats[l.me].awake { return false }
     let seal: u32 = l.streams[l.me].seal
+    // No hand is this fast, and a turn has to fit in a packet.
+    let same: u32 = 0
+    for d in l.streams[l.me].deeds { if d.turn == seal { same += 1 } }
+    if same >= 12 { return false }
     l.streams[l.me].deeds.push(Deed { turn: seal, word: op | (a << 8) | (c << 16) })
     true
 }
@@ -288,10 +292,16 @@ pub fn Link.pack(mut l: Link, g: Game, mut out: Vec<u32>) {
         out.push(from)
         out.push(l.streams[s].seal)
         let k: u32 = 0
+        let most: u64 = std.num.max(ROOM.saturating_sub(out.len() + 8) / (if mine { 3 } else { 6 }), 4)
         let i: u64 = l.streams[s].deeds.len()
         while i > 0 && l.streams[s].deeds[i - 1].turn >= from { i -= 1 }
-        while i < l.streams[s].deeds.len() && k < 200 {
+        while i < l.streams[s].deeds.len() {
             let d = l.streams[s].deeds[i]
+            if k.to_u64() >= most {
+                // No room for the rest, so promise only the turns that did fit.
+                out[at + 2] = d.turn
+                break
+            }
             out.push(d.turn)
             out.push(d.word)
             k += 1
@@ -307,7 +317,7 @@ pub fn Link.pack(mut l: Link, g: Game, mut out: Vec<u32>) {
             if p == l.me || l.need[p] == 0 || l.lost(p) { continue }
             let from: u64 = (l.need[p] - 1).to_u64()
             if from > l.kept { continue }
-            let len: u64 = std.num.min(l.kept - from, CHUNK)
+            let len: u64 = std.num.min(l.kept - from, ROOM.saturating_sub(out.len() + 4))
             out.push(len.to_u32() | (p.to_u32() << 16) | 0x80000000)
             out.push(from.to_u32())
             out.push(l.kept.to_u32())
@@ -410,6 +420,13 @@ priv fn Link.collect(mut l: Link, mut g: Game, w: [u32], n: u64) {
     }
 }
 
+/// What this player has asked to build that has not happened yet.
+pub fn Link.pending(l: Link) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    for d in l.streams[l.me].deeds { if d.turn >= l.turn && d.word & 255 == 1 { out.push(((d.word >> 8) & 255, d.word >> 16)) } }
+    out
+}
+
 /// How much of the log has arrived, from 0 to 1.
 pub fn Link.loaded(l: Link) -> f32 {
     if !l.joining { return 1.0 }
@@ -499,6 +516,22 @@ test "four machines stay in step through loss and lag" {
     assert t.agree()
     assert t.links[0].turn > 420
     for l in t.links { assert !l.broken }
+}
+
+test "a flood of deeds still fits the room" {
+    let t = Net.new(TOGETHER, 3, 4, 0.4, 0.2)
+    t.run(2.0)
+    let out: Vec<u32> = []
+    let longest: u64 = 0
+    for i: u32 in 0..90 {
+        for k: u32 in 0..20 { let _ = t.links[0].say(t.games[0], 4, k % 3, (i + k) % 187) }
+        t.run(0.12)
+        t.links[0].pack(t.games[0], mut out)
+        longest = std.num.max(longest, out.len())
+    }
+    assert longest > 60 && longest <= ROOM
+    t.run(25.0)
+    assert t.agree() && t.links[1].turn > 200
 }
 
 test "a player who drops is replaced, and can come back" {

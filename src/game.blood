@@ -170,6 +170,21 @@ pub fn Game.act(mut g: Game, who: u64, op: u32, a: u32, c: u32) -> u32 {
     r
 }
 
+/// Would this work right now? The answer the player gets at once, before the match agrees.
+pub fn Game.probe(mut g: Game, who: u64, op: u32, a: u32, c: u32) -> u32 {
+    if who >= g.boards.len() || g.boards[who].fallen || g.over != 0 { return 1 }
+    if op == 1 { return g.boards[who].refuse(a, c) }
+    if op == 7 { return if (a & 15) < SENDS && g.boards[who].gold >= send_def(a & 15).cost { 0 } else { 2 } }
+    if op == 12 { return if g.boards[who].gold >= a.to_f32() * 10.0 { 0 } else { 2 } }
+    if op == 2 || op == 3 || op == 4 {
+        if c.to_u64() >= CELLS || g.boards[who].walls[c.to_u64()] == 0 { return 1 }
+        let t = g.boards[who].towers[(g.boards[who].walls[c.to_u64()] - 1).to_u64()]
+        if op == 2 && (t.level > 2 || g.boards[who].cap(t.kind) <= t.level) { return 3 }
+        if op == 2 && def(t.kind, t.level + 1).cost > g.boards[who].gold { return 2 }
+    }
+    0
+}
+
 priv fn Game.aim(mut g: Game, who: u64, a: u32, c: u32) -> u32 {
     if c.to_u64() >= CELLS || g.boards[who].walls[c.to_u64()] == 0 { return 1 }
     let i: u64 = (g.boards[who].walls[c.to_u64()] - 1).to_u64()

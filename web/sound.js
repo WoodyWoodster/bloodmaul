@@ -6,19 +6,19 @@ const BAR = 2, PARTS = {
   calm: { at: 0.25, from: 0, to: 16 }, groove: { at: 16.75, from: 0, to: 32 }, heavy: { at: 49.25, from: 0, to: 32 },
   // The drop, once, and then the loudest stretch round and round.
   peak: { at: 81.75, from: 20, to: 36 }, end: { at: 118.25, once: 8 },
-}, MOOD = ['calm', 'groove', 'heavy', 'peak'];
+}, LEVEL = { calm: 0.8, groove: 0.62, heavy: 0.66, peak: 0.8, end: 0.8 }, MOOD = ['calm', 'groove', 'heavy', 'peak'];
 
 export function makeSound(blood, loadTrack) {
   let ac, out, wet, dry, bufs = {}, lastAt = {}, on = true, music = true, mg, duck, tone, bed, track, zero = 0, now = null, moodAt = 0, want = 0, muffled = false, voices = 0;
   // An iPhone lets its ring switch silence Web Audio but not a playing <audio> element, and while
-  // one plays the rest is heard too. So the wind and fire under everything come from one.
+  // one plays the rest is heard too. So the crackle of the fires comes from one.
   const wav = (d, sr, k) => {
     const n = d.length / 2, v = new DataView(new ArrayBuffer(44 + n * 4)), w = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
     w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
     for (let i = 0; i < n; i++) for (let c = 0; c < 2; c++) v.setInt16(44 + i * 4 + c * 2, Math.max(-1, Math.min(1, d[c * n + i] * k)) * 32767, true); return new Blob([v], { type: 'audio/wav' });
   };
   const hearth = () => {
-    if (!bed) { bed = new Audio(); bed.loop = true; bed.playsInline = true; bed.src = URL.createObjectURL(wav(blood.bed(22050), 22050, 0.5)); if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Bloodmaul' }); }
+    if (!bed) { bed = new Audio(); bed.loop = true; bed.playsInline = true; bed.src = URL.createObjectURL(wav(blood.bed(22050), 22050, 0.6)); if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Bloodmaul' }); }
     if (on && bed.paused && !document.hidden) bed.play().catch(() => {});
   };
   const start = () => {
@@ -47,8 +47,8 @@ export function makeSound(blood, loadTrack) {
   // Start a part on the bar and let the one before it go.
   const cue = (name, t) => {
     const p = PARTS[name], s = ac.createBufferSource(), g = ac.createGain(); s.buffer = track; if (!p.once) { s.loop = true; s.loopStart = p.at + p.from; s.loopEnd = p.at + p.to; }
-    g.gain.setValueAtTime(name === 'calm' ? 0 : 1, Math.max(t - 0.001, 0)); if (name === 'calm') g.gain.linearRampToValueAtTime(0.9, t + 1.2); s.connect(g); g.connect(mg); p.once ? s.start(t, p.at, p.once) : s.start(t, p.at);
-    if (now) { now.g.gain.setValueAtTime(now.name === 'calm' ? 0.9 : 1, t); now.g.gain.linearRampToValueAtTime(0, t + (name === 'calm' ? 1.6 : 0.03)); now.s.stop(t + 2); } now = { name, s, g, t };
+    g.gain.setValueAtTime(name === 'calm' ? 0 : LEVEL[name], Math.max(t - 0.001, 0)); if (name === 'calm') g.gain.linearRampToValueAtTime(LEVEL.calm, t + 1.2); s.connect(g); g.connect(mg); p.once ? s.start(t, p.at, p.once) : s.start(t, p.at);
+    if (now) { now.g.gain.setValueAtTime(LEVEL[now.name], t); now.g.gain.linearRampToValueAtTime(0, t + (name === 'calm' ? 1.6 : 0.03)); now.s.stop(t + 2); } now = { name, s, g, t };
   };
   const tick = mood => {
     if (!ac || ac.state !== 'running' || !track) return; const t = ac.currentTime;

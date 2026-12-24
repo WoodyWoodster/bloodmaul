@@ -30,12 +30,15 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
 .stat svg{width:20px;height:20px;flex:none}
 #lvl{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;line-height:1.1;overflow:hidden;white-space:nowrap}
 #lvl b{font-size:17px;font-weight:800}#lvl small{font-size:13px;color:var(--ash)}
-.ico{width:46px;flex:none;display:grid;place-items:center;font-weight:800;font-size:17px}.ico svg{width:20px;height:20px}
+.ico{width:46px;flex:none;display:grid;place-items:center;font-weight:800;font-size:17px}.ico svg{width:20px;height:20px}#menu .rows,#menu.lines .bars{display:none}#menu.lines .rows{display:block}
 /* Digits roll, one column at a time. */
 .roll{display:inline-flex;height:1.35em;overflow:hidden;line-height:1.35}.roll i{font-style:normal;display:block;width:.56em;text-align:center}.roll i>span{display:block;transition:transform var(--settle-ms,380ms) var(--settle,ease-out)}.roll i.c{width:.26em}
 #fields{position:fixed;top:calc(var(--t) + 62px);left:0;right:0;display:flex;justify-content:center;gap:6px;padding:0 10px;pointer-events:none}
 #fields button{pointer-events:auto;height:44px;padding:0 13px;background:var(--ink);border-radius:14px;font-weight:700;display:flex;gap:7px;align-items:center;font-size:15px;max-width:150px;overflow:hidden;white-space:nowrap}
 #fields button.on{background:var(--snow);color:var(--ink)}#fields button.out{opacity:.5}#fields b{font-weight:800;color:var(--ember);font-variant-numeric:tabular-nums}#fields button.on b{color:var(--blood)}#fields span{overflow:hidden;text-overflow:ellipsis}
+#fields button i{width:10px;height:10px;border-radius:50%;flex:none}#fields{overflow-x:auto;scrollbar-width:none;justify-content:safe center}#fields button{flex:0 0 auto}
+#hold{position:fixed;left:50%;top:40%;translate:-50% 0;display:flex;align-items:center;gap:12px;background:var(--ink);border-radius:18px;padding:13px 20px;font-weight:700;pointer-events:none;max-width:86vw}#hold i{width:18px;height:18px;border-radius:50%;border:3px solid var(--edge);border-top-color:var(--ember);animation:turn .8s linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
+#chatB{position:relative}#chatB.new::after{content:"";position:absolute;top:9px;right:9px;width:10px;height:10px;border-radius:50%;background:var(--ember)}
 #toast{position:fixed;left:0;right:0;top:calc(var(--t) + 66px);display:grid;justify-items:center;pointer-events:none;padding:0 20px}
 #toast div{grid-area:1/1;background:var(--snow);color:var(--ink);font-weight:700;padding:10px 17px;border-radius:16px;max-width:430px;text-align:center;text-wrap:balance}
 #fields:not([hidden])~#toast{top:calc(var(--t) + 114px)}
@@ -46,9 +49,10 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
   <div class="stat" title="Gold"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#e8b65a"/><circle cx="12" cy="12" r="6.500" fill="none" stroke="#96641b" stroke-width="2"/></svg><span id="gold"></span></div>
   <button class="ico key" id="speed" aria-label="Game speed">1x</button>
   <button class="ico key" id="chatB" aria-label="Chat" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 5v-5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/></svg></button>
-  <button class="ico key" id="menu" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+  <button class="ico key" id="menu" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><path class="bars" d="M6 4h4v16H6zM14 4h4v16h-4z"/><path class="rows" d="M3 5h18v3H3zM3 10.500h18v3H3zM3 16h18v3H3z"/></svg></button>
 </div>
 <div id="fields" hidden></div>
+<div id="hold" hidden><i></i><span id="holdS"></span></div>
 <div id="toast" role="status"></div>
 
 <style>
@@ -75,7 +79,7 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
 </style>
 <div id="dock" hidden>
   <div id="bar"><div class="tabs" id="tabs" hidden><i></i><button data-t="build" class="on">Build</button><button data-t="send">Send</button></div><button id="call" class="key"></button></div>
-  <div id="tray"><div class="row" id="shop"></div><div class="row" id="sends" hidden></div><div id="sel" hidden></div></div>
+  <div id="tray"><div class="row" id="shop"></div><div class="row" id="sends" hidden></div><div id="ally" hidden></div><div id="sel" hidden></div></div>
 </div>
 
 <style>
@@ -97,16 +101,28 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
 .el b{font-size:19px;font-weight:800}.el small{display:block;font-size:14.500px;color:var(--ash)}.el small.duo{color:var(--gold)}.pips{display:flex;gap:4px}.pips i{width:11px;height:11px;border-radius:50%;border:2px solid var(--ash)}.pips i.on{background:var(--c);border-color:var(--c)}.el:disabled{opacity:.45}
 dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:0 0 14px;font-size:16px}dt{color:var(--ash)}dd{margin:0;font-weight:800;font-variant-numeric:tabular-nums;text-align:right}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-@media(min-width:720px){#sheet{align-items:center}#card{border-radius:30px}#card::after{content:none}}
+dl.three{grid-template-columns:1fr auto auto;gap:6px 22px}
+#ally{display:grid;grid-template-rows:auto 1fr 1fr;gap:7px;padding:10px 12px 8px}#ally h2{font-size:25px}#ally .acts{display:flex;gap:7px}#ally .act{height:auto}
+#card.tall{height:calc(100dvh - var(--t) - 14px);max-height:none;display:flex;flex-direction:column;gap:10px;overflow:hidden;padding-top:16px}
+.head{display:flex;align-items:center;gap:10px}.head h2{flex:1;font-size:34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-block:3px}.x{width:44px;height:44px;border-radius:19px;background:var(--slab);display:grid;place-items:center;flex:none}.x svg{width:16px}
+input{user-select:text;-webkit-user-select:text}.who{width:138px;height:44px;border-radius:19px;background:var(--slab);padding:0 14px;font-weight:700;text-align:center}
+.games{display:grid;gap:6px;align-content:start;overflow-y:auto;max-height:38%;flex:none;scrollbar-width:none}.game{display:flex;align-items:center;justify-content:space-between;text-align:left;min-height:58px;padding:8px 18px;border-radius:20px;background:var(--slab);line-height:1.15}.game b{display:block;font-size:18px}.game small{font-size:14.500px;color:var(--ash)}.game em{font-style:normal;font-weight:800;color:var(--gold);font-variant-numeric:tabular-nums}.game:disabled{opacity:.5}.none{margin:0;color:var(--ash);padding:16px 4px;text-align:center}
+.log{flex:1;min-height:60px;overflow-y:auto;overscroll-behavior:contain;background:var(--ink);border-radius:20px;padding:10px 14px;scrollbar-width:none}.log p{margin:0 0 5px;line-height:1.3;overflow-wrap:anywhere}.log b{color:var(--gold);font-weight:800}.log .mine b{color:var(--ember)}.log .note{color:var(--ash)}.log.short{height:34vh;margin:12px 0 8px}
+.sayer{display:flex;gap:7px;flex:none}.sayer input{flex:1;height:48px;border-radius:19px;background:var(--slab);padding:0 16px}.sayer button{height:48px;padding:0 18px;border-radius:19px;background:var(--slab);font-weight:700}
+.opts{display:grid;gap:7px;flex:none}.pick.slim button{min-height:42px;font-size:14px}.pick.slim button:disabled{cursor:default}
+.slots{display:grid;gap:5px;flex:0 1 auto;overflow-y:auto;scrollbar-width:none;align-content:start}.slot{display:flex;align-items:center;gap:9px;min-height:48px;padding:0 14px 0 6px;border-radius:17px;background:var(--slab)}.slot>:first-child[hidden]+*{padding-left:12px}.slot b{flex:1;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.slot.empty b{color:var(--ash);font-weight:500}.slot em{font-style:normal;font-weight:700;color:var(--ash);font-size:15px}.slot em.ok{color:#7fc98f}.slot select{flex:1;height:44px;font:inherit;font-weight:700;color:inherit;background:none;border:0;appearance:none;-webkit-appearance:none}.slot option{background:var(--pit)}
+.team{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center}.team::after{content:"";width:16px;height:16px;border-radius:50%;background:var(--c)}.kick{height:36px;padding:0 11px;border-radius:13px;background:var(--lift);font-weight:700;font-size:14px}.more{justify-content:center;padding:0;background:none;color:var(--ash);font-weight:700;min-height:40px}
+@media(min-width:720px){#card.tall{height:min(760px,calc(100dvh - 40px))}#sheet{align-items:center}#card{border-radius:30px}#card::after{content:none}}
 #wait{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;background:var(--ink);font-weight:700;text-align:center;padding:24px}
 #bar2{width:220px;height:6px;border-radius:9px;background:var(--slab);overflow:hidden}#bar2 i{display:block;height:100%;background:var(--blood);transform-origin:left;transform:scaleX(0)}
 </style>
 <div id="title" hidden>
   <header><h1>Bloodmaul</h1></header>
   <div class="modes" id="modes">
-    <button class="mode main key" id="resume" hidden></button>
+    <button class="mode main key" id="rejoin" hidden><b>Return to your match</b></button><button class="mode main key" id="resume" hidden></button>
     <div class="pick" id="hard" role="group" aria-label="Difficulty, by lives"></div>
     <button class="mode main key" data-mode="0"><b>Maul</b><small>30 levels</small></button>
+    <button class="mode key" id="online"><b>Online</b><small>Play with friends</small></button>
     <div class="two"><button class="mode key" data-mode="1"><b>War</b><small>Against a rival</small></button>
     <button class="mode key" data-mode="2"><b>Bloodbath</b><small>Thousands at once</small></button></div>
   </div>

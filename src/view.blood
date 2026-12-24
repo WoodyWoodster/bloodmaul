@@ -59,6 +59,8 @@ pub struct Scene {
     no: spring.Spring
     picked: u32
     pulse: f32
+    /// Towers ordered in a shared match that have not been set down yet: kind and cell.
+    ordered: Vec<(u32, u32)>
     bodies: Vec<Body>
     gone: Vec<Gone>
     body_side: u32
@@ -89,7 +91,7 @@ pub fn Scene.new() -> Scene {
         zoom: spring.at(1.0), pan_x: spring.at(0.0), pan_z: spring.at(0.0), side: spring.at(0.0), push: spring.at(0.0), fit_d: spring.at(0.0)
         held: false, still: false
         ghost: NOBODY, ghost_cell: 999, ghost_why: 0, gx: spring.at(0.0), gz: spring.at(0.0), gup: spring.at(0.0), no: spring.at(0.0)
-        picked: 999, pulse: 0.0
+        picked: 999, pulse: 0.0, ordered: []
         bodies: Vec.filled<Body>(maul.CELLS, REST), gone: [], body_side: 999, light: glow.Field.new(), stands: props.stands()
         ids: [], inst: [], marks: [], dist: [], next: [], queue: []
     }
@@ -472,7 +474,7 @@ priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool, fine: u3
     // The Heart races when it is hurt, and again when little is left.
     let rate: f32 = if b.lives < 6 { 1.9 } else { 1.15 }
     let u: f32 = (time * rate).fract()
-    let lub: f32 = (-(u - 0.08) * (u - 0.08) * 260.0).exp() + 0.65 * (-(u - 0.3) * (u - 0.3) * 260.0).exp()
+    let lub: f32 = if b.fallen { 0.0 } else { (-(u - 0.08) * (u - 0.08) * 260.0).exp() + 0.65 * (-(u - 0.3) * (u - 0.3) * 260.0).exp() }
     v.put(atlas.HEART, Put { x: ox + 5.5, y: 0.36, z: 18.25, scale: 1.08, row: -10.0 - lub - b.beat * 1.6, flash: b.beat * 0.8, ..base })
     if near { v.lamps(b, time, lub) }
     for t in b.towers {
@@ -687,6 +689,14 @@ pub fn Scene.compose(mut v: Scene, mut g: maul.Game, me: u64, time: f32, dt: f32
 /// The tower under the finger. It hangs in the air, slides from cell to cell, leans into the
 /// move, and shakes its head at a spot it can't have.
 priv fn Scene.phantom(mut v: Scene, g: maul.Game, me: u64, home: bool, time: f32, dt: f32) {
+    if home {
+        for i in 0..v.ordered.len() {
+            let (kind, cell) = v.ordered[i]
+            let m = REST
+            m.high = 1.35 + 0.04 * (time * 9.0 + i.to_f32()).sin()
+            v.tower(kind, 1, cell, me.to_f32() * APART + maul.cell_x(cell), maul.cell_z(cell), m, -1.0, false)
+        }
+    }
     let on: bool = home && v.ghost < maul.TOWER_KINDS && v.ghost_cell.to_u64() < maul.CELLS
     if home && v.ghost < maul.TOWER_KINDS {
         v.trail(g.boards[me], if v.ghost_why == 0 && on { v.ghost_cell.to_u64() } else { maul.CELLS }, time)
