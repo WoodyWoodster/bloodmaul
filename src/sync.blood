@@ -1,0 +1,530 @@
+/// Playing one match on many machines. Nobody sends creeps or towers, only what players did and
+/// when. Every machine runs the same rules on the same actions, so all of them show the same
+/// match.
+///
+/// Time is cut into turns. A player seals a turn by promising that nothing more will be done in
+/// it, a little ahead of time. A turn is played once every person's seal for it has arrived.
+/// Each packet repeats whatever the others have not yet confirmed, so any packet may be lost,
+/// doubled or late.
+namespace maul
+
+/// Ticks in one turn: a tenth of a second.
+pub const TURN: u32 = 6
+const MARK: u32 = 16
+const HEAD: u64 = 7
+/// Seconds of silence before someone counts as gone, and before their seat is given to a bot.
+const SILENT: f32 = 6.0
+const GRACE: f32 = 1.2
+/// Words of the log that fit in one packet.
+const CHUNK: u64 = 390
+
+@derive(Copy)
+struct Deed { turn: u32, word: u32 }
+
+/// What one player has done, and the first turn they have not sealed yet.
+struct Stream { deeds: Vec<Deed>, seal: u32 }
+
+pub struct Link {
+    me: u64
+    /// The turn about to be played, and the ticks of it already played.
+    turn: u32
+    sub: u32
+    /// How many turns ahead this player seals: the lag between a tap and its effect.
+    delay: u32
+    streams: Vec<Stream>
+    /// What each player has confirmed of every stream, and which turn they are playing.
+    acks: Vec<Vec<u32>>
+    at: Vec<u32>
+    beats: Vec<u32>
+    here: Vec<bool>
+    silent: Vec<f32>
+    gone_for: Vec<f32>
+    /// One more than the turn at which a bot takes a seat, or 0.
+    cut: Vec<u32>
+    back: Vec<bool>
+    asked: Vec<f32>
+    marks: Vec<(u32, u32)>
+    /// Out of step beyond repair: the page should start over from the host's log. When two halves
+    /// of a match have each gone on alone, the half with the lower seat keeps its version.
+    broken: bool
+    odd: Vec<f32>
+    /// Still collecting the log of a match already under way.
+    joining: bool
+    got: Vec<u32>
+    need: Vec<u32>
+    whole: u32
+    kept: u64
+    kept_turn: u32
+    beat: u32
+    owed: f32
+    margin: u32
+    window: f32
+    waiting: f32
+}
+
+pub fn Link.new(me: u64, n: u64, joining: bool) -> Link {
+    let l = Link {
+        me, turn: 0, sub: 0, delay: 3, streams: [], acks: [], at: [], beats: [], here: [], silent: [], gone_for: [], cut: [], back: [], asked: []
+        marks: [], broken: false, odd: [], joining, got: [], need: [], whole: 0, kept: 0, kept_turn: 0, beat: 0, owed: 0.0, margin: 99, window: 0.0, waiting: 0.0
+    }
+    for _ in 0..n {
+        l.streams.push(Stream { deeds: [], seal: 0 })
+        l.acks.push(Vec.filled<u32>(n, 0))
+        l.at.push(0)
+        l.beats.push(0)
+        l.here.push(true)
+        l.silent.push(0.0)
+        l.gone_for.push(0.0)
+        l.cut.push(0)
+        l.back.push(false)
+        l.asked.push(0.0)
+        l.odd.push(-1.0)
+        l.need.push(0)
+    }
+    l
+}
+
+/// Is this seat a person whose turns are being waited for?
+priv fn Link.counts(l: Link, g: Game, s: u64) -> bool { g.seats[s].bot == 0 && l.turn >= g.seats[s].awake }
+
+/// Queue something the player did. It happens in the first turn not yet sealed.
+pub fn Link.say(mut l: Link, g: Game, op: u32, a: u32, c: u32) -> bool {
+    if l.joining || g.seats[l.me].bot != 0 || l.streams[l.me].seal < g.seats[l.me].awake { return false }
+    let seal: u32 = l.streams[l.me].seal
+    l.streams[l.me].deeds.push(Deed { turn: seal, word: op | (a << 8) | (c << 16) })
+    true
+}
+
+/// The player who settles things when someone leaves: the lowest seat with a person still in it.
+pub fn Link.host(l: Link, g: Game) -> u64 {
+    for s in 0..g.seats.len() {
+        if g.seats[s].bot == 0 && (s == l.me || (l.here[s] && l.silent[s] < SILENT)) && l.cut[s] == 0 { return s }
+    }
+    // Only bots hold seats: then the lowest seat whose player is back and watching.
+    for s in 0..g.seats.len() { if s == l.me || (l.back[s] && !l.lost(s)) { return s } }
+    l.me
+}
+
+/// The page saw a player leave or come back.
+pub fn Link.seen(mut l: Link, s: u64, here: bool) {
+    if s == l.me || s >= l.here.len() { return }
+    l.here[s] = here
+    if here { l.silent[s] = 0.0 }
+}
+
+priv fn Link.lost(l: Link, s: u64) -> bool { s != l.me && (!l.here[s] || l.silent[s] > SILENT) }
+
+/// Whose seal is missing for the turn about to be played, one bit each.
+pub fn Link.missing(l: Link, g: Game) -> u32 {
+    let out: u32 = 0
+    for s in 0..g.seats.len() {
+        if !l.counts(g, s) || (l.cut[s] != 0 && l.turn + 1 >= l.cut[s]) { continue }
+        if l.streams[s].seal <= l.turn { out |= 1 << s.to_u32() }
+    }
+    out
+}
+
+/// Play everyone's deeds for this turn.
+priv fn Link.play(mut l: Link, mut g: Game) {
+    l.kept = g.log.len()
+    l.kept_turn = l.turn
+    if l.turn % MARK == 0 {
+        l.marks.push((l.turn, (g.digest() & 0xffffffff).to_u32()))
+        if l.marks.len() > 24 { let _ = try l.marks.remove(0) }
+    }
+    for s in 0..g.seats.len() {
+        if l.counts(g, s) && l.cut[s] != 0 && l.turn + 1 >= l.cut[s] {
+            let _ = g.act(s, 10, 2, 0)
+            l.back[s] = false
+        }
+    }
+    for s in 0..g.seats.len() {
+        if !l.counts(g, s) { continue }
+        let i: u64 = 0
+        while i < l.streams[s].deeds.len() {
+            let d = l.streams[s].deeds[i]
+            i += 1
+            if d.turn != l.turn { continue }
+            let op: u32 = d.word & 255
+            let a: u32 = (d.word >> 8) & 255
+            if op == 10 { continue }
+            if op != 11 {
+                let _ = g.act(s, op, a, d.word >> 16)
+                continue
+            }
+            // Someone is back: from `awake` on, their seals count again.
+            let who: u64 = a.to_u64()
+            if g.act(who, 11, 0, 0) == 0 {
+                l.cut[who] = 0
+                l.streams[who].deeds.clear()
+                l.streams[who].seal = g.seats[who].awake
+                l.silent[who] = 0.0
+                l.gone_for[who] = 0.0
+                for p in 0..l.acks.len() { l.acks[p][who] = g.seats[who].awake }
+            }
+        }
+    }
+}
+
+/// Let `dt` seconds pass. Returns the ticks played.
+pub fn Link.pass(mut l: Link, mut g: Game, dt: f32) -> u32 {
+    if l.joining || l.broken { return 0 }
+    let n: u64 = g.seats.len()
+    let lead: u32 = 0
+    let rear: u32 = l.turn
+    for s in 0..n {
+        if s == l.me { continue }
+        l.silent[s] = l.silent[s] + dt
+        l.asked[s] = std.f32.max(l.asked[s] - dt, 0.0)
+        if l.lost(s) { l.odd[s] = -1.0 } else if l.odd[s] >= 0.0 { l.odd[s] = l.odd[s] + dt }
+        if l.odd[s] > 4.0 && !l.lost(s) { l.broken = true }
+        if g.seats[s].bot == 0 && !l.lost(s) {
+            lead = std.num.max(lead, l.at[s])
+            rear = std.num.min(rear, l.at[s])
+        }
+    }
+    l.settle(mut g, dt)
+    // Keep step: hurry when behind the others, ease off when ahead.
+    let behind: u32 = lead.saturating_sub(l.turn)
+    let rate: f32 = if behind > 12 { 14.0 } else if behind > 4 { 2.0 } else if behind > 1 { 1.15 } else if l.turn > rear + 2 { 0.93 } else { 1.0 }
+    l.owed = std.f32.min(l.owed + dt * 60.0 * rate, 160.0)
+    let done: u32 = 0
+    while l.owed >= 1.0 {
+        if l.sub == 0 {
+            if l.missing(g) != 0 {
+                l.owed = 0.0
+                l.waiting += dt
+                // Everyone else has moved on, so what is missing here will never come.
+                if l.waiting > 4.0 && lead > l.turn + 25 && l.host(g) != l.me { l.broken = true }
+                break
+            }
+            l.waiting = 0.0
+            l.play(mut g)
+        }
+        g.step()
+        done += 1
+        l.owed -= 1.0
+        l.sub += 1
+        if l.sub == TURN {
+            l.sub = 0
+            l.turn += 1
+        }
+    }
+    // Promise the next few turns. Take more notice when others run short, less when they don't.
+    l.window += dt
+    if l.window > 1.5 {
+        if l.margin <= 1 && l.delay < 14 { l.delay += 1 } else if l.margin >= 4 && l.margin < 90 && l.delay > 2 { l.delay -= 1 }
+        l.window = 0.0
+        l.margin = 99
+    }
+    if g.seats[l.me].bot == 0 { l.streams[l.me].seal = std.num.max(l.streams[l.me].seal, std.num.max(l.turn + 1 + l.delay, g.seats[l.me].awake)) }
+    done
+}
+
+/// The host's work: give the seats of those who left to bots, and give them back.
+priv fn Link.settle(mut l: Link, mut g: Game, dt: f32) {
+    let host: bool = l.host(g) == l.me
+    if host && g.seats[l.me].bot != 0 && l.sub == 0 {
+        // No one is left to give this seat back, so take it.
+        l.kept = g.log.len()
+        l.kept_turn = l.turn
+        if g.act(l.me, 11, 0, 0) == 0 {
+            l.cut[l.me] = 0
+            l.streams[l.me].deeds.clear()
+            l.streams[l.me].seal = g.seats[l.me].awake
+        }
+        return
+    }
+    for s in 0..g.seats.len() {
+        if s == l.me { continue }
+        if g.seats[s].bot == 0 {
+            l.gone_for[s] = if l.lost(s) { l.gone_for[s] + dt } else { 0.0 }
+            if !host || l.cut[s] != 0 || l.gone_for[s] < GRACE { continue }
+            // Cut only after hearing everything that anyone else heard from them.
+            let known: u32 = l.streams[s].seal
+            let all: bool = true
+            for p in 0..g.seats.len() { if p != s && p != l.me && !l.lost(p) && g.seats[p].bot == 0 && l.acks[p][s] > known { all = false } }
+            if all { l.cut[s] = std.num.max(known, g.seats[s].awake) + 1 }
+        } else if host && l.back[s] && !l.lost(s) && l.asked[s] <= 0.0 && l.at[s] + 12 >= l.turn {
+            l.asked[s] = 4.0
+            let _ = l.say(g, 11, s.to_u32(), 0)
+        }
+    }
+}
+
+/// Write a packet for everyone. Returns its length in words.
+pub fn Link.pack(mut l: Link, g: Game, mut out: Vec<u32>) {
+    let n: u64 = g.seats.len()
+    out.clear()
+    l.beat += 1
+    let flags: u32 = (if l.joining { 1 } else { 0 }) | (if !l.joining && g.seats[l.me].bot != 0 { 2 } else { 0 })
+    out.push(0x4d000000 | (flags << 16) | (l.me.to_u32() << 8) | n.to_u32())
+    out.push(l.beat)
+    out.push(l.turn)
+    let m: (u32, u32) = if l.marks.len() > 0 { l.marks[l.marks.len() - 1] } else { (0, 0) }
+    out.push(m.0)
+    out.push(m.1)
+    out.push(l.got.len().to_u32())
+    out.push(0)
+    for s in 0..n { out.push(if l.joining { 0 } else { l.streams[s].seal }) }
+    for s in 0..n { out.push(l.cut[s]) }
+    if l.joining {
+        out.push(0)
+        return
+    }
+    let count: u32 = 0
+    for s in 0..n {
+        let mine: bool = s == l.me && g.seats[s].bot == 0
+        // Pass on what someone who left had said, for those who never heard it.
+        let slow: bool = false
+        for p in 0..n { if p != l.me && p != s && l.cut[s] != 0 && !l.lost(p) && l.at[p] < l.cut[s] { slow = true } }
+        let relay: bool = s != l.me && ((g.seats[s].bot == 0 && l.lost(s)) || slow)
+        if !mine && !relay { continue }
+        let from: u32 = l.streams[s].seal
+        for p in 0..n { if p != l.me && p != s && !l.lost(p) && l.need[p] == 0 { from = std.num.min(from, l.acks[p][s]) } }
+        from = std.num.max(from, g.seats[s].awake)
+        let at: u64 = out.len()
+        out.push(0)
+        out.push(from)
+        out.push(l.streams[s].seal)
+        let k: u32 = 0
+        let i: u64 = l.streams[s].deeds.len()
+        while i > 0 && l.streams[s].deeds[i - 1].turn >= from { i -= 1 }
+        while i < l.streams[s].deeds.len() && k < 200 {
+            let d = l.streams[s].deeds[i]
+            out.push(d.turn)
+            out.push(d.word)
+            k += 1
+            i += 1
+        }
+        out[at] = s.to_u32() | (k << 8)
+        count += 1
+    }
+    out[HEAD - 1] = count
+    // Feed the log to whoever is coming back.
+    if l.host(g) == l.me {
+        for p in 0..n {
+            if p == l.me || l.need[p] == 0 || l.lost(p) { continue }
+            let from: u64 = (l.need[p] - 1).to_u64()
+            if from > l.kept { continue }
+            let len: u64 = std.num.min(l.kept - from, CHUNK)
+            out.push(len.to_u32() | (p.to_u32() << 16) | 0x80000000)
+            out.push(from.to_u32())
+            out.push(l.kept.to_u32())
+            out.push(l.kept_turn)
+            for i in 0..len { out.push(g.log[from + i]) }
+            return
+        }
+    }
+    out.push(0)
+}
+
+/// Read a packet. Anything that does not add up is dropped.
+pub fn Link.hear(mut l: Link, mut g: Game, w: [u32]) {
+    let n: u64 = g.seats.len()
+    if w.len() < HEAD + n * 2 + 1 || w[0] >> 24 != 0x4d || (w[0] & 255).to_u64() != n { return }
+    let p: u64 = ((w[0] >> 8) & 255).to_u64()
+    if p >= n || p == l.me || w[1] == l.beats[p] { return }
+    l.beats[p] = w[1]
+    l.silent[p] = 0.0
+    let flags: u32 = (w[0] >> 16) & 255
+    if flags & 1 != 0 {
+        // They have lost the match and want it again. Their old self is gone for good.
+        l.need[p] = w[5] + 1
+        l.back[p] = false
+        l.odd[p] = -1.0
+        if g.seats[p].bot == 0 && l.cut[p] == 0 { l.silent[p] = SILENT + 0.1 }
+        if g.seats[p].bot == 0 { l.gone_for[p] = std.f32.max(l.gone_for[p], 0.01) }
+        l.adopt(g, w, n, p)
+        return
+    }
+    l.need[p] = 0
+    l.back[p] = flags & 2 != 0
+    // They play a seat that a bot has here. That is normal for a moment, not for long.
+    if flags == 0 && g.seats[p].bot != 0 && p < l.me && !l.joining { l.odd[p] = std.f32.max(l.odd[p], 0.0) } else { l.odd[p] = -1.0 }
+    l.at[p] = w[2]
+    for s in 0..n { l.acks[p][s] = w[HEAD + s] }
+    if l.joining {
+        l.collect(mut g, w, n)
+        return
+    }
+    for m in l.marks { if m.0 == w[3] && w[3] > 0 && m.1 != w[4] && p == l.host(g) { l.broken = true } }
+    if g.seats[l.me].bot == 0 && g.seats[p].bot == 0 { l.margin = std.num.min(l.margin, l.acks[p][l.me].saturating_sub(l.at[p])) }
+    l.adopt(g, w, n, p)
+    let i: u64 = HEAD + n * 2
+    for _ in 0..std.num.min(w[HEAD - 1], n.to_u32()) {
+        if i + 3 > w.len() { return }
+        let s: u64 = (w[i] & 255).to_u64()
+        let k: u64 = (w[i] >> 8).to_u64()
+        let from: u32 = w[i + 1]
+        let seal: u32 = w[i + 2]
+        i += 3
+        if s >= n || i + k * 2 > w.len() { return }
+        if s != l.me && from <= l.streams[s].seal && seal > l.streams[s].seal && k < 200 {
+            for j: u64 in 0..k {
+                let t: u32 = w[i + j * 2]
+                if t >= l.streams[s].seal && t < seal { l.streams[s].deeds.push(Deed { turn: t, word: w[i + j * 2 + 1] }) }
+            }
+            l.streams[s].seal = seal
+        }
+        i += k * 2
+    }
+}
+
+/// Take over the host's word on who has been replaced.
+priv fn Link.adopt(mut l: Link, g: Game, w: [u32], n: u64, p: u64) {
+    if l.joining { return }
+    for s in 0..n {
+        let c: u32 = w[HEAD + n + s]
+        if c == 0 || l.cut[s] != 0 || g.seats[s].bot != 0 || c - 1 < g.seats[s].awake { continue }
+        if l.turn >= c && (l.turn > c || l.sub > 0) {
+            if p < l.me { l.broken = true }
+            continue
+        }
+        l.cut[s] = c
+    }
+}
+
+/// Add a piece of the log, and once it is whole, play it.
+priv fn Link.collect(mut l: Link, mut g: Game, w: [u32], n: u64) {
+    let i: u64 = HEAD + n * 2
+    for _ in 0..std.num.min(w[HEAD - 1], n.to_u32()) {
+        if i + 3 > w.len() { return }
+        i += 3 + (w[i] >> 8).to_u64() * 2
+    }
+    if i + 4 > w.len() || w[i] >> 31 == 0 || ((w[i] >> 16) & 255).to_u64() != l.me { return }
+    let len: u64 = (w[i] & 65535).to_u64()
+    if w[i + 1].to_u64() != l.got.len() || i + 4 + len > w.len() { return }
+    for j in 0..len { l.got.push(w[i + 4 + j]) }
+    l.whole = w[i + 2]
+    if l.got.len().to_u32() != l.whole { return }
+    l.turn = w[i + 3]
+    g.rerun(l.got, l.turn * TURN)
+    l.joining = false
+    l.kept = g.log.len()
+    l.kept_turn = l.turn
+    for s in 0..n {
+        l.streams[s].seal = std.num.max(l.turn, g.seats[s].awake)
+        l.streams[s].deeds.clear()
+        l.cut[s] = 0
+    }
+}
+
+/// How much of the log has arrived, from 0 to 1.
+pub fn Link.loaded(l: Link) -> f32 {
+    if !l.joining { return 1.0 }
+    if l.whole == 0 { return 0.0 }
+    l.got.len().to_f32() / l.whole.to_f32()
+}
+
+// ── A bad network, for the tests ───────────────────────────────────────────────────────────
+
+pub struct Mail { to: u64, at: f32, words: Vec<u32> }
+pub struct Net { games: Vec<Game>, links: Vec<Link>, up: Vec<bool>, mail: Vec<Mail>, dice: std.rand.Rng, now: f32, loss: f32, lag: f32, seats: Vec<u32>, mended: u32 }
+
+pub fn Net.new(mode: u32, n: u64, seed: u64, loss: f32, lag: f32) -> Net {
+    let t = Net { games: [], links: [], up: [], mail: [], dice: std.rand.seeded(seed), now: 0.0, loss, lag, seats: [], mended: 0 }
+    let seats: Vec<u32> = []
+    for s in 0..n { seats.push(if mode == VERSUS { (s.to_u32() % 2) << 4 } else { 0 }) }
+    t.seats = seats.clone()
+    for s in 0..n {
+        let g = Game.party(mode, seed, 1, seats)
+        g.fx.quiet = true
+        t.games.push(move g)
+        t.links.push(Link.new(s, n, false))
+        t.up.push(true)
+    }
+    t
+}
+
+pub fn Net.run(mut t: Net, seconds: f32) {
+    let end: f32 = t.now + seconds
+    let n: u64 = t.games.len()
+    let out: Vec<u32> = []
+    while t.now < end {
+        t.now += 0.033
+        for s in 0..n {
+            if !t.up[s] { continue }
+            if t.links[s].broken {
+                // What the page does: start over from the host's log.
+                let g = Game.party(t.games[s].mode, t.games[s].seed, t.games[s].hard, t.seats)
+                g.fx.quiet = true
+                t.games[s] = move g
+                t.links[s] = Link.new(s, n, true)
+                t.mended += 1
+            }
+            let _ = t.links[s].pass(mut t.games[s], 0.025 + t.dice.unit_f32() * 0.016)
+            if t.dice.below(14) == 0 {
+                let op: u32 = [1u32, 1, 1, 2, 3, 4, 5, 6, 7][t.dice.below(9)]
+                let _ = t.links[s].say(t.games[s], op, t.dice.below(if op == 1 { 24 } else { 6 }).to_u32(), t.dice.below(CELLS).to_u32())
+            }
+            for p in 0..n { if t.up[p] { t.links[s].here[p] = true } }
+            t.links[s].pack(t.games[s], mut out)
+            for p in 0..n {
+                if p == s || !t.up[p] || t.dice.unit_f32() < t.loss { continue }
+                t.mail.push(Mail { to: p, at: t.now + t.lag * (0.5 + t.dice.unit_f32()), words: out.clone() })
+            }
+        }
+        let i: u64 = 0
+        while i < t.mail.len() {
+            if t.mail[i].at > t.now {
+                i += 1
+                continue
+            }
+            let to: u64 = t.mail[i].to
+            if t.up[to] { t.links[to].hear(mut t.games[to], t.mail[i].words) }
+            let last: u64 = t.mail.len() - 1
+            t.mail.swap(i, last)
+            t.mail.truncate(last)
+        }
+    }
+}
+
+/// Everyone still playing agrees on every mark they share, and has kept up.
+pub fn Net.agree(t: Net) -> bool {
+    for a in 0..t.links.len() {
+        for b in 0..a {
+            if !t.up[a] || !t.up[b] { continue }
+            let same: u32 = 0
+            for x in t.links[a].marks { for y in t.links[b].marks { if x.0 == y.0 { if x.1 != y.1 { return false }; same += 1 } } }
+            if same < 4 { return false }
+        }
+    }
+    true
+}
+
+test "four machines stay in step through loss and lag" {
+    let t = Net.new(TOGETHER, 4, 3, 0.25, 0.12)
+    t.run(60.0)
+    assert t.agree()
+    assert t.links[0].turn > 420
+    for l in t.links { assert !l.broken }
+}
+
+test "a player who drops is replaced, and can come back" {
+    let t = Net.new(VERSUS, 4, 8, 0.15, 0.1)
+    t.run(20.0)
+    t.up[2] = false
+    for s in [0u64, 1, 3] { t.links[s].seen(2, false) }
+    t.run(12.0)
+    assert t.agree() && t.games[0].seats[2].bot == 2 && t.games[3].seats[2].bot == 2
+    // They load the page again, knowing nothing but which seat was theirs.
+    let g = Game.party(VERSUS, 8, 1, [0u32, 16, 0, 16])
+    g.fx.quiet = true
+    t.games[2] = move g
+    t.links[2] = Link.new(2, 4, true)
+    t.up[2] = true
+    t.run(25.0)
+    assert !t.links[2].joining
+    assert t.games[0].seats[2].bot == 0 && t.games[2].seats[2].bot == 0
+    assert t.agree()
+}
+
+test "the host can leave too" {
+    let t = Net.new(TOGETHER, 3, 21, 0.1, 0.08)
+    t.run(10.0)
+    t.up[0] = false
+    t.run(20.0)
+    assert t.games[1].seats[0].bot == 2 && t.agree()
+    assert t.links[1].turn > 170 && t.links[1].host(t.games[1]) == 1
+}

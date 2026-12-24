@@ -1,0 +1,60 @@
+/// `blood run --release maul.storm.main`: matches over a terrible network, with players dropping
+/// out and coming back at random. Prints any that fall out of step or stall.
+namespace maul.storm
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let bad: u32 = 0
+        let turns: u64 = 0
+        let returns: u32 = 0
+        let mended: u32 = 0
+        for seed: u64 in 1..61 {
+            let dice = std.rand.seeded(seed * 77)
+            let n: u64 = 2 + dice.below(7)
+            let mode: u32 = if dice.below(2) == 0 { maul.TOGETHER } else { maul.VERSUS }
+            let t = maul.Net.new(mode, n, seed, dice.unit_f32() * 0.45, 0.03 + dice.unit_f32() * 0.3)
+            let seats: Vec<u32> = []
+            for s in 0..n { seats.push(if mode == maul.VERSUS { (s.to_u32() % 2) << 4 } else { 0 }) }
+            for _ in 0..8 {
+                t.run(3.0 + dice.unit_f32() * 9.0)
+                let who: u64 = dice.below(n)
+                let up: u64 = 0
+                for s in 0..n { if t.up[s] && !t.links[s].joining && s != who { up += 1 } }
+                if t.up[who] && up > 0 {
+                    t.up[who] = false
+                    // Half the time the page notices at once; otherwise silence has to tell.
+                    if dice.below(2) == 0 { for s in 0..n { t.links[s].seen(who, false) } }
+                } else if !t.up[who] {
+                    let g = maul.Game.party(mode, seed, 1, seats)
+                    g.fx.quiet = true
+                    t.games[who] = move g
+                    t.links[who] = maul.Link.new(who, n, true)
+                    t.up[who] = true
+                    returns += 1
+                }
+            }
+            t.run(45.0)
+            let lead: u32 = 0
+            for s in 0..n { if t.up[s] { lead = std.num.max(lead, t.links[s].turn) } }
+            turns += lead.to_u64()
+            let why: Vec<str> = []
+            mended += t.mended
+            for s in 0..n {
+                if !t.up[s] { continue }
+                if t.links[s].broken { why.push(" $s broken") }
+                if t.links[s].joining { why.push(" $s joining") }
+                if t.links[s].turn + 25 < lead { why.push(" $s behind ${t.links[s].turn}") }
+                if t.games[s].seats[s].bot != 0 { why.push(" $s benched") }
+            }
+            if !t.agree() { why.push(" DISAGREE") }
+            if lead < 420 { why.push(" slow") }
+            if why.len() > 0 {
+                bad += 1
+                std.sys.Stdio.write_out("seed $seed players $n loss ${t.loss} lag ${t.lag} lead $lead:")?
+                for y in why { std.sys.Stdio.write_out(y)? }
+                std.sys.Stdio.write_out("\n")?
+            }
+        }
+        std.sys.Stdio.write_out("60 matches, $turns turns, $returns returns, $mended re-synced, $bad bad\n")?
+    }
+}

@@ -90,7 +90,7 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
 #veil{position:absolute;inset:0;background:#080408;opacity:0}
 #card{position:relative;width:100%;max-width:580px;max-height:calc(100dvh - var(--t) - 28px);overflow:auto;overscroll-behavior:contain;scrollbar-width:none;background:var(--pit);border-radius:30px 30px 0 0;padding:20px 16px calc(var(--b) + 18px);will-change:transform}
 #card::after{content:"";position:absolute;left:0;right:0;top:100%;height:120px;background:var(--pit)}
-#card h2{font-size:38px}#card>p{margin:6px 0 13px;line-height:1.25;color:var(--ash)}#card .modes{max-width:none}
+#card h2{font-size:38px}#card h2+.modes,#card h2+dl{margin-top:14px}#card>p{margin:6px 0 13px;line-height:1.25;color:var(--ash)}#card .modes{max-width:none}
 .grab{position:absolute;top:0;left:0;right:0;height:24px;touch-action:none}.grab::after{content:"";position:absolute;top:8px;left:50%;width:42px;height:5px;margin-left:-21px;border-radius:9px;background:var(--edge)}
 .els{display:grid;gap:6px}.quad{display:grid;grid-template-columns:1fr 1fr;width:84px}.quad img{width:42px!important;height:42px!important}
 .el{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:var(--slab);border-radius:20px;padding:5px 14px 5px 7px;line-height:1.15;min-height:88px}
@@ -102,16 +102,16 @@ dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:0 0 14px;font
 #bar2{width:220px;height:6px;border-radius:9px;background:var(--slab);overflow:hidden}#bar2 i{display:block;height:100%;background:var(--blood);transform-origin:left;transform:scaleX(0)}
 </style>
 <div id="title" hidden>
-  <header><h1>Bloodmaul</h1><p>Maze tower defense, written in Blood</p></header>
+  <header><h1>Bloodmaul</h1></header>
   <div class="modes" id="modes">
     <button class="mode main key" id="resume" hidden></button>
     <div class="pick" id="hard" role="group" aria-label="Difficulty, by lives"></div>
-    <button class="mode main key" data-mode="0"><b>Maul</b><small>Hold the Heart for 30 levels</small></button>
-    <div class="two"><button class="mode key" data-mode="1"><b>War</b><small>Out-send a rival mazer</small></button>
-    <button class="mode key" data-mode="2"><b>Bloodbath</b><small>Pour in thousands</small></button></div>
+    <button class="mode main key" data-mode="0"><b>Maul</b><small>30 levels</small></button>
+    <div class="two"><button class="mode key" data-mode="1"><b>War</b><small>Against a rival</small></button>
+    <button class="mode key" data-mode="2"><b>Bloodbath</b><small>Thousands at once</small></button></div>
   </div>
 </div>
 <div id="sheet" hidden><div id="veil"></div><div id="card"></div></div>
-<div id="wait"><h2 class="big" style="font-size:60px">Bloodmaul</h2><div id="bar2"><i></i></div><span id="waitS">Sculpting</span></div>
+<div id="wait"><h2 class="big" style="font-size:60px">Bloodmaul</h2><div id="bar2"><i></i></div><span id="waitS"></span></div>
 <script type="module" src="main.js"></script>
 </body></html>

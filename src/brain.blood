@@ -33,6 +33,23 @@ pub fn Brain.new(seed: u64, side: u64, pace: f32) -> Brain {
     Brain { side, plan: move plan, at: 0, wait: 0.5, pace, greed: 0.4 + rng.unit_f32() * 0.35, want: [a, b, c], sent: 0, goal: SENDS }
 }
 
+/// Take over a maze someone else began: go on with their elements, not its own favorites.
+pub fn Brain.adopt(mut m: Brain, b: Board) {
+    let from: u32 = 0
+    for l: u32 in 0..3 {
+        for e: u32 in 0..6 {
+            if b.elem[e.to_u64()] == 3 - l && from < 3 {
+                for i: u64 in from.to_u64()..3 {
+                    if m.want[i] == e { m.want[i] = m.want[from.to_u64()] }
+                }
+                m.want[from.to_u64()] = e
+                from += 1
+            }
+        }
+    }
+    m.sent = b.wave
+}
+
 /// A rough worth for a tower's special effects, as a multiple of its plain damage.
 pub fn worth(d: Def) -> f32 {
     let k: f32 = 1.0 + d.splash * 1.1 + d.burn * 0.5 + d.bleed * 0.7 + d.slow * 1.4 + d.chain.to_f32() * 0.42

@@ -35,6 +35,6 @@ export async function wake(bytes) {
     replay: (mode, seed, hard, tick, log) => scratch(4 * Math.max(log.length, 1), p => { u32(p, log.length).set(log); return e.bm_replay(mode, seed, hard, tick, p, log.length); }),
     effect: (id, sr) => scratch(4 * sr * 5, p => { const n = e.bm_effect(id, sr, p, sr * 5); return f32(p, n).slice(); }),
     room: sr => { const n = Math.floor(sr * 2.2) * 2; return scratch(4 * n, p => { e.bm_room(sr, p, n); return f32(p, n).slice(); }); },
-    music(h, heat, n) { this.pm ??= P(n * 8); e.bm_music(h, heat, this.pm, n * 2); return f32(this.pm, n * 2); },
+bed: sr => { const n = Math.floor(sr * 9) * 2; return scratch(4 * n, p => { e.bm_bed(sr, p, n); return f32(p, n).slice(); }); },
   };
 }

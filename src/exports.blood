@@ -141,7 +141,7 @@ pub fn bm_hud(h: u64, me: u32, picked: u32, mut out: [f32]) {
     for i in 0..out.len() { out[i] = 0.0 }
     a.scene.picked = picked
     out[0] = a.game.mode.to_f32()
-    out[1] = a.game.over.to_f32()
+    out[1] = a.game.result(me.to_u64()).to_f32()
     out[2] = a.game.tick.to_f32()
     out[3] = a.game.boards[me.to_u64()].wave.to_f32()
     out[4] = a.game.boards[me.to_u64()].lives.to_f32()
@@ -176,6 +176,9 @@ pub fn bm_hud(h: u64, me: u32, picked: u32, mut out: [f32]) {
     let heat: f32 = std.f32.min(a.game.boards[me.to_u64()].live.to_f32() / 34.0, 0.62) + (if near < 9.0 { 0.25 } else { 0.0 })
     if boss { heat = std.f32.max(heat, 0.95) }
     out[27] = std.f32.min(heat, 1.0)
+    // Which part of the score fits: 0 rest, 1 the fight, 2 trouble, 3 a boss or the last lives.
+    let calm: bool = a.game.boards[me.to_u64()].live == 0 && a.game.boards[me.to_u64()].groups.len() == 0
+    out[47] = if a.game.over != 0 || a.game.mode == maul.DEMO { 0.0 } else if boss || (a.game.boards[me.to_u64()].lives <= 3 && !calm && a.game.hard < 4) { 3.0 } else if calm { 0.0 } else if heat > 0.6 || a.game.mode == maul.BATH { 2.0 } else { 1.0 }
     out[28] = if a.game.endless { 1.0 } else { 0.0 }
     out[29] = a.game.hard.to_f32()
     let c: u64 = picked.to_u64()
@@ -311,19 +314,12 @@ pub fn bm_effect(id: u32, sr: f32, mut out: [f32]) -> u32 {
     n.to_u32()
 }
 
+/// Wind and fire, left channel then right.
+@export("bm_bed")
+pub fn bm_bed(sr: f32, mut out: [f32]) { synth.bed(sr, mut out) }
+
 @export("bm_room")
 pub fn bm_room(sr: f32, mut out: [f32]) { synth.room(sr, mut out) }
-
-@export("bm_score")
-pub fn bm_score(sr: f32) -> u64 { std.hot.box_new<synth.Score>(synth.Score.new(sr)) }
-
-@export("bm_music")
-pub fn bm_music(h: u64, heat: f32, mut out: [f32]) {
-    let .Some(s) = std.hot.try_box_take<synth.Score>(h) else { return }
-    defer { std.hot.box_put<synth.Score>(h, move s) }
-    let n: u64 = out.len()
-    s.render(mut out[0..n], heat)
-}
 
 /// Keeps every export above reachable from the module's root.
 @export("bm_root")
@@ -363,8 +359,7 @@ pub fn main(flag: u32) -> u32 {
         bm_portrait(0, 1, mut f, mut u)
         let _ = bm_effect(1, 8000.0, mut f)
         bm_room(8000.0, mut f)
-        let s = bm_score(8000.0)
-        bm_music(s, 0.0, mut f)
+        bm_bed(200.0, mut f)
         let _ = bm_close(h)
     }
     1

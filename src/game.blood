@@ -1,10 +1,22 @@
-/// A whole match: one or two boards, their minds, and the log that can replay it.
+/// A whole match: one field for each player, the minds of any bots, and the log that can replay
+/// it.
 namespace maul
 
 pub const MAUL: u32 = 0
 pub const WAR: u32 = 1
 pub const BATH: u32 = 2
 pub const DEMO: u32 = 3
+/// Everyone holds one Heart; what gets through your maze walks into the next player's.
+pub const TOGETHER: u32 = 4
+/// Teams send creeps at each other until one is left.
+pub const VERSUS: u32 = 5
+
+pub const SEATS: u64 = 8
+
+/// A player's place. `bot` is 0 for a person, then 1 to 3 by skill. A person coming back is
+/// waited for only from turn `awake`.
+@derive(Copy)
+pub struct Seat { team: u32, bot: u32, ready: bool, awake: u32 }
 
 pub struct Game {
     mode: u32
@@ -12,8 +24,10 @@ pub struct Game {
     hard: u32
     boards: Vec<Board>
     minds: Vec<Brain>
+    seats: Vec<Seat>
     fx: Fx
     tick: u32
+    /// 0 while playing, then 1 for a win and 2 for a loss, or 10 and up for the team that won.
     over: u32
     endless: bool
     log: Vec<u32>
@@ -24,31 +38,50 @@ pub struct Game {
 pub const LIVES: [i32; 5] = [100, 40, 20, 10, 1]
 
 pub fn Game.new(mode: u32, seed: u64, hard: u32) -> Game {
-    let sides: u64 = if mode == WAR { 2 } else { 1 }
+    let seats: Vec<u32> = [0]
+    if mode == WAR { seats.push(18) }
+    if mode == DEMO { seats[0] = 3 }
+    Game.party(mode, seed, hard, seats)
+}
+
+/// Start a match for these seats. Each is a bot's skill, or 0 for a person, plus 16 for its team.
+pub fn Game.party(mode: u32, seed: u64, hard: u32, seats: [u32]) -> Game {
+    let n: u64 = seats.len()
     let g = Game {
-        mode, seed, hard, boards: [], minds: [], fx: Fx.new(sides), tick: 0, over: 0, endless: false, log: [], flood: 1.0
+        mode, seed, hard, boards: [], minds: [], seats: [], fx: Fx.new(n), tick: 0, over: 0, endless: false, log: [], flood: 1.0
     }
-    for s in 0..sides { g.boards.push(Board.new(seed, s.to_u32())) }
-    if mode == WAR {
-        g.minds.push(Brain.new(seed ^ 0x51ed, 1, 0.42))
-        g.boards[1].gold += 60.0
-        for s in 0..2u64 {
-            g.boards[s].clock = 30.0
+    for s in 0..n {
+        g.boards.push(Board.new(seed, s.to_u32()))
+        g.seats.push(Seat { team: seats[s] >> 4, bot: seats[s] & 15, ready: false, awake: 0 })
+        if seats[s] & 15 > 0 { g.minds.push(Brain.new(seed ^ (if mode == DEMO { 0x77 } else { 0x51ed + s * 977 }), s, pace_of(seats[s] & 15))) }
+        if g.fights() {
+            g.boards[s].clock = if mode == WAR { 30.0 } else { 45.0 }
             g.boards[s].income = 14.0
             g.boards[s].lives = 25
             g.boards[s].gold += 50.0
             g.boards[s].war = true
+        } else {
+            g.boards[s].lives = LIVES[std.num.min(hard, 4).to_u64()]
+        }
+        if mode == TOGETHER {
+            g.boards[s].paced = true
+            g.boards[s].relay = n.to_u32() - 1
         }
     }
-    if mode == MAUL { g.boards[0].lives = LIVES[std.num.min(hard, 4).to_u64()] }
+    if mode == WAR { g.boards[1].gold += 60.0 }
     if mode == DEMO {
-        g.minds.push(Brain.new(seed ^ 0x77, 0, 0.2))
         g.boards[0].gold = 420.0
         g.boards[0].clock = 1.5
+        g.boards[0].lives = 20
     }
     if mode == BATH { g.arm_bath() }
     g
 }
+
+priv fn pace_of(bot: u32) -> f32 { if bot == 1 { 1.1 } else if bot == 2 { 0.42 } else { 0.2 } }
+
+/// Is this a match where players send creeps at each other?
+pub fn Game.fights(g: Game) -> bool { g.mode == WAR || g.mode == VERSUS }
 
 /// Bloodbath starts with a finished, fully leveled maze and no way to lose.
 priv fn Game.arm_bath(mut g: Game) {
@@ -70,13 +103,33 @@ priv fn Game.arm_bath(mut g: Game) {
     g.fx.quiet = false
 }
 
-pub fn Game.pack(mut g: Game, side: u64, i: u32) -> u32 {
-    if g.mode != WAR || g.over != 0 || i >= SENDS { return 1 }
+/// Who a pack goes to when no one is named: the living enemy across from this seat.
+pub fn Game.foe(g: Game, who: u64) -> Option<u64> {
+    let rank: u64 = 0
+    for s in 0..who { if g.seats[s].team == g.seats[who].team { rank += 1 } }
+    let list: Vec<u64> = []
+    for k in 1..g.boards.len() {
+        let s: u64 = (who + k) % g.boards.len()
+        if g.seats[s].team != g.seats[who].team && !g.boards[s].fallen { list.push(s) }
+    }
+    if list.len() == 0 { return .None }
+    .Some(list[rank % list.len()])
+}
+
+/// Buy pack `a & 15` and send it at seat `(a >> 4) - 1`, or at whoever is across.
+pub fn Game.pack(mut g: Game, who: u64, a: u32) -> u32 {
+    let i: u32 = a & 15
+    if !g.fights() || g.over != 0 || i >= SENDS { return 1 }
     let s = send_def(i)
-    if g.boards[side].gold < s.cost { return 2 }
-    g.boards[side].gold -= s.cost
-    g.boards[side].income += s.income
-    let to: u64 = 1 - side
+    if g.boards[who].gold < s.cost { return 2 }
+    let .Some(across) = g.foe(who) else { return 1 }
+    let to: u64 = across
+    if a >> 4 > 0 {
+        let t: u64 = (a >> 4).to_u64() - 1
+        if t < g.boards.len() && g.seats[t].team != g.seats[who].team && !g.boards[t].fallen { to = t }
+    }
+    g.boards[who].gold -= s.cost
+    g.boards[who].income += s.income
     let n: u32 = std.num.max(g.boards[to].wave, 1)
     let base = wave(g.seed, n)
     let d = creep_def(s.kind)
@@ -88,47 +141,126 @@ pub fn Game.pack(mut g: Game, side: u64, i: u32) -> u32 {
     0
 }
 
+pub fn Game.command(mut g: Game, op: u32, a: u32, c: u32) -> u32 { g.act(0, op, a, c) }
+
 /// Every player action goes through here, and nothing else changes a match. That is what makes
-/// the log a complete recording.
-pub fn Game.command(mut g: Game, op: u32, a: u32, c: u32) -> u32 {
+/// the log a complete recording, and lets far-apart machines play the same match.
+pub fn Game.act(mut g: Game, who: u64, op: u32, a: u32, c: u32) -> u32 {
+    if who >= g.boards.len() || (g.boards[who].fallen && op < 10) { return 1 }
     let r: u32 = match op {
-        1 => g.boards[0].build(mut g.fx, a, c),
-        2 => g.boards[0].upgrade(mut g.fx, c),
-        3 => g.boards[0].sell(mut g.fx, c),
-        4 => g.aim(a, c),
-        5 => g.hurry(),
-        6 => g.boards[0].pick(a),
-        7 => g.pack(0, a),
+        1 => g.boards[who].build(mut g.fx, a, c),
+        2 => g.boards[who].upgrade(mut g.fx, c),
+        3 => g.boards[who].sell(mut g.fx, c),
+        4 => g.aim(who, a, c),
+        5 => g.hurry(who),
+        6 => g.boards[who].pick(a),
+        7 => g.pack(who, a),
         8 => g.go_on(),
         9 => g.pour(a),
+        10 => g.hand_over(who, a),
+        11 => g.hand_back(who),
+        12 => g.gift(who, a, c),
         _ => 1,
     }
     if r == 0 {
         g.log.push(g.tick)
         g.log.push(op | (a << 8))
-        g.log.push(c)
+        g.log.push(c | (who.to_u32() << 16))
     }
     r
 }
 
-priv fn Game.aim(mut g: Game, a: u32, c: u32) -> u32 {
-    if c.to_u64() >= CELLS || g.boards[0].walls[c.to_u64()] == 0 { return 1 }
-    let i: u64 = (g.boards[0].walls[c.to_u64()] - 1).to_u64()
-    g.boards[0].towers[i].mode = a % 3
+priv fn Game.aim(mut g: Game, who: u64, a: u32, c: u32) -> u32 {
+    if c.to_u64() >= CELLS || g.boards[who].walls[c.to_u64()] == 0 { return 1 }
+    let i: u64 = (g.boards[who].walls[c.to_u64()] - 1).to_u64()
+    g.boards[who].towers[i].mode = a % 3
     0
 }
 
-priv fn Game.hurry(mut g: Game) -> u32 {
+/// Call the next level early. With company, it comes once every person has asked for it.
+priv fn Game.hurry(mut g: Game, who: u64) -> u32 {
     if g.mode == WAR || g.mode == BATH || g.over != 0 { return 1 }
+    if g.mode == VERSUS {
+        if g.boards[who].wave > 0 || g.seats[who].ready { return 1 }
+        g.seats[who].ready = true
+        if g.all_ready() { for s in 0..g.boards.len() { g.boards[s].clock = std.f32.min(g.boards[s].clock, 3.0) } }
+        return 0
+    }
+    if g.mode == TOGETHER {
+        if g.seats[who].ready || g.busy() { return 1 }
+        g.seats[who].ready = true
+        if g.all_ready() { g.advance_all() }
+        return 0
+    }
     if g.boards[0].groups.len() > 0 { return 1 }
     g.boards[0].call_wave(mut g.fx)
     0
 }
 
+priv fn Game.all_ready(g: Game) -> bool {
+    for s in 0..g.seats.len() { if g.seats[s].bot == 0 && !g.seats[s].ready && !g.boards[s].fallen { return false } }
+    true
+}
+
+/// Are creeps still coming through any gate?
+priv fn Game.busy(g: Game) -> bool {
+    for b in g.boards { if b.groups.len() > 0 || b.away.len() > 0 { return true } }
+    false
+}
+
+priv fn Game.advance_all(mut g: Game) {
+    for s in 0..g.boards.len() {
+        g.boards[s].call_wave(mut g.fx)
+        g.boards[s].clock = 0.0
+        g.seats[s].ready = false
+    }
+}
+
 priv fn Game.go_on(mut g: Game) -> u32 {
-    if g.over != 1 || g.mode != MAUL { return 1 }
+    if g.over != 1 || (g.mode != MAUL && g.mode != TOGETHER) { return 1 }
     g.endless = true
     g.over = 0
+    0
+}
+
+/// A bot of skill `a` takes the seat of someone who has gone.
+priv fn Game.hand_over(mut g: Game, who: u64, a: u32) -> u32 {
+    if g.seats[who].bot != 0 { return 1 }
+    g.seats[who].bot = std.num.clamp(a, 1, 3)
+    let m = Brain.new(g.seed ^ (0x9d + who * 31), who, pace_of(g.seats[who].bot))
+    m.adopt(g.boards[who])
+    g.minds.push(move m)
+    if g.mode == TOGETHER && !g.busy() && g.all_ready() && g.any_ready() { g.advance_all() }
+    0
+}
+priv fn Game.any_ready(g: Game) -> bool {
+    for s in g.seats { if s.ready { return true } }
+    false
+}
+
+priv fn Game.hand_back(mut g: Game, who: u64) -> u32 {
+    if g.seats[who].bot == 0 { return 1 }
+    g.seats[who].bot = 0
+    g.seats[who].awake = g.tick / TURN + 20
+    for i in 0..g.minds.len() {
+        if g.minds[i].side == who {
+            let _ = try g.minds.remove(i)
+            break
+        }
+    }
+    0
+}
+
+/// Give `a` times ten gold to a teammate.
+priv fn Game.gift(mut g: Game, who: u64, a: u32, c: u32) -> u32 {
+    let to: u64 = c.to_u64()
+    let sum: f32 = a.to_f32() * 10.0
+    if to >= g.boards.len() || to == who || g.boards[to].fallen || g.over != 0 { return 1 }
+    if g.fights() && g.seats[to].team != g.seats[who].team { return 1 }
+    if g.boards[who].gold < sum { return 2 }
+    g.boards[who].gold -= sum
+    g.boards[to].gold += sum
+    g.fx.cue(22, 5.5, 0.8, to.to_u32())
     0
 }
 
@@ -146,14 +278,49 @@ priv fn Game.pour(mut g: Game, n: u32) -> u32 {
 pub fn Game.step(mut g: Game) {
     g.tick += 1
     if g.over == 0 || g.mode == DEMO {
+        let pool: i32 = g.boards[0].lives
         for s in 0..g.boards.len() { g.boards[s].step(mut g.fx) }
+        if g.mode == TOGETHER { g.share(pool) }
         for i in 0..g.minds.len() {
             let s: u64 = g.minds[i].side
-            if g.minds[i].think(mut g.boards[s], mut g.fx, g.mode == WAR) is .Some(p) { let _ = g.pack(s, p) }
+            if g.boards[s].fallen { continue }
+            if g.minds[i].think(mut g.boards[s], mut g.fx, g.fights()) is .Some(p) { let _ = g.pack(s, p) }
         }
         g.judge()
     }
     g.fx.step(DT)
+}
+
+/// A shared match: one pool of lives, one clock, and leaks that walk on to the next maze.
+priv fn Game.share(mut g: Game, pool: i32) {
+    let n: u64 = g.boards.len()
+    let lost: i32 = 0
+    let doom: bool = false
+    for s in 0..n {
+        lost += pool - g.boards[s].lives
+        if g.boards[s].doomed { doom = true }
+    }
+    for s in 0..n {
+        g.boards[s].lives = pool - lost
+        g.boards[s].doomed = doom
+        if lost > 0 { g.boards[s].beat = 1.0 }
+        while (try g.boards[s].away.pop()).ok() is .Some(c) {
+            g.boards[(s + 1) % n].receive(c)
+            g.fx.cue(32, 5.5, 0.7, ((s + 1) % n).to_u32())
+        }
+    }
+    let quiet: bool = !g.busy()
+    for b in g.boards { if b.live > 0 { quiet = false } }
+    if quiet && g.boards[0].done < g.boards[0].wave {
+        for s in 0..n {
+            g.boards[s].clear(mut g.fx)
+            g.boards[s].clock = 20.0
+        }
+    }
+    if g.boards[0].clock > 0.0 {
+        for s in 0..n { g.boards[s].clock = std.f32.max(g.boards[s].clock - DT, 0.0) }
+        if g.boards[0].clock == 0.0 { g.advance_all() }
+    }
 }
 
 priv fn Game.judge(mut g: Game) {
@@ -162,23 +329,48 @@ priv fn Game.judge(mut g: Game) {
         g.boards[0].picks = 0
         return
     }
-    if g.boards[0].lives <= 0 || (g.boards[0].doomed && g.mode == MAUL && !g.endless) { g.over = 2 }
-    if g.mode == WAR && g.over == 0 && g.boards[1].lives <= 0 { g.over = 1 }
-    if g.mode == MAUL && g.over == 0 && !g.endless && g.boards[0].wave >= LAST_WAVE && g.boards[0].live == 0 && g.boards[0].groups.len() == 0 {
-        g.over = 1
+    if g.mode == VERSUS {
+        let last: u32 = 99
+        let many: bool = false
+        for s in 0..g.boards.len() {
+            if g.boards[s].lives <= 0 && !g.boards[s].fallen {
+                g.boards[s].fall()
+                g.fx.cue(34, 5.5, 0.8, s.to_u32())
+            }
+            if !g.boards[s].fallen {
+                if last != 99 && last != g.seats[s].team { many = true }
+                last = g.seats[s].team
+            }
+        }
+        if !many { g.over = 10 + (if last == 99 { 0 } else { last }) }
+    } else {
+        if g.boards[0].lives <= 0 || (g.boards[0].doomed && !g.fights() && !g.endless) { g.over = 2 }
+        if g.mode == WAR && g.over == 0 && g.boards[1].lives <= 0 { g.over = 1 }
+        if !g.fights() && g.over == 0 && !g.endless && g.boards[0].wave >= LAST_WAVE && g.mode != DEMO {
+            let done: bool = !g.busy()
+            for b in g.boards { if b.live > 0 { done = false } }
+            if done { g.over = 1 }
+        }
     }
-    if g.over != 0 { g.fx.cue(if g.over == 1 { 33 } else { 34 }, 5.5, 1.0, 0) }
+    if g.over != 0 { g.fx.cue(if g.over == 2 { 34 } else { 33 }, 5.5, 1.0, 0) }
+}
+
+/// How the match stands for one player: 0 still on, 1 won, 2 lost.
+pub fn Game.result(g: Game, who: u64) -> u32 {
+    if g.over < 10 { return g.over }
+    if g.over - 10 == g.seats[who].team { 1 } else { 2 }
 }
 
 /// A fingerprint of everything the rules depend on.
 @overflow(wrap)
 pub fn Game.digest(g: Game) -> u64 {
-    let h: u64 = 0xcbf29ce484222325
+    let h: u64 = 0xcbf29ce484222325 ^ g.tick.to_u64()
     for b in g.boards {
         for c in b.creeps {
             if c.alive { h = ((h ^ c.x.to_bits().to_u64()) * 0x100000001b3 ^ c.hp.to_bits().to_u64()) * 0x100000001b3 }
         }
         h = ((h ^ b.gold.to_bits().to_u64()) * 0x100000001b3 ^ b.kills.to_u64()) * 0x100000001b3
+        h = ((h ^ b.lives.to_u32().to_u64()) * 0x100000001b3 ^ b.towers.len()) * 0x100000001b3
     }
     h
 }
@@ -186,18 +378,54 @@ pub fn Game.digest(g: Game) -> u64 {
 /// Rebuild a match from its log, up to `tick`.
 pub fn Game.replay(mode: u32, seed: u64, hard: u32, log: [u32], tick: u32) -> Game {
     let g = Game.new(mode, seed, hard)
+    g.rerun(log, tick)
+    g
+}
+
+/// Play a log into a new match, without the show.
+pub fn Game.rerun(mut g: Game, log: [u32], tick: u32) {
     g.fx.quiet = true
     let i: u64 = 0
     while g.tick < tick || i + 2 < log.len() {
         while i + 2 < log.len() && log[i] == g.tick {
-            let _ = g.command(log[i + 1] & 255, log[i + 1] >> 8, log[i + 2])
+            let _ = g.act((log[i + 2] >> 16).to_u64(), log[i + 1] & 255, log[i + 1] >> 8, log[i + 2] & 65535)
             i += 3
         }
         if g.tick >= tick { break }
         g.step()
     }
     g.fx.quiet = false
-    g
+}
+
+test "a leak walks on through every maze before it costs a life" {
+    let g = Game.party(TOGETHER, 5, 2, [0u32, 0, 0])
+    g.fx.quiet = true
+    for s: u64 in 0..3 { let _ = g.act(s, 6, 1, 0) }
+    assert g.act(0, 5, 0, 0) == 0 && g.boards[0].wave == 0
+    assert g.act(1, 5, 0, 0) == 0
+    assert g.act(2, 5, 0, 0) == 0 && g.boards[0].wave == 1 && g.boards[2].wave == 1
+    let each: u32 = wave(5, 1).count
+    let most: u32 = 0
+    while g.over == 0 && g.tick < 60 * 400 && g.boards[0].wave < 2 {
+        g.step()
+        most = std.num.max(most, g.boards[1].leaks + g.boards[0].leaks + g.boards[2].leaks)
+        assert g.boards[0].lives == g.boards[1].lives && g.boards[1].lives == g.boards[2].lives
+    }
+    // Three times a level's creeps came, no one shot, and each cost its life only once.
+    assert most > 0 && most <= each * 3
+    assert g.over == 2
+}
+
+test "the last team standing wins" {
+    let g = Game.party(VERSUS, 9, 2, [0u32, 16, 2, 18])
+    g.fx.quiet = true
+    assert g.foe(0) == .Some(1u64)
+    g.boards[1].lives = 0
+    g.step()
+    assert g.boards[1].fallen && g.over == 0 && g.foe(0) == .Some(3u64)
+    g.boards[3].lives = 0
+    g.step()
+    assert g.over == 10 && g.result(2) == 1 && g.result(3) == 2
 }
 
 test "a recorded match replays to the very same state" {

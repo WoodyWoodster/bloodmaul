@@ -26,6 +26,8 @@ pub struct Creep {
     rem: f32
     mended: u32
     thrown: u32
+    /// How many more players' mazes it will walk before it reaches the shared Heart.
+    hops: u32
 }
 
 @derive(Copy)
@@ -101,6 +103,12 @@ pub struct Board {
     done: u32
     doomed: bool
     endless_gold: bool
+    /// Set in a shared match: the match keeps the clock, and leaks go on to the next maze.
+    paced: bool
+    relay: u32
+    away: Vec<Creep>
+    fallen: bool
+    newest: u32
 }
 
 pub fn Board.new(seed: u64, side: u32) -> Board {
@@ -114,6 +122,7 @@ pub fn Board.new(seed: u64, side: u32) -> Board {
         elem: [0, 0, 0, 0, 0, 0]
         picks: 1, gold: 120.0, income: 0.0, lives: 20, wave: 0, clock: -1.0, live: 0, kills: 0, leaks: 0
         uid: 1, tick: 0, beat: 0.0, last_bonus: 0.0, payday: PAYDAY, war: false, done: 0, doomed: false, endless_gold: false
+        paced: false, relay: 0, away: [], fallen: false, newest: 0
     }
     b.reroute()
     b
@@ -306,12 +315,14 @@ pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32,
         lane: j * 0.46 * (if kind == COLOSSUS || kind == BRUTE { 0.3 } else { 1.0 })
         yaw: 0.0, hp, full: hp, speed: d.speed * (1.0 + j * 0.1), radius: d.radius, bounty
         slow: 0.0, slow_t: 0.0, stun: 0.0, burn: 0.0, burn_t: 0.0, bleed: 0.0, bleed_t: 0.0
-        flash: 0.0, phase: j * 7.0 + 4.0, rem: 99.0, mended: 0, thrown: 0
+        flash: 0.0, phase: j * 7.0 + 4.0, rem: 99.0, mended: 0, thrown: 0, hops: b.relay
     }
     b.live += 1
     if (try b.free.pop()).ok() is .Some(slot) {
         b.creeps[slot.to_u64()] = k
+        b.newest = slot
     } else {
+        b.newest = b.creeps.len().to_u32()
         b.creeps.push(k)
     }
 }
@@ -332,18 +343,19 @@ pub fn Board.call_wave(mut b: Board, mut fx: Fx) {
     b.groups.push(Group { kind: w.kind, elem: w.elem, left: count, hp: w.hp, bounty: w.bounty, gap, t: 0.0, prize: w.kind == COLOSSUS })
     b.clock = if b.war { 34.0 } else { 0.0 }
     fx.cue(if w.kind == COLOSSUS { 31 } else { 30 }, 5.5, 1.0, b.side)
+    if w.kind == COLOSSUS { fx.cue(59, 5.5, 1.0, b.side) }
 }
 
 /// The level is clear: 10 gold and 2 more for every level, interest on what was saved, and a
 /// new element every fifth level.
-priv fn Board.clear(mut b: Board, mut fx: Fx) {
+pub fn Board.clear(mut b: Board, mut fx: Fx) {
     b.done = b.wave
     let bonus: f32 = 8.0 + b.wave.to_f32() * 2.0
     let interest: f32 = std.f32.min(b.gold * 0.05, 20.0 + b.wave.to_f32() * 4.0).floor()
     b.last_bonus = bonus + interest
     b.gold += b.last_bonus
     if b.wave % 5 == 0 { b.picks += 1 }
-    if !b.war { b.clock = 20.0 }
+    if !b.war && !b.paced { b.clock = 20.0 }
     fx.cue(23, 5.5, 0.8, b.side)
 }
 
@@ -365,6 +377,7 @@ fn Board.die(mut b: Board, mut fx: Fx, i: u64) {
     fx.burst(b.side, c.x, c.y + c.radius, c.z, n, if big { 5.5 } else { 2.6 }, 0.045 + c.radius * 0.17, (0.34, 0.006, 0.012), 1.0, true)
     fx.splat(b.side, c.x, c.z, c.radius * (if big { 2.4 } else { 1.5 }), 0.8, 0)
     fx.cue(if big { 13 } else { 12 }, c.x, 0.35 + c.radius, b.side)
+    if b.live < 90 { fx.cue(50 + c.kind, c.x, 0.5 + c.radius, b.side) }
     if big { fx.shake = 0.7 }
     fx.lay(Corpse {
         kind: c.kind, clip: c.uid % 2, side: b.side, x: c.x, y: c.y, z: c.z, yaw: c.yaw, scale: if c.prize && b.wave == LAST_WAVE { 1.25 } else { 1.0 }
@@ -616,7 +629,7 @@ priv fn Board.fire(mut b: Board, mut fx: Fx, ti: u64, slot: u32) {
     t.cd = d.cd / (1.0 + b.pylons[t.cell.to_u64()].to_f32() * 0.06)
     b.towers[ti] = t
     let hy: f32 = c.y + c.radius
-    fx.cue(if t.kind == SKULLTHROWER { 2 } else if t.kind == BARB { 1 } else { 3 + elems_of(t.kind).0 }, x, (if role(t.kind) == LIGHT || d.ramp { 0.16 } else { 0.3 }) + t.level.to_f32() * 0.08, b.side)
+    fx.cue(if t.kind == SKULLTHROWER { 2 } else if t.kind == BARB { 1 } else if role(t.kind) == HEAVY && !d.ramp { 70 + elems_of(t.kind).0 } else { 3 + elems_of(t.kind).0 }, x, (if role(t.kind) == LIGHT || d.ramp { 0.16 } else { 0.3 }) + t.level.to_f32() * 0.08, b.side)
     if d.speed > 0.0 {
         let far: f32 = std.f32.hypot(c.x - x, c.z - z)
         b.shots.push(Shot {
@@ -739,6 +752,10 @@ priv fn Board.walk(mut b: Board, mut fx: Fx) {
         b.creeps[i] = c
         if home {
             b.release(i)
+            if c.hops > 0 {
+                b.away.push(b.creeps[i])
+                continue
+            }
             let cost: i32 = creep_def(c.kind).lives
             if c.prize && b.wave == LAST_WAVE { b.doomed = true }
             b.lives -= cost
@@ -865,11 +882,31 @@ priv fn Board.spawn(mut b: Board) {
     }
 }
 
+/// A creep that got through a neighbor's maze comes in at the gate, as hurt as it was.
+pub fn Board.receive(mut b: Board, c: Creep) {
+    b.add_creep(c.kind, c.elem, c.full, c.bounty, ENTRY.to_u32(), cell_x(ENTRY.to_u32()), 0.0, c.prize)
+    let i: u64 = b.newest.to_u64()
+    b.creeps[i].hp = c.hp
+    b.creeps[i].hops = c.hops - 1
+}
+
+/// The player is out: the Heart stops and the field goes still.
+pub fn Board.fall(mut b: Board) {
+    b.fallen = true
+    b.lives = 0
+    b.creeps.clear()
+    b.free.clear()
+    b.shots.clear()
+    b.groups.clear()
+    b.live = 0
+}
+
 pub fn Board.step(mut b: Board, mut fx: Fx) {
+    if b.fallen { return }
     b.tick = b.tick.wrapping_add(1)
     b.beat = std.f32.max(0.0, b.beat - DT * 1.5)
     if b.endless_gold { b.gold = 99999.0 }
-    if b.clock > 0.0 {
+    if b.clock > 0.0 && !b.paced {
         b.clock -= DT
         if b.clock <= 0.0 {
             b.clock = 0.0
@@ -887,7 +924,7 @@ pub fn Board.step(mut b: Board, mut fx: Fx) {
     b.spawn()
     b.walk(mut fx)
     // War boards are rarely empty, so there the next level's arrival closes the last one.
-    if b.done < b.wave && ((b.live == 0 && b.groups.len() == 0) || (b.war && b.clock < 2.0)) { b.clear(mut fx) }
+    if !b.paced && b.done < b.wave && ((b.live == 0 && b.groups.len() == 0) || (b.war && b.clock < 2.0)) { b.clear(mut fx) }
     b.bucket()
     if b.tick % 30 == 0 { b.mend(mut fx) }
     b.fly(mut fx)
