@@ -18,7 +18,7 @@ Heart, and Versus, where teams send creeps at each other.
 
 ## Deploy
 
-The site and its server run as one Cloudflare Worker. In the Cloudflare dashboard, open Workers &
+The site and its server run as one Cloudflare Worker, at [bloodmaul.com](https://bloodmaul.com). In the Cloudflare dashboard, open Workers &
 Pages, create a Worker from this repository, name it `bloodmaul` and keep the default deploy
 command, `npx wrangler deploy`. Leave the build command empty. From then on, a push to `main`
 deploys. What `sh build.sh` makes is committed, so the deploy needs no Blood compiler.
