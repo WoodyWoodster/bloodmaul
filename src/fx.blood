@@ -1,6 +1,59 @@
-/// Everything you see but the rules never read: droplets, sparks, beams, sound cues and the
-/// stain map that remembers where blood fell.
+/// Everything you see and hear but the rules never read: droplets, sparks, beams, sound cues and
+/// the stain map that remembers where blood fell.
 namespace maul
+
+/// What the rules may ask to be shown. Nothing answers back, so a match can't depend on it, and
+/// anything that needs `Show` runs the same on a stage or in the dark.
+pub service Show {
+    fn cue(id: u32, x: f32, gain: f32, side: u32);
+    fn beam(m: Beam);
+    fn lay(c: Corpse);
+    fn splat(side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u64);
+    fn burst(side: u32, x: f32, y: f32, z: f32, n: u32, power: f32, size: f32, rgb: (f32, f32, f32), solid: f32, wet: bool);
+    fn spray(side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32, power: f32);
+    fn mote(side: u32, x: f32, y: f32, z: f32, up: f32, span: f32, size: f32, rgb: (f32, f32, f32));
+    fn bolt(side: u32, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, rgb: (f32, f32, f32));
+    /// Shake the camera at least this hard.
+    fn shake(least: f32);
+    /// One tick has passed.
+    fn tick();
+}
+
+/// In the dark: for replays, catching up, bots and tests.
+pub layer Show.None: Show {
+    fn cue(_id: u32, _x: f32, _gain: f32, _side: u32) {}
+    fn beam(_m: Beam) {}
+    fn lay(_c: Corpse) {}
+    fn splat(_side: u32, _x: f32, _z: f32, _r: f32, _amount: f32, _ch: u64) {}
+    fn burst(_side: u32, _x: f32, _y: f32, _z: f32, _n: u32, _power: f32, _size: f32, _rgb: (f32, f32, f32), _solid: f32, _wet: bool) {}
+    fn spray(_side: u32, _x: f32, _y: f32, _z: f32, _dx: f32, _dz: f32, _power: f32) {}
+    fn mote(_side: u32, _x: f32, _y: f32, _z: f32, _up: f32, _span: f32, _size: f32, _rgb: (f32, f32, f32)) {}
+    fn bolt(_side: u32, _a: (f32, f32, f32), _b: (f32, f32, f32), _size: f32, _rgb: (f32, f32, f32)) {}
+    fn shake(_least: f32) {}
+    fn tick() {}
+}
+
+/// On stage: everything lands in an `Fx`, for the camera and the speakers.
+pub layer Show.Stage(on: view std.sync.Mutex<Fx>): Show {
+    fn cue(id: u32, x: f32, gain: f32, side: u32) { on.with { mut fx => fx.cue(id, x, gain, side) } }
+    fn beam(m: Beam) { on.with { mut fx => fx.beam(m) } }
+    fn lay(c: Corpse) { on.with { mut fx => fx.lay(c) } }
+    fn splat(side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u64) { on.with { mut fx => fx.splat(side, x, z, r, amount, ch) } }
+    fn burst(side: u32, x: f32, y: f32, z: f32, n: u32, power: f32, size: f32, rgb: (f32, f32, f32), solid: f32, wet: bool) {
+        on.with { mut fx => fx.burst(side, x, y, z, n, power, size, rgb, solid, wet) }
+    }
+    fn spray(side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32, power: f32) { on.with { mut fx => fx.spray(side, x, y, z, dx, dz, power) } }
+    fn mote(side: u32, x: f32, y: f32, z: f32, up: f32, span: f32, size: f32, rgb: (f32, f32, f32)) {
+        on.with { mut fx => fx.mote(side, x, y, z, up, span, size, rgb) }
+    }
+    fn bolt(side: u32, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, rgb: (f32, f32, f32)) { on.with { mut fx => fx.bolt(side, a, b, size, rgb) } }
+    fn shake(least: f32) { on.with { mut fx => fx.shake = std.f32.max(fx.shake, least) } }
+    fn tick() { on.with { mut fx => fx.step(DT) } }
+}
+
+/// Lend this to a `Show.Stage`. The loan is linear: forgetting `settle` does not compile.
+pub fn Fx.lend(mut fx: Fx) -> std.sync.Mutex<Fx> { std.sync.Mutex.new(std.mem.replace(mut fx, Fx.new(0))) }
+pub fn Fx.settle(mut fx: Fx, move on: std.sync.Mutex<Fx>) { fx = std.sync.Mutex.into_inner(move on) }
 
 pub const SX: u64 = 260
 pub const SZ: u64 = 380
@@ -63,27 +116,25 @@ pub struct Fx {
     stain: Vec<Vec<u8>>
     row: u64
     shake: f32
-    quiet: bool
 }
 
 pub fn Fx.new(sides: u64) -> Fx {
     let stain: Vec<Vec<u8>> = []
     for _ in 0..sides { stain.push(Vec.filled<u8>(SX * SZ * 2, 0)) }
-    Fx { rng: std.rand.seeded(5), bits: [], beams: [], corpses: [], cues: [], stain: move stain, row: 0, shake: 0.0, quiet: false }
+    Fx { rng: std.rand.seeded(5), bits: [], beams: [], corpses: [], cues: [], stain: move stain, row: 0, shake: 0.0 }
 }
 
 pub fn Fx.cue(mut fx: Fx, id: u32, x: f32, gain: f32, side: u32) {
-    if fx.quiet || fx.cues.len() > 40 { return }
+    if fx.cues.len() > 40 { return }
     fx.cues.push(Cue { id, x, gain, side })
 }
 
 pub fn Fx.beam(mut fx: Fx, move m: Beam) {
-    if fx.quiet || fx.beams.len() > 500 { return }
+    if fx.beams.len() > 500 { return }
     fx.beams.push(m)
 }
 
 pub fn Fx.lay(mut fx: Fx, move c: Corpse) {
-    if fx.quiet { return }
     // In a massacre the oldest bodies make room.
     if fx.corpses.len() >= 170 {
         let old: u64 = (fx.row * 7) % 170
@@ -95,7 +146,7 @@ pub fn Fx.lay(mut fx: Fx, move c: Corpse) {
 
 /// A soft, ragged splash on the stain map. `ch` 0 is blood and 1 is trodden snow.
 pub fn Fx.splat(mut fx: Fx, side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u64) {
-    if fx.quiet || r <= 0.0 { return }
+    if r <= 0.0 { return }
     let cx: f32 = (x + 1.0) * STAIN_PER
     let cz: f32 = (z + 1.0) * STAIN_PER
     let pr: f32 = r * STAIN_PER
@@ -124,7 +175,6 @@ pub fn Fx.splat(mut fx: Fx, side: u32, x: f32, z: f32, r: f32, amount: f32, ch: 
 
 /// Throw `n` bits outward from a point.
 pub fn Fx.burst(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, n: u32, power: f32, size: f32, rgb: (f32, f32, f32), solid: f32, wet: bool) {
-    if fx.quiet { return }
     for _ in 0..n {
         if fx.bits.len() > 2600 { return }
         let a: f32 = fx.rng.unit_f32() * 6.2832
@@ -147,7 +197,6 @@ pub fn Fx.burst(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, n: u32, power: f3
 
 /// Blood thrown one way, hard and flat, so that it lands as a long streak.
 pub fn Fx.spray(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32, power: f32) {
-    if fx.quiet { return }
     let n: u32 = if fx.bits.len() > 1500 { 8 } else { 44 }
     for i: u32 in 0..n {
         if fx.bits.len() > 2600 { return }
@@ -169,7 +218,7 @@ pub fn Fx.spray(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32,
 
 /// One rising ember or mote.
 pub fn Fx.mote(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, up: f32, span: f32, size: f32, rgb: (f32, f32, f32)) {
-    if fx.quiet || fx.bits.len() > 2200 { return }
+    if fx.bits.len() > 2200 { return }
     let jx: f32 = fx.rng.unit_f32() - 0.5
     let jz: f32 = fx.rng.unit_f32() - 0.5
     fx.bits.push(Bit {
@@ -180,7 +229,6 @@ pub fn Fx.mote(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, up: f32, span: f32
 
 /// A lightning bolt: a jagged chain of beams between two points.
 pub fn Fx.bolt(mut fx: Fx, side: u32, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, rgb: (f32, f32, f32)) {
-    if fx.quiet { return }
     let n: u32 = 5
     let px: f32 = a.0
     let py: f32 = a.1

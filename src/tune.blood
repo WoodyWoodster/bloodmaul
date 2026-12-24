@@ -3,11 +3,10 @@
 namespace maul.tune
 
 pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, maul.Show.None } {
         let line: str = "seed  won wave lives  kills towers  leaks per wave\n"
         for s: u64 in 1..19 {
             let g = maul.Game.new(maul.MAUL, s * 7919, 2)
-            g.fx.quiet = true
             g.minds.push(maul.Brain.new(s * 31, 0, 0.5))
             g.boards[0].clock = 20.0
             g.boards[0].lives = 20

@@ -5,19 +5,31 @@ namespace maul.web
 struct App {
     game: maul.Game
     scene: view.Scene
+    /// The stage that whatever happens in the match is shown on.
+    fx: maul.Fx
     /// The link to the other players, when there are any.
     net: Vec<maul.Link>
 }
 
+priv fn App.new(move game: maul.Game, move net: Vec<maul.Link>) -> App {
+    let n: u64 = game.boards.len()
+    App { game: move game, scene: view.Scene.new(), fx: maul.Fx.new(n), net: move net }
+}
+
+/// What the page is told: 0, or why not.
+priv fn code(r: Result<(), maul.Refusal>) -> u32 {
+    match r { .Ok(_) => 0, .Err(why) => why.code() }
+}
+
 @export("bm_open")
 pub fn bm_open(mode: u32, seed: u32, hard: u32) -> u64 {
-    std.hot.box_new<App>(App { game: maul.Game.new(mode, seed.to_u64(), hard), scene: view.Scene.new(), net: [] })
+    std.hot.box_new<App>(App.new(maul.Game.new(mode, seed.to_u64(), hard), []))
 }
 
 /// Rebuild a match from its saved log.
 @export("bm_replay")
 pub fn bm_replay(mode: u32, seed: u32, hard: u32, tick: u32, log: [u32]) -> u64 {
-    std.hot.box_new<App>(App { game: maul.Game.replay(mode, seed.to_u64(), hard, log, tick), scene: view.Scene.new(), net: [] })
+    std.hot.box_new<App>(App.new(maul.Game.replay(mode, seed.to_u64(), hard, log, tick), []))
 }
 
 @export("bm_close")
@@ -28,9 +40,7 @@ pub fn bm_close(h: u64) -> bool { std.hot.try_box_drop<App>(h) }
 @export("bm_party")
 pub fn bm_party(mode: u32, seed: u32, hard: u32, me: u32, joining: u32, seats: [u32]) -> u64 {
     if seats.len() == 0 || seats.len() > maul.SEATS || me.to_u64() >= seats.len() { return 0 }
-    std.hot.box_new<App>(App {
-        game: maul.Game.party(mode, seed.to_u64(), hard, seats), scene: view.Scene.new(), net: [maul.Link.new(me.to_u64(), seats.len(), joining != 0)]
-    })
+    std.hot.box_new<App>(App.new(maul.Game.party(mode, seed.to_u64(), hard, seats), [maul.Link.new(me.to_u64(), seats.len(), joining != 0)]))
 }
 
 /// Let time pass in a shared match. Returns the ticks played.
@@ -39,7 +49,9 @@ pub fn bm_pass(h: u64, dt: f32) -> u32 {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
     defer { std.hot.box_put<App>(h, move a) }
     if a.net.len() == 0 { return 0 }
-    let n: u32 = a.net[0].pass(mut a.game, dt)
+    let on = a.fx.lend()
+    let n: u32 = provide { maul.Show.Stage(on) } { a.net[0].pass(mut a.game, dt) }
+    a.fx.settle(move on)
     a.scene.ordered = a.net[0].pending()
     n
 }
@@ -51,7 +63,7 @@ pub fn bm_say(h: u64, op: u32, x: u32, cell: u32) -> u32 {
     defer { std.hot.box_put<App>(h, move a) }
     if a.net.len() == 0 { return 9 }
     let me: u64 = a.net[0].me
-    let no: u32 = a.game.probe(me, op, x, cell)
+    let no: u32 = code(try a.game.probe(me, op, x, cell))
     if no != 0 { return no }
     if a.net[0].say(a.game, op, x, cell) { 0 } else { 9 }
 }
@@ -118,14 +130,19 @@ pub fn bm_table(h: u64, mut out: [f32]) {
 pub fn bm_step(h: u64, n: u32) {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return }
     defer { std.hot.box_put<App>(h, move a) }
-    for _ in 0..n { a.game.step() }
+    let on = a.fx.lend()
+    provide { maul.Show.Stage(on) } { for _ in 0..n { a.game.step() } }
+    a.fx.settle(move on)
 }
 
 @export("bm_command")
 pub fn bm_command(h: u64, op: u32, x: u32, cell: u32) -> u32 {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return 9u32 }
     defer { std.hot.box_put<App>(h, move a) }
-    a.game.command(op, x, cell)
+    let on = a.fx.lend()
+    let no: u32 = provide { maul.Show.Stage(on) } { code(try a.game.command(op, x, cell)) }
+    a.fx.settle(move on)
+    no
 }
 
 /// The size of the window, and how much of it the bars at the top and bottom cover.
@@ -181,7 +198,7 @@ pub fn bm_ghost(h: u64, me: u32, kind: u32, cell: u32) -> u32 {
     defer { std.hot.box_put<App>(h, move a) }
     a.scene.ghost = kind
     a.scene.ghost_cell = cell
-    a.scene.ghost_why = if kind < maul.TOWER_KINDS { a.game.boards[me.to_u64()].refuse(kind, cell) } else { 0 }
+    a.scene.ghost_why = if kind < maul.TOWER_KINDS { code(try a.game.boards[me.to_u64()].allow(kind, cell)) } else { 0 }
     a.scene.ghost_why
 }
 
@@ -189,8 +206,8 @@ pub fn bm_ghost(h: u64, me: u32, kind: u32, cell: u32) -> u32 {
 pub fn bm_frame(h: u64, me: u32, time: f32, dt: f32, fine: u32, mut inst: [f32], mut runs: [u32], mut marks: [f32], mut mats: [f32], mut light: [f32]) -> u32 {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
     defer { std.hot.box_put<App>(h, move a) }
-    let n: u32 = a.scene.compose(mut a.game, me.to_u64(), time, dt, fine, mut inst, mut runs, mut marks)
-    a.scene.matrices(a.game.fx.shake, time, mut mats)
+    let n: u32 = a.scene.compose(a.game, mut a.fx, me.to_u64(), time, dt, fine, mut inst, mut runs, mut marks)
+    a.scene.matrices(a.fx.shake, time, mut mats)
     if mats.len() > 38 { mats[38] = a.scene.side.x }
     let k: u64 = std.num.min(light.len(), a.scene.light.rgb.len())
     for i in 0..k { light[i] = a.scene.light.rgb[i] }
@@ -202,9 +219,9 @@ pub fn bm_frame(h: u64, me: u32, time: f32, dt: f32, fine: u32, mut inst: [f32],
 pub fn bm_stain(h: u64, side: u32, mut out: [u8]) -> u32 {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
     defer { std.hot.box_put<App>(h, move a) }
-    if side.to_u64() >= a.game.fx.stain.len() { return 0 }
-    let n: u64 = std.num.min(out.len(), a.game.fx.stain[side.to_u64()].len())
-    for i in 0..n { out[i] = a.game.fx.stain[side.to_u64()][i] }
+    if side.to_u64() >= a.fx.stain.len() { return 0 }
+    let n: u64 = std.num.min(out.len(), a.fx.stain[side.to_u64()].len())
+    for i in 0..n { out[i] = a.fx.stain[side.to_u64()][i] }
     n.to_u32()
 }
 
@@ -213,15 +230,15 @@ pub fn bm_stain(h: u64, side: u32, mut out: [u8]) -> u32 {
 pub fn bm_cues(h: u64, mut out: [f32]) -> u32 {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
     defer { std.hot.box_put<App>(h, move a) }
-    let n: u64 = std.num.min(a.game.fx.cues.len(), out.len() / 4)
+    let n: u64 = std.num.min(a.fx.cues.len(), out.len() / 4)
     for i in 0..n {
-        let c = a.game.fx.cues[i]
+        let c = a.fx.cues[i]
         out[i * 4] = c.id.to_f32()
         out[i * 4 + 1] = c.x
         out[i * 4 + 2] = c.gain
         out[i * 4 + 3] = c.side.to_f32()
     }
-    a.game.fx.cues.clear()
+    a.fx.cues.clear()
     n.to_u32()
 }
 

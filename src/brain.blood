@@ -136,7 +136,7 @@ priv fn Brain.best(m: Brain, b: Board) -> Option<Buy> {
 }
 
 /// One decision. Returns a pack to send at the other side, if it wants to.
-pub fn Brain.think(mut m: Brain, mut b: Board, mut fx: Fx, war: bool) -> Option<u32> {
+pub fn Brain.think(mut m: Brain, mut b: Board, war: bool) -> Option<u32> needs { Show } {
     m.wait -= DT
     if m.wait > 0.0 { return .None }
     m.wait = m.pace
@@ -145,10 +145,10 @@ pub fn Brain.think(mut m: Brain, mut b: Board, mut fx: Fx, war: bool) -> Option<
         for e in b.elem { total += e }
         let order: [u64; 9] = [0, 1, 0, 1, 0, 1, 2, 2, 2]
         for i: u64 in total.to_u64()..9 {
-            if b.pick(m.want[order[i]]) == 0 { return .None }
+            if (try b.pick(m.want[order[i]])) is .Ok(_) { return .None }
         }
         for e: u32 in 0..6 {
-            if b.pick(e) == 0 { return .None }
+            if (try b.pick(e)) is .Ok(_) { return .None }
         }
     }
     if war && b.wave > 1 {
@@ -174,15 +174,15 @@ pub fn Brain.think(mut m: Brain, mut b: Board, mut fx: Fx, war: bool) -> Option<
     while m.at < target && b.walls[m.plan[m.at].to_u64()] != 0 { m.at += 1 }
     if m.at < target {
         let cell: u32 = m.plan[m.at]
-        if b.build(mut fx, own(m.want[0], WALL), cell) == 4 { m.at += 1 }
+        if (try b.build(own(m.want[0], WALL), cell)) is .Err(.Sealed) { m.at += 1 }
         return .None
     }
     if m.best(b) is .Some(buy) {
         if buy.cost <= b.gold {
             if buy.up {
-                let _ = b.upgrade(mut fx, buy.cell)
+                let _ = try b.upgrade(buy.cell)
             } else {
-                let _ = b.build(mut fx, buy.kind, buy.cell)
+                let _ = try b.build(buy.kind, buy.cell)
             }
         }
     }

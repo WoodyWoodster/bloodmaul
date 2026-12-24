@@ -25,9 +25,7 @@ pub fn main() fails { std.sys.IoError } {
                     // Half the time the page notices at once; otherwise silence has to tell.
                     if dice.below(2) == 0 { for s in 0..n { t.links[s].seen(who, false) } }
                 } else if !t.up[who] {
-                    let g = maul.Game.party(mode, seed, 1, seats)
-                    g.fx.quiet = true
-                    t.games[who] = move g
+                    t.games[who] = maul.Game.party(mode, seed, 1, seats)
                     t.links[who] = maul.Link.new(who, n, true)
                     t.up[who] = true
                     returns += 1

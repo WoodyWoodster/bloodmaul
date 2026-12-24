@@ -129,7 +129,7 @@ pub fn Link.missing(l: Link, g: Game) -> u32 {
 }
 
 /// Play everyone's deeds for this turn.
-priv fn Link.play(mut l: Link, mut g: Game) {
+priv fn Link.play(mut l: Link, mut g: Game) needs { Show } {
     l.kept = g.log.len()
     l.kept_turn = l.turn
     if l.turn % MARK == 0 {
@@ -138,7 +138,7 @@ priv fn Link.play(mut l: Link, mut g: Game) {
     }
     for s in 0..g.seats.len() {
         if l.counts(g, s) && l.cut[s] != 0 && l.turn + 1 >= l.cut[s] {
-            let _ = g.act(s, 10, 2, 0)
+            let _ = try g.act(s, 10, 2, 0)
             l.back[s] = false
         }
     }
@@ -153,12 +153,12 @@ priv fn Link.play(mut l: Link, mut g: Game) {
             let a: u32 = (d.word >> 8) & 255
             if op == 10 { continue }
             if op != 11 {
-                let _ = g.act(s, op, a, d.word >> 16)
+                let _ = try g.act(s, op, a, d.word >> 16)
                 continue
             }
             // Someone is back: from `awake` on, their seals count again.
             let who: u64 = a.to_u64()
-            if g.act(who, 11, 0, 0) == 0 {
+            if (try g.act(who, 11, 0, 0)) is .Ok(_) {
                 l.cut[who] = 0
                 l.streams[who].deeds.clear()
                 l.streams[who].seal = g.seats[who].awake
@@ -171,7 +171,7 @@ priv fn Link.play(mut l: Link, mut g: Game) {
 }
 
 /// Let `dt` seconds pass. Returns the ticks played.
-pub fn Link.pass(mut l: Link, mut g: Game, dt: f32) -> u32 {
+pub fn Link.pass(mut l: Link, mut g: Game, dt: f32) -> u32 needs { Show } {
     if l.joining || l.broken { return 0 }
     let n: u64 = g.seats.len()
     let lead: u32 = 0
@@ -226,13 +226,13 @@ pub fn Link.pass(mut l: Link, mut g: Game, dt: f32) -> u32 {
 }
 
 /// The host's work: give the seats of those who left to bots, and give them back.
-priv fn Link.settle(mut l: Link, mut g: Game, dt: f32) {
+priv fn Link.settle(mut l: Link, mut g: Game, dt: f32) needs { Show } {
     let host: bool = l.host(g) == l.me
     if host && g.seats[l.me].bot != 0 && l.sub == 0 {
         // No one is left to give this seat back, so take it.
         l.kept = g.log.len()
         l.kept_turn = l.turn
-        if g.act(l.me, 11, 0, 0) == 0 {
+        if (try g.act(l.me, 11, 0, 0)) is .Ok(_) {
             l.cut[l.me] = 0
             l.streams[l.me].deeds.clear()
             l.streams[l.me].seal = g.seats[l.me].awake
@@ -445,9 +445,7 @@ pub fn Net.new(mode: u32, n: u64, seed: u64, loss: f32, lag: f32) -> Net {
     for s in 0..n { seats.push(if mode == VERSUS { (s.to_u32() % 2) << 4 } else { 0 }) }
     t.seats = seats.clone()
     for s in 0..n {
-        let g = Game.party(mode, seed, 1, seats)
-        g.fx.quiet = true
-        t.games.push(move g)
+        t.games.push(Game.party(mode, seed, 1, seats))
         t.links.push(Link.new(s, n, false))
         t.up.push(true)
     }
@@ -464,13 +462,12 @@ pub fn Net.run(mut t: Net, seconds: f32) {
             if !t.up[s] { continue }
             if t.links[s].broken {
                 // What the page does: start over from the host's log.
-                let g = Game.party(t.games[s].mode, t.games[s].seed, t.games[s].hard, t.seats)
-                g.fx.quiet = true
-                t.games[s] = move g
+                t.games[s] = Game.party(t.games[s].mode, t.games[s].seed, t.games[s].hard, t.seats)
                 t.links[s] = Link.new(s, n, true)
                 t.mended += 1
             }
-            let _ = t.links[s].pass(mut t.games[s], 0.025 + t.dice.unit_f32() * 0.016)
+            let dt: f32 = 0.025 + t.dice.unit_f32() * 0.016
+            provide { Show.None } { let _ = t.links[s].pass(mut t.games[s], dt) }
             if t.dice.below(14) == 0 {
                 let op: u32 = [1u32, 1, 1, 2, 3, 4, 5, 6, 7][t.dice.below(9)]
                 let _ = t.links[s].say(t.games[s], op, t.dice.below(if op == 1 { 24 } else { 6 }).to_u32(), t.dice.below(CELLS).to_u32())
@@ -542,9 +539,7 @@ test "a player who drops is replaced, and can come back" {
     t.run(12.0)
     assert t.agree() && t.games[0].seats[2].bot == 2 && t.games[3].seats[2].bot == 2
     // They load the page again, knowing nothing but which seat was theirs.
-    let g = Game.party(VERSUS, 8, 1, [0u32, 16, 0, 16])
-    g.fx.quiet = true
-    t.games[2] = move g
+    t.games[2] = Game.party(VERSUS, 8, 1, [0u32, 16, 0, 16])
     t.links[2] = Link.new(2, 4, true)
     t.up[2] = true
     t.run(25.0)

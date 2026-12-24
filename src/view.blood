@@ -640,7 +640,7 @@ priv fn Scene.trail(mut v: Scene, b: maul.Board, extra: u64, time: f32) {
 
 /// Lay out one frame of player `me`'s match. Fills `inst` grouped by model, `runs` with each
 /// model's start and count, and `marks`; returns how many marks there are.
-pub fn Scene.compose(mut v: Scene, mut g: maul.Game, me: u64, time: f32, dt: f32, fine: u32, mut inst: [f32], mut runs: [u32], mut marks: [f32]) -> u32 {
+pub fn Scene.compose(mut v: Scene, g: maul.Game, mut fx: maul.Fx, me: u64, time: f32, dt: f32, fine: u32, mut inst: [f32], mut runs: [u32], mut marks: [f32]) -> u32 {
     v.ids.clear()
     v.inst.clear()
     v.marks.clear()
@@ -659,7 +659,7 @@ pub fn Scene.compose(mut v: Scene, mut g: maul.Game, me: u64, time: f32, dt: f32
     }
     v.place()
     let now: u64 = std.num.min(std.f32.max(v.side.x.round(), 0.0).to_u64(), g.boards.len() - 1)
-    v.settle(g.boards[now], mut g.fx, dt)
+    v.settle(g.boards[now], mut fx, dt)
     for s in 0..g.boards.len() {
         if (v.side.x - s.to_f32()).abs() < 0.98 { v.board(g.boards[s], time, s == now, fine) }
     }
@@ -667,7 +667,7 @@ pub fn Scene.compose(mut v: Scene, mut g: maul.Game, me: u64, time: f32, dt: f32
     v.phantom(g, me, home, time, dt)
     if home && v.ghost >= maul.TOWER_KINDS && g.boards[me].wave == 0 { v.trail(g.boards[me], maul.CELLS, time) }
     let here: u32 = now.to_u32()
-    for c in g.fx.corpses {
+    for c in fx.corpses {
         if (c.side.to_f32() - v.side.x).abs() > 0.98 { continue }
         let sink: f32 = std.f32.max(c.t - maul.FALLING - maul.LYING, 0.0) / maul.SINKING
         let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (0.9, 0.42, 0.2) } else { maul.elem_rgb(c.elem) }
@@ -696,7 +696,7 @@ pub fn Scene.compose(mut v: Scene, mut g: maul.Game, me: u64, time: f32, dt: f32
         })
     }
     let lit: u32 = 0
-    for p in g.fx.bits {
+    for p in fx.bits {
         let ox: f32 = p.side.to_f32() * APART
         let k: f32 = std.f32.min(p.life / p.span * 1.6, 1.0)
         if p.solid > 0.5 {
@@ -708,7 +708,7 @@ pub fn Scene.compose(mut v: Scene, mut g: maul.Game, me: u64, time: f32, dt: f32
         }
     }
     let n: u32 = 0
-    for m in g.fx.beams {
+    for m in fx.beams {
         let ox: f32 = m.side.to_f32() * APART
         let k: f32 = m.life / m.span
         v.mark((ox + m.ax, m.ay, m.az), (ox + m.bx, m.by, m.bz), m.size * (0.4 + k * 0.6), 0.0, (m.r * k * 1.6, m.g * k * 1.6, m.b * k * 1.6), 1.0)
@@ -855,29 +855,37 @@ test "the ground stays under the finger, and comes home when let go" {
 
 test "a frame holds every living thing once" {
     let g = maul.Game.new(maul.BATH, 4, 2)
-    let _ = g.command(9, 8, 0)
-    for _ in 0..120 { g.step() }
+    let fx = maul.Fx.new(1)
+    let on = fx.lend()
+    provide { maul.Show.Stage(on) } {
+        let _ = try g.command(9, 8, 0)
+        for _ in 0..120 { g.step() }
+    }
+    fx.settle(move on)
     let v = Scene.new()
     let inst: Vec<f32> = Vec.filled<f32>(STRIDE * 9000, 0.0)
     let runs: Vec<u32> = Vec.filled<u32>(atlas.COUNT * 2, 0)
     let marks: Vec<f32> = Vec.filled<f32>(12 * 6000, 0.0)
-    let _ = v.compose(mut g, 0, 1.0, 0.016, 2, mut inst, mut runs, mut marks)
+    let _ = v.compose(g, mut fx, 0, 1.0, 0.016, 2, mut inst, mut runs, mut marks)
     let creeps: u32 = 0
     for k in 0..atlas.PLINTH { creeps += runs[k * 2 + 1] }
-    assert creeps == g.boards[0].live + g.fx.corpses.len().to_u32() && creeps > 100
+    assert creeps == g.boards[0].live + fx.corpses.len().to_u32() && creeps > 100
 }
 
 test "a new tower drops, lands and settles" {
     let g = maul.Game.new(maul.MAUL, 4, 2)
-    let _ = g.command(6, 0, 0)
-    assert g.command(1, 0, 60) == 0
+    provide { maul.Show.None } {
+        g.command(6, 0, 0)?
+        g.command(1, 0, 60)?
+    }
+    let fx = maul.Fx.new(1)
     let v = Scene.new()
     v.body_side = 0
-    v.settle(g.boards[0], mut g.fx, 0.016)
+    v.settle(g.boards[0], mut fx, 0.016)
     assert v.bodies[60].high > 1.0
     let low: f32 = 1.0
     for _ in 0..120 {
-        v.settle(g.boards[0], mut g.fx, 0.016)
+        v.settle(g.boards[0], mut fx, 0.016)
         low = std.f32.min(low, v.bodies[60].squash.x)
     }
     assert low < 0.8 && v.bodies[60].high == 0.0 && (v.bodies[60].squash.x - 1.0).abs() < 0.01
