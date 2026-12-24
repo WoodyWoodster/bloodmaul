@@ -52,7 +52,7 @@ fn skew(x: f32, y: f32, z: f32, k: f32, face: f32, tip: f32) -> mesh.V3 { rig.ry
 
 /// How high each trunk lifts its head.
 pub const TOPS: [f32; 24] = [
-    0.0, 0.5, 0.62, 0.42, 0.0, 0.62, 0.72, 0.26, 0.0, 0.64, 0.8, 0.5,
+    0.0, 0.53, 0.62, 0.42, 0.0, 0.62, 0.72, 0.26, 0.0, 0.64, 0.8, 0.5,
     0.0, 0.42, 0.05, 0.1, 0.0, 0.7, 0.6, 0.52, 0.0, 0.26, 0.55, 0.2,
 ]
 
@@ -79,21 +79,31 @@ pub fn trunk(kind: u32) -> sculpt.Clay {
             c.limb(mesh.v(-0.2, 0.02, 0.05), mesh.v(-0.05, 0.62, -0.05), 0.026, 0.008)
         }
         1 => {
-            // Lancet: three long bones lashed round an iron collar.
-            for i: u32 in 0..3 {
-                bone(mut c, 0.85)
-                c.soft(0.025, 0.003)
-                let f = turn(i, 3, 0.29, 0.03)
-                let t = turn(i, 3, 0.055, 0.46)
-                c.limb(f, t, 0.03, 0.024)
-                c.ball(f, 0.048, 0.04, 0.046)
-                c.ball(mesh.add(t, mesh.v(0.0, 0.02, 0.0)), 0.036, 0.03, 0.036)
+            // Lancet: a tail grown up out of the ground, rooted by its own claws.
+            gore(mut c, 0.85)
+            c.soft(0.07, 0.012)
+            c.ball(mesh.v(0.0, 0.03, 0.0), 0.17, 0.09, 0.17)
+            c.limb(mesh.v(0.0, 0.04, 0.0), mesh.v(0.02, 0.2, 0.01), 0.115, 0.07)
+            for i: u32 in 0..5 {
+                gore(mut c, 0.75)
+                c.soft(0.04, 0.008)
+                c.horn([turn(i, 5, 0.08, 0.1), turn(i, 5, 0.2, 0.09), turn(i, 5, 0.29, 0.02)], 0.052, 0.03)
+                bone(mut c, 0.6)
+                c.soft(0.012, 0.003)
+                c.horn([turn(i, 5, 0.26, 0.05), turn(i, 5, 0.34, 0.06), turn(i, 5, 0.39, -0.03)], 0.026, 0.003)
             }
-            c.of(sculpt.HIDE, 0.14, 0.075, 0.05)
-            c.soft(0.006, 0.004)
-            for i: u32 in 0..3 { c.ring(mesh.v(0.0, 0.36 + i.to_f32() * 0.022, 0.0), Y, 0.092 - i.to_f32() * 0.009, 0.013) }
-            iron(mut c, 1.1)
-            c.post(mesh.v(0.0, 0.44, 0.0), mesh.v(0.0, 0.52, 0.0), 0.085, 0.07)
+            // Plated joints, each smaller than the last, swaying a little as they climb.
+            for i: u32 in 0..5 {
+                let u: f32 = i.to_f32()
+                let p = mesh.v(0.02 + (u * 1.3).sin() * 0.022, 0.18 + u * 0.082, (u * 1.1).cos() * 0.016)
+                gore(mut c, 0.9)
+                c.soft(0.03, 0.006)
+                c.ball(p, 0.07 - u * 0.006, 0.056, 0.07 - u * 0.006)
+                bone(mut c, 0.8 - u * 0.03)
+                c.soft(0.01, 0.003)
+                c.ring(up(p, 0.012), mesh.v(0.1, 1.0, 0.06), 0.071 - u * 0.006, 0.019)
+                c.horn([mesh.v(p.x, p.y + 0.01, p.z - 0.07), mesh.v(p.x, p.y + 0.045, p.z - 0.13 + u * 0.006), mesh.v(p.x, p.y + 0.1, p.z - 0.15 + u * 0.01)], 0.024, 0.002)
+            }
         }
         2 => {
             // Bloodfont: a carved basin, brimming and spilling.
@@ -499,19 +509,49 @@ pub fn head(kind: u32) -> sculpt.Clay {
     let c = sculpt.Clay.new()
     match kind {
         1 => {
-            // A glass barrel of blood behind an iron needle.
+            // The end of the tail: it arches back, swells with blood, and strikes forward.
+            let tail = [mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.1, -0.085), mesh.v(0.0, 0.225, -0.115), mesh.v(0.0, 0.335, -0.07)]
+            for i: u64 in 0..4 {
+                let u: f32 = i.to_f32()
+                gore(mut c, 0.95)
+                c.soft(0.035, 0.006)
+                if i > 0 { c.limb(tail[i - 1], tail[i], 0.047, 0.046) }
+                c.ball(tail[i], 0.056 - u * 0.002, 0.056 - u * 0.002, 0.056 - u * 0.002)
+                bone(mut c, 0.72)
+                c.soft(0.01, 0.003)
+                if i > 0 {
+                    let ax = mesh.unit(mesh.sub(tail[i], tail[i - 1]))
+                    c.ring(tail[i], ax, 0.056 - u * 0.002, 0.0175)
+                    // Barbs down the outside of the curve.
+                    let out = mesh.unit(mesh.v(0.0, tail[i].y - 0.2, tail[i].z - 0.12))
+                    c.horn([mesh.add(tail[i], mesh.mul(out, 0.05)), mesh.add(tail[i], mesh.add(mesh.mul(out, 0.12), mesh.v(0.0, 0.02, 0.0)))], 0.022, 0.002)
+                }
+            }
+            // The sac, thin enough to glow, in a cage of ribs.
+            gore(mut c, 0.95)
+            c.limb(tail[3], mesh.v(0.0, 0.38, 0.02), 0.05, 0.05)
             red(mut c)
-            c.soft(0.006, 0.0)
-            c.post(mesh.v(0.0, 0.1, -0.2), mesh.v(0.0, 0.1, 0.1), 0.072, 0.072)
-            iron(mut c, 1.25)
+            c.lit(0.75)
+            c.soft(0.03, 0.004)
+            c.ball(mesh.v(0.0, 0.385, 0.075), 0.108, 0.1, 0.135)
+            bone(mut c, 0.8)
             c.soft(0.008, 0.002)
-            c.post(mesh.v(0.0, 0.1, -0.25), mesh.v(0.0, 0.1, -0.19), 0.088, 0.088)
-            c.post(mesh.v(0.0, 0.1, 0.085), mesh.v(0.0, 0.1, 0.135), 0.09, 0.075)
-            c.limb(mesh.v(0.0, 0.1, 0.13), mesh.v(0.0, 0.1, 0.22), 0.05, 0.018)
-            c.limb(mesh.v(0.0, 0.1, 0.2), mesh.v(0.0, 0.1, 0.56), 0.0165, 0.003)
-            for i: u32 in 0..4 { c.limb(mesh.v((i.to_f32() * 1.5708).cos() * 0.08, 0.1 + (i.to_f32() * 1.5708).sin() * 0.08, -0.21), mesh.v((i.to_f32() * 1.5708).cos() * 0.08, 0.1 + (i.to_f32() * 1.5708).sin() * 0.08, 0.11), 0.011, 0.011) }
-            c.limb(mesh.v(0.0, 0.1, -0.24), mesh.v(0.0, 0.1, -0.36), 0.018, 0.018)
-            c.ring(mesh.v(0.0, 0.1, -0.385), mesh.v(1.0, 0.0, 0.0), 0.033, 0.0115)
+            for i: u32 in 0..6 {
+                let a: f32 = i.to_f32() * 1.0472 + 0.5236
+                let o = mesh.v(a.cos(), a.sin(), 0.0)
+                c.horn([mesh.v(o.x * 0.04, 0.35 + o.y * 0.04, -0.055), mesh.v(o.x * 0.112, 0.385 + o.y * 0.104, 0.03), mesh.v(o.x * 0.108, 0.383 + o.y * 0.1, 0.12), mesh.v(o.x * 0.05, 0.365 + o.y * 0.05, 0.215)], 0.0165, 0.012)
+            }
+            // The needle: a hooked black sting, wet at the tip.
+            c.of(sculpt.BONE, 0.055, 0.035, 0.032)
+            c.soft(0.014, 0.002)
+            c.horn([mesh.v(0.0, 0.372, 0.17), mesh.v(0.0, 0.365, 0.28), mesh.v(0.0, 0.325, 0.41), mesh.v(0.0, 0.25, 0.53)], 0.05, 0.004)
+            for s: u32 in 0..2 {
+                let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+                c.horn([mesh.v(0.03 * k, 0.37, 0.19), mesh.v(0.085 * k, 0.35, 0.27), mesh.v(0.07 * k, 0.315, 0.36)], 0.019, 0.002)
+            }
+            red(mut c)
+            c.lit(1.3)
+            c.ball(mesh.v(0.0, 0.232, 0.54), 0.016, 0.024, 0.016)
         }
         2 => {
             // Claws round a bead of blood.
