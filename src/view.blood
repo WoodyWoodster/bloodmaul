@@ -33,6 +33,7 @@ pub struct Body {
     aim: spring.Spring
     kick: f32
     shine: f32
+    gore: f32
 }
 
 @derive(Copy)
@@ -81,7 +82,7 @@ const REST: Body = Body {
     lean_z: spring.Spring { x: 0.0, to: 0.0 }
     recoil: spring.Spring { x: 0.0, to: 0.0 }
     aim: spring.Spring { x: 0.0, to: 0.0 }
-    kick: 0.0, shine: 0.0
+    kick: 0.0, shine: 0.0, gore: 0.0
 }
 
 pub fn Scene.new() -> Scene {
@@ -327,7 +328,7 @@ pub fn Scene.tower(mut v: Scene, kind: u32, level: u32, cell: u32, x: f32, z: f3
     let fat: f32 = 1.0 / sq.sqrt()
     let p = Put {
         x, y: m.high, z, chill: ghost, r: t.0, g: t.1, b: t.2, scale: fat, tall: sq / fat
-        lean_x: m.lean_x.x, lean_z: m.lean_z.x, flash: m.shine, seed: cell.to_f32() * 0.37
+        lean_x: m.lean_x.x, lean_z: m.lean_z.x, flash: m.shine, burnt: -m.gore, seed: cell.to_f32() * 0.37
     }
     if maul.is_wall(kind) {
         // Quarter turns, so no two neighbors match but Rime still reads as a wall.
@@ -405,7 +406,19 @@ priv fn Scene.settle(mut v: Scene, b: maul.Board, mut fx: maul.Fx, dt: f32) {
                 quakes.push(t.cell)
             }
         }
-        if t.kick > m.kick + 0.3 { m.recoil.v += 13.0 }
+        if t.kick > m.kick + 0.3 {
+            let every: u32 = maul.def(t.kind, t.level).crit
+            if every > 0 && t.shots % every == 0 {
+                // The big shot throws the whole tower back.
+                m.recoil.v += 30.0
+                m.lean_x.v -= t.aim.sin() * 4.2
+                m.lean_z.v -= t.aim.cos() * 4.2
+                m.squash.v -= 3.0
+            } else {
+                m.recoil.v += 13.0
+            }
+        }
+        m.gore = t.gore
         m.kick = t.kick
         let want: f32 = t.aim
         while want - m.aim.x > 3.14159 { want -= 6.28318 }
@@ -513,11 +526,18 @@ priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool, fine: u3
         let beat: f32 = c.phase - c.phase.floor()
         // A blow knocks it back a little.
         let jolt: f32 = std.f32.clamp(c.flash, 0.0, 1.0) * 0.16
+        // Run through, it shudders on the bolt and then snaps loose.
+        let j: f32 = c.jolt * c.jolt
+        let shake_x: f32 = (time * 118.0 + c.lane * 40.0).sin() * 0.055 * j
+        let shake_z: f32 = (time * 97.0 + c.lane * 23.0).cos() * 0.055 * j
+        if c.jolt > 0.25 && near {
+            v.put(atlas.SPIKE, Put { x: ox + c.x + shake_x, y: c.y + c.radius * 1.2 + 0.05, z: c.z + shake_z, yaw: std.f32.atan2(c.hit_x, c.hit_z), scale: 1.5, ..base })
+        }
         v.put(big + c.kind.to_u64(), Put {
-            x: ox + c.x, y: c.y, z: c.z, yaw: c.yaw, scale: k
+            x: ox + c.x + shake_x, y: c.y, z: c.z + shake_z, yaw: c.yaw, scale: k
             row: (c.kind.to_u64() * rig.ROWS).to_f32() + beat * rig.WALK.to_f32()
             flash: c.flash, chill: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
-            lean_x: -(c.yaw.sin() * jolt), lean_z: -(c.yaw.cos() * jolt)
+            lean_x: c.hit_x * j * 0.5 - c.yaw.sin() * jolt * (1.0 - j) + shake_x * 2.0, lean_z: c.hit_z * j * 0.5 - c.yaw.cos() * jolt * (1.0 - j) + shake_z * 2.0
             burnt: if c.burn_t > 0.0 { 0.22 } else { 0.0 }
             r: tint.0, g: tint.1, b: tint.2, seed: (c.uid % 97).to_f32() * 0.13
         })
@@ -652,9 +672,25 @@ pub fn Scene.compose(mut v: Scene, mut g: maul.Game, me: u64, time: f32, dt: f32
         let sink: f32 = std.f32.max(c.t - maul.FALLING - maul.LYING, 0.0) / maul.SINKING
         let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (0.9, 0.42, 0.2) } else { maul.elem_rgb(c.elem) }
         let frame: f32 = std.f32.min(c.t * 30.0, rig.FALL.to_f32() - 1.01)
+        let up: f32 = c.y
+        // Carried off: fast at first, stopping dead.
+        let gone: f32 = c.far * (1.0 - (1.0 - std.f32.min(c.t / 0.13, 1.0)) * (1.0 - std.f32.min(c.t / 0.13, 1.0)))
+        let bx: f32 = c.side.to_f32() * APART + c.x + c.dir_x * gone
+        let bz: f32 = c.z + c.dir_z * gone
+        let shudder: f32 = if c.pin > 0 { (c.t * 130.0).sin() * 0.05 * std.f32.max(1.0 - (c.t - 0.1).abs() * 5.0, 0.0) } else { 0.0 }
+        if c.pin == 2 {
+            // Hung on a tower: limp, but held up, until it slides off.
+            let slip: f32 = std.f32.smoothstep(1.15, 1.75, c.t)
+            frame = std.f32.min(c.t * 30.0, 6.0) + slip * (rig.FALL.to_f32() - 7.02)
+            up = std.f32.max(up, 0.2 * std.f32.min(c.t / 0.13, 1.0) * (1.0 - slip * slip))
+            v.put(atlas.SPIKE, Put { x: bx + c.dir_x * 0.12, y: 0.42, z: bz + c.dir_z * 0.12, yaw: std.f32.atan2(c.dir_x, c.dir_z), scale: 1.5 * (1.0 - sink), chill: 0.0, burnt: -0.8 })
+        } else if c.pin == 1 {
+            let stuck: f32 = std.f32.min(c.t / 0.13, 1.0)
+            v.put(atlas.STAKE, Put { x: bx, y: 0.1 + (1.0 - stuck) * 0.3 - sink * 0.75, z: bz, lean_x: -(c.dir_x * 0.75) + shudder * 3.0, lean_z: -(c.dir_z * 0.75), scale: 1.05, burnt: -0.5 })
+        }
         let grade: u64 = if c.kind == maul.COLOSSUS && fine > 0 { atlas.NEAR } else if fine == 0 { atlas.HORDE } else { atlas.CROWD }
         v.put(grade + c.kind.to_u64(), Put {
-            x: c.side.to_f32() * APART + c.x, y: c.y - sink * sink * 0.5 * c.scale * (if c.kind == maul.COLOSSUS { 1.6 } else { 0.7 }), z: c.z, yaw: c.yaw, scale: c.scale
+            x: bx + shudder, y: up - sink * sink * 0.5 * c.scale * (if c.kind == maul.COLOSSUS { 1.6 } else { 0.7 }), z: bz, yaw: c.yaw, scale: c.scale
             row: (c.kind.to_u64() * rig.ROWS + rig.WALK + 1 + c.clip.to_u64() * rig.FALL).to_f32() + frame
             r: tint.0 * 0.25, g: tint.1 * 0.25, b: tint.2 * 0.25, burnt: c.burnt, chill: c.cold, flash: std.f32.max(0.5 - c.t * 5.0, 0.0)
         })

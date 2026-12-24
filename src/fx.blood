@@ -43,6 +43,11 @@ pub struct Corpse {
     t: f32
     burnt: f32
     cold: f32
+    /// 0 falls where it stood, 1 is staked to the ground, 2 hangs from a tower. `far` is how
+    /// far the bolt carried it.
+    pin: u32
+    far: f32
+    dir_x: f32, dir_z: f32
 }
 /// How long the fall plays, then how long the body lies, then how long the snow takes it.
 pub const FALLING: f32 = 0.97
@@ -138,6 +143,28 @@ pub fn Fx.burst(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, n: u32, power: f3
             side: side
         })
     }
+}
+
+/// Blood thrown one way, hard and flat, so that it lands as a long streak.
+pub fn Fx.spray(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32, power: f32) {
+    if fx.quiet { return }
+    let n: u32 = if fx.bits.len() > 1500 { 8 } else { 44 }
+    for i: u32 in 0..n {
+        if fx.bits.len() > 2600 { return }
+        // Most of it keeps to the line; the slow drops stray.
+        let u: f32 = fx.rng.unit_f32()
+        let w: f32 = (fx.rng.unit_f32() - 0.5) * (0.22 + 0.5 * (1.0 - u) * (1.0 - u))
+        let v: f32 = (1.2 + 8.2 * u) * power
+        let up: f32 = 0.2 + 1.5 * fx.rng.unit_f32()
+        fx.bits.push(Bit {
+            x: x + dx * 0.08, y: y * (0.7 + 0.5 * fx.rng.unit_f32()), z: z + dz * 0.08
+            vx: (dx - dz * w) * v, vy: up, vz: (dz + dx * w) * v
+            life: 1.1, span: 1.1, size: if i % 6 == 0 { 0.1 } else { 0.03 + 0.045 * fx.rng.unit_f32() }
+            r: 0.36, g: 0.006, b: 0.012, solid: 1.0, grav: 11.0, wet: true, side
+        })
+    }
+    // The mouth of it, at once.
+    for k: u32 in 0..4 { fx.splat(side, x + dx * (0.12 + k.to_f32() * 0.17), z + dz * (0.12 + k.to_f32() * 0.17), 0.17 - k.to_f32() * 0.025, 0.7, 0) }
 }
 
 /// One rising ember or mote.

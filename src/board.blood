@@ -28,6 +28,9 @@ pub struct Creep {
     thrown: u32
     /// How many more players' mazes it will walk before it reaches the shared Heart.
     hops: u32
+    /// Only for show: how long ago something ran it through, and which way it was going.
+    jolt: f32
+    hit_x: f32, hit_z: f32
 }
 
 @derive(Copy)
@@ -46,6 +49,8 @@ pub struct Tower {
     kills: u32
     mark: u32
     heat: f32
+    /// Only for show: how much blood is on it.
+    gore: f32
 }
 
 @derive(Copy)
@@ -235,7 +240,7 @@ pub fn Board.build(mut b: Board, mut fx: Fx, kind: u32, cell: u32) -> u32 {
     // The old tower's whole price counts toward the new one, up to its cost.
     let credit: f32 = if b.walls[c] != 0 { std.f32.min(b.towers[(b.walls[c] - 1).to_u64()].spent, cost) } else { 0.0 }
     b.gold -= cost - credit
-    let t = Tower { kind, level: 1, cell, cd: 0.25, aim: 0.0, kick: 0.0, age: 0.0, shots: 0, mode: 0, power: 0.0, spent: cost, kills: 0, mark: 0, heat: 0.0 }
+    let t = Tower { kind, level: 1, cell, cd: 0.25, aim: 0.0, kick: 0.0, age: 0.0, shots: 0, mode: 0, power: 0.0, spent: cost, kills: 0, mark: 0, heat: 0.0, gore: 0.0 }
     if b.walls[c] != 0 {
         let i: u64 = (b.walls[c] - 1).to_u64()
         t.spent = std.f32.max(cost, b.towers[i].spent)
@@ -315,7 +320,7 @@ pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32,
         lane: j * 0.46 * (if kind == COLOSSUS || kind == BRUTE { 0.3 } else { 1.0 })
         yaw: 0.0, hp, full: hp, speed: d.speed * (1.0 + j * 0.1), radius: d.radius, bounty
         slow: 0.0, slow_t: 0.0, stun: 0.0, burn: 0.0, burn_t: 0.0, bleed: 0.0, bleed_t: 0.0
-        flash: 0.0, phase: j * 7.0 + 4.0, rem: 99.0, mended: 0, thrown: 0, hops: b.relay
+        flash: 0.0, phase: j * 7.0 + 4.0, rem: 99.0, mended: 0, thrown: 0, hops: b.relay, jolt: 0.0, hit_x: 0.0, hit_z: 1.0
     }
     b.live += 1
     if (try b.free.pop()).ok() is .Some(slot) {
@@ -379,14 +384,56 @@ fn Board.die(mut b: Board, mut fx: Fx, i: u64) {
     fx.cue(if big { 13 } else { 12 }, c.x, 0.35 + c.radius, b.side)
     if b.live < 90 { fx.cue(50 + c.kind, c.x, 0.5 + c.radius, b.side) }
     if big { fx.shake = 0.7 }
-    fx.lay(Corpse {
+    let body = Corpse {
         kind: c.kind, clip: c.uid % 2, side: b.side, x: c.x, y: c.y, z: c.z, yaw: c.yaw, scale: if c.prize && b.wave == LAST_WAVE { 1.25 } else { 1.0 }
-        elem: c.elem, t: 0.0, burnt: if c.burn_t > 0.0 { 0.8 } else { 0.0 }, cold: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
-    })
+        elem: c.elem, t: 0.0, pin: 0, far: 0.0, dir_x: c.hit_x, dir_z: c.hit_z, burnt: if c.burn_t > 0.0 { 0.8 } else { 0.0 }, cold: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
+    }
+    if c.jolt > 0.9 && !big && c.kind != CLOT && c.kind != CLOTLING { b.pin(mut body) }
+    fx.lay(body)
     if c.kind == CLOT {
         for k: u32 in 0..3 {
             let o: f32 = (k.to_f32() - 1.0) * 0.16
             b.add_creep(CLOTLING, c.elem, c.full * 0.32, c.bounty * 0.25, c.cell, c.x + o, c.z, false)
+        }
+    }
+}
+
+/// Run through: the bolt carries the body on until it meets a tower, or the ground.
+priv fn Board.pin(b: Board, mut c: Corpse) {
+    let most: f32 = if c.kind == BRUTE { 0.45 } else { 1.15 }
+    c.pin = 1
+    while c.far < most {
+        let x: f32 = c.x + c.dir_x * (c.far + 0.34)
+        let z: f32 = c.z + c.dir_z * (c.far + 0.34)
+        if x < 0.2 || z < 0.2 || x > W.to_f32() - 0.2 || z > H.to_f32() - 0.2 { break }
+        if b.walls[cell_at(x, z)] != 0 {
+            c.pin = 2
+            break
+        }
+        c.far += 0.06
+    }
+}
+
+/// A shot that goes right through: blood out of the far side, over whatever stands there.
+priv fn Board.pierce(mut b: Board, mut fx: Fx, i: u64, tower: u32) {
+    let c = b.creeps[i]
+    let dx: f32 = c.x - cell_x(tower - 1)
+    let dz: f32 = c.z - cell_z(tower - 1)
+    let l: f32 = std.f32.hypot(dx, dz) + 0.0001
+    b.creeps[i].jolt = 1.0
+    b.creeps[i].hit_x = dx / l
+    b.creeps[i].hit_z = dz / l
+    fx.spray(b.side, c.x, c.y + c.radius, c.z, dx / l, dz / l, 0.7 + c.radius)
+    fx.cue(17, c.x, 0.75 + c.radius * 0.5, b.side)
+    for k: u32 in 1..5 {
+        let x: f32 = c.x + dx / l * k.to_f32() * 0.42
+        let z: f32 = c.z + dz / l * k.to_f32() * 0.42
+        if x < 0.0 || z < 0.0 || x >= W.to_f32() || z >= H.to_f32() { break }
+        let w: u32 = b.walls[cell_at(x, z)]
+        if w != 0 {
+            let t: u64 = (w - 1).to_u64()
+            b.towers[t].gore = std.f32.min(b.towers[t].gore + 0.62 - k.to_f32() * 0.08, 1.0)
+            break
         }
     }
 }
@@ -526,10 +573,16 @@ priv fn Board.land(mut b: Board, mut fx: Fx, kind: u32, level: u32, tower: u32, 
         if crit {
             dmg = dmg * 3.0
             if b.creeps[i].kind != COLOSSUS { b.creeps[i].stun = 0.55 }
+            if tower > 0 { b.pierce(mut fx, i, tower) }
         }
         b.afflict(i, d, dmg)
         if d.stun > 0.0 && b.creeps[i].kind != COLOSSUS { b.creeps[i].stun = std.f32.max(b.creeps[i].stun, d.stun) }
-        if b.hurt(mut fx, i, dmg, kind) { kills += 1 } else if d.banish > 0 { b.banish(mut fx, i, d.banish) }
+        let heavy: bool = b.creeps[i].kind == BRUTE || b.creeps[i].kind == COLOSSUS
+        if b.hurt(mut fx, i, dmg, kind) {
+            kills += 1
+            // The ground only shakes for something big.
+            if crit && heavy { fx.shake = std.f32.max(fx.shake, 0.55) }
+        } else if d.banish > 0 { b.banish(mut fx, i, d.banish) }
         if d.drain > 0.0 { fx.burst(b.side, x, y, z, 3, 1.4, 0.06, (0.5, 0.16, 1.1), 0.0, false) }
     }
     if d.splash > 0.0 {
@@ -671,6 +724,7 @@ priv fn Board.walk(mut b: Board, mut fx: Fx) {
         let c = b.creeps[i]
         if !c.alive { continue }
         c.flash = std.f32.max(0.0, c.flash - DT * 7.0)
+        c.jolt = std.f32.max(0.0, c.jolt - DT * 2.6)
         let dot: f32 = 0.0
         if c.burn_t > 0.0 {
             c.burn_t -= DT
@@ -807,6 +861,7 @@ priv fn Board.shoot(mut b: Board, mut fx: Fx) {
         let t = b.towers[i]
         t.age += DT
         t.kick = std.f32.max(0.0, t.kick - DT * 5.0)
+        t.gore = std.f32.max(0.0, t.gore - DT * 0.035)
         t.cd -= DT
         let (ea, eb) = elems_of(t.kind)
         if (ea == BLOOD || eb == BLOOD) && (b.tick + t.cell) % 30 == 0 {
@@ -1030,4 +1085,29 @@ test "selling before the first wave gives everything back" {
     assert b.build(mut fx, BARB, 60) == 0
     assert b.sell(mut fx, 60) == 0
     assert b.gold == start && b.walls[60] == 0
+}
+
+test "a crit throws its blood onward and stakes what it kills" {
+    let g = Game.new(MAUL, 3, 2)
+    let _ = g.act(0, 6, BONE, 0)
+    g.boards[0].gold = 500.0
+    assert g.act(0, 1, 6, 90) == 0
+    // One thrall straight below the tower, with room behind it.
+    g.boards[0].add_creep(THRALL, NO_ELEM, 5.0, 1.0, 112, cell_x(112), cell_z(112), false)
+    let z: f32 = g.boards[0].creeps[0].z
+    let x: f32 = g.boards[0].creeps[0].x
+    g.boards[0].land(mut g.fx, 6, 1, 91, 0, true, x, 0.3, z, 30.0, true)
+    assert g.fx.corpses.len() == 1 && g.fx.corpses[0].pin == 1 && g.fx.corpses[0].far > 0.9
+    for _ in 0..90 { g.fx.step(DT) }
+    let front: u64 = 0
+    let back: u64 = 0
+    for pz: u64 in 0..SZ {
+        for px: u64 in 0..SX {
+            let v: u64 = g.fx.stain[0][(pz * SX + px) * 2].to_u64()
+            let at: f32 = pz.to_f32() / STAIN_PER - 1.0
+            if at > z + 0.45 { front += v }
+            if at < z - 0.45 { back += v }
+        }
+    }
+    assert front > back * 4 && front > 3000
 }

@@ -39,7 +39,7 @@ Heart, and Versus, where teams send creeps at each other.
 
 ## Check it
 
-    blood test                             # 37 tests, one of them property-based
+    blood test                             # 38 tests, one of them property-based
     blood run --release maul.tune.main     # twelve full matches by the bot, leaks per level
     blood run --release maul.duel.main     # bot against bot in War mode
     blood run --release maul.storm.main    # sixty network matches with loss, lag and dropouts

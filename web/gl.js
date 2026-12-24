@@ -88,7 +88,9 @@ void main() {
   // Snow settles on what faces up, thickest where the surface is rough.
   float snow = 0.0; if (vI.w < -1.5 && vI.w > -9.0 && vMat != 9u) { snow = smoothstep(0.38, 0.62, n.y + (t.r - 0.5) * 0.5) * 0.92; alb = mix(alb, vec3(0.62, 0.66, 0.74), snow); rough = mix(rough, 0.75, snow); metal *= 1.0 - snow; }
   float chill = max(vI.y, 0.0); alb = mix(alb, vec3(0.30, 0.52, 0.72) * (0.6 + t.r * 0.8), chill * 0.8); rough = mix(rough, 0.18, chill * 0.7); metal *= 1.0 - chill;
-  float burnt = vI.z; alb *= 1.0 - burnt * 0.85; if (burnt > 0.0) glow += vec3(1.5, 0.32, 0.04) * smoothstep(0.62, 0.8, t.r) * burnt * (0.7 + 0.3 * sin(uTime * 9.0 + vL.y * 20.0));
+  // Blood thrown over a tower runs and dries.
+  float gore = max(-vI.z, 0.0); if (gore > 0.0 && vMat != 9u) { float k = smoothstep(0.78 - gore * 0.5, 0.86 - gore * 0.46, t.r * 0.62 + 0.38 * (0.5 + 0.5 * sin(vL.x * 13.0 + 2.0 * sin(vL.z * 9.0 + vL.y * 4.0)) * sin(vL.y * 11.0 + vL.z * 7.0))); alb = mix(alb, vec3(0.15, 0.004, 0.008), k); rough = mix(rough, 0.16, k); metal *= 1.0 - k; }
+  float burnt = max(vI.z, 0.0); alb *= 1.0 - burnt * 0.85; if (burnt > 0.0) glow += vec3(1.5, 0.32, 0.04) * smoothstep(0.62, 0.8, t.r) * burnt * (0.7 + 0.3 * sin(uTime * 9.0 + vL.y * 20.0));
   float nl = max(dot(n, uL), 0.0), nv = max(dot(n, v), 0.02), s = shade(vW, nl); vec3 h = normalize(uL + v); float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
   vec3 f0 = mix(vec3(0.045), alb, metal), dif = alb * (1.0 - metal), F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
   vec3 lamp = lamps(vW, n), amb = mix(BOUNCE, SKY, n.y * 0.5 + 0.5) * (uDirect > 0.5 ? 2.2 : 1.0);
@@ -161,9 +163,11 @@ const F_MARK = COMMON + `
 in vec2 vP; in float vLen; flat in float vR, vS; in vec4 vC; out vec4 o;
 void main() {
   float x = clamp(vP.x, 0.0, vLen), d = length(vP - vec2(x, 0.0)) / vR;
+  // Drops trail off behind.
+  if (vS > 0.5 && vS < 1.5) d /= 1.0 - 0.8 * x / max(vLen, 1e-4);
   if (vS < 0.5) { float g = exp(-d * d * 1.1) + 0.9 * smoothstep(0.75, 0.2, d); o = vec4(vC.rgb * g * vC.a, 0.0); return; }
   float m = smoothstep(1.0, 0.75, d) * vC.a;
-  vec3 c = vC.rgb; if (vS < 1.5) { float h = clamp(0.5 - vP.y / vR * 0.5, 0.0, 1.0); c = c * (0.35 + 0.75 * h) + vec3(0.20, 0.22, 0.28) * smoothstep(0.30, 0.0, length(vec2(vP.x - x, vP.y) / vR - vec2(-0.25, 0.4))); }
+  vec3 c = vC.rgb; if (vS < 1.5) { float h = clamp(0.5 - vP.y / vR * 0.5, 0.0, 1.0); c = c * (0.18 + 0.42 * h) + vec3(0.16, 0.17, 0.20) * smoothstep(0.30, 0.0, length(vec2(vP.x - x, vP.y) / vR - vec2(-0.25, 0.4))); }
   o = vec4(c * m, m);
 }`;
 const V_FULL = `#version 300 es
