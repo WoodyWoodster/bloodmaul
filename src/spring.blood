@@ -1,0 +1,77 @@
+/// Springs. Everything on screen that moves on purpose moves on one of these: it keeps its speed
+/// when its target changes, so nothing ever starts, stops or turns with a jerk.
+namespace spring
+
+@derive(Copy)
+pub struct Spring { x: f32, v: f32 = 0.0, to: f32 }
+
+@derive(Copy)
+pub struct Feel { time: f32, bounce: f32 }
+
+/// Follows a finger.
+pub const QUICK: Feel = Feel { time: 0.14, bounce: 0.0 }
+/// Small things changing place.
+pub const SNAP: Feel = Feel { time: 0.24, bounce: 0.12 }
+/// Large things settling.
+pub const SETTLE: Feel = Feel { time: 0.38, bounce: 0.0 }
+/// Weight landing.
+pub const THUD: Feel = Feel { time: 0.26, bounce: 0.62 }
+/// A shove passing through a neighbor.
+pub const SWAY: Feel = Feel { time: 0.34, bounce: 0.66 }
+/// A gun kicking and coming back.
+pub const KICK: Feel = Feel { time: 0.2, bounce: 0.3 }
+/// The camera.
+pub const GLIDE: Feel = Feel { time: 0.46, bounce: 0.0 }
+
+pub fn at(x: f32) -> Spring { Spring { x, to: x } }
+
+pub fn Spring.still(s: Spring) -> bool { (s.x - s.to).abs() < 0.0004 && s.v.abs() < 0.004 }
+
+/// Move on by `dt`. This is the exact solution, so any frame rate gives the same path.
+pub fn Spring.pull(mut s: Spring, f: Feel, dt: f32) {
+    if s.still() {
+        s.x = s.to
+        s.v = 0.0
+        return
+    }
+    let w: f32 = 6.283185 / f.time
+    let z: f32 = 1.0 - f.bounce
+    let d: f32 = s.x - s.to
+    let e: f32 = (-(z * w * dt)).exp()
+    if f.bounce < 0.001 {
+        let k: f32 = s.v + w * d
+        s.x = s.to + (d + k * dt) * e
+        s.v = (s.v - w * k * dt) * e
+        return
+    }
+    let q: f32 = w * (1.0 - z * z).sqrt()
+    let b: f32 = (s.v + z * w * d) / q
+    let co: f32 = (q * dt).cos()
+    let si: f32 = (q * dt).sin()
+    s.x = s.to + e * (d * co + b * si)
+    s.v = e * (s.v * co - (d * q + z * w * b) * si)
+}
+
+/// How far past its end a spring's path from 0 to 1 is at time `t`, for the page's own motion.
+pub fn path(f: Feel, t: f32) -> f32 {
+    let s = Spring { x: 0.0, to: 1.0 }
+    s.pull(f, t)
+    s.x
+}
+
+test "a spring lands the same however time is cut up" {
+    let a = Spring { x: 0.0, v: 3.0, to: 1.0 }
+    let b = a
+    for _ in 0..6 { a.pull(THUD, 0.02) }
+    b.pull(THUD, 0.12)
+    assert (a.x - b.x).abs() < 0.0005 && (a.v - b.v).abs() < 0.02
+}
+
+test "without bounce a spring never overshoots" {
+    let a = Spring { x: 0.0, to: 1.0 }
+    for _ in 0..90 {
+        a.pull(SETTLE, 0.011)
+        assert a.x <= 1.0001
+    }
+    assert a.still()
+}

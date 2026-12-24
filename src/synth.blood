@@ -144,6 +144,17 @@ pub fn effect(id: u32, sr: f32, mut out: [f32]) {
             play(mut out, sr, Layer { wave: SAW, f0: 311.0, f1: 293.0, attack: 0.02, decay: 0.55, cut0: 1500.0, cut1: 420.0, glide: 0.4, gain: 0.35 }, 2)
             play(mut out, sr, Layer { wave: SAW, f0: 220.0, f1: 207.0, attack: 0.02, decay: 0.55, cut0: 1500.0, cut1: 420.0, glide: 0.4, gain: 0.35 }, 3)
         }
+        15 => {
+            // Stone set down hard.
+            play(mut out, sr, Layer { wave: SINE, f0: 96.0, f1: 36.0, glide: 0.07, decay: 0.24, gain: 1.0, drive: 2.2 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.14, cut0: 2100.0, cut1: 260.0, glide: 0.1, gain: 0.8 }, 15)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: 0.05, decay: 0.2, cut0: 5200.0, cut1: 1800.0, gain: 0.16 }, 16)
+        }
+        16 => {
+            // Something very large takes a step.
+            play(mut out, sr, Layer { wave: SINE, f0: 62.0, f1: 27.0, glide: 0.12, decay: 0.4, gain: 1.0, drive: 2.0 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.16, cut0: 700.0, cut1: 130.0, gain: 0.7 }, 17)
+        }
         20 => {
             play(mut out, sr, Layer { wave: SINE, f0: 165.0, f1: 62.0, glide: 0.05, decay: 0.14, gain: 0.9, drive: 1.6 }, 1)
             play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.09, cut0: 1500.0, cut1: 420.0, gain: 0.7 }, 13)

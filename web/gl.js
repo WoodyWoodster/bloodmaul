@@ -1,116 +1,148 @@
-// The drawing half of the host. Blood decides what to draw and where; this file only
-// feeds its numbers to the GPU. No engine, no libraries.
+// The drawing half of the host. Blood decides what to draw, where, in which pose and how it is
+// lit; this file only feeds its numbers to the GPU. No engine, no libraries.
 const COMMON = `#version 300 es
-precision highp float; precision highp int; precision highp sampler2DShadow;
+precision highp float; precision highp int; precision highp sampler2DShadow; precision highp sampler2DArray;
 uniform mat4 uCam, uSun; uniform vec3 uEye, uL; uniform float uTime, uDirect, uSide;
-uniform sampler2DShadow uShade;
-const vec3 SUN = vec3(0.86, 0.56, 0.42), SKY = vec3(0.125, 0.165, 0.33), BOUNCE = vec3(0.12, 0.10, 0.17);
-const vec3 FOG = vec3(0.115, 0.115, 0.215);
+uniform sampler2DShadow uShade; uniform sampler2D uLight; uniform sampler2DArray uTile;
+const vec3 MOON = vec3(0.86, 0.99, 1.30), SKY = vec3(0.060, 0.076, 0.128), BOUNCE = vec3(0.045, 0.036, 0.050), FOG = vec3(0.030, 0.034, 0.060);
 float shade(vec3 w, float nl) {
   if (uDirect > 0.5) return 1.0;
   vec4 s = uSun * vec4(w, 1.0); vec3 p = s.xyz * 0.5 + 0.5;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 1.0;
-  p.z -= 0.0022 + 0.004 * (1.0 - nl);
-  float e = 0.85 / float(textureSize(uShade, 0).x);
+  p.z -= 0.0016 + 0.0036 * (1.0 - nl);
+  float e = 0.9 / float(textureSize(uShade, 0).x);
   return 0.25 * (texture(uShade, p + vec3(e, e, 0)) + texture(uShade, p + vec3(-e, e, 0)) + texture(uShade, p + vec3(e, -e, 0)) + texture(uShade, p + vec3(-e, -e, 0)));
 }
-// Light from the braziers, the gate and the Heart, worked out from where they stand.
+vec3 lampAt(vec2 q) { return textureLod(uLight, (q - vec2(-2.0, -3.0)) / vec2(15.0, 23.0), 0.0).rgb; }
+vec3 calm(vec3 l) { float m = max(l.r, max(l.g, l.b)); return l / (1.0 + m * 0.32); }
+// Firelight: brighter on the side that faces it, fading with height.
 vec3 lamps(vec3 w, vec3 n) {
-  if (uDirect > 0.5) return vec3(0.0);
-  float ox = floor(w.x / 40.0 + 0.5) * 40.0; vec3 q = vec3(w.x - ox, w.y, w.z), c = vec3(0.0);
-  float i = clamp(floor((q.z - 0.3) / 4.1 + 0.5), 0.0, 4.0), z = 0.3 + 4.1 * i;
-  float f = 0.86 + 0.14 * sin(uTime * 11.0 + i * 2.7) * sin(uTime * 7.3 + i);
-  for (int s = 0; s < 2; s++) {
-    vec3 d = vec3(s == 0 ? -0.42 : 11.42, 1.45, z) - q; float r = dot(d, d);
-    c += vec3(1.5, 0.46, 0.11) * f * 0.8 * (0.25 + 0.75 * max(dot(n, d) / sqrt(r), 0.0)) / (1.0 + r * 1.1);
-  }
-  vec3 g = vec3(5.5, 1.1, -0.4) - q; float r = dot(g, g); c += vec3(1.5, 0.04, 0.09) / (1.0 + r * 1.3) * smoothstep(0.1, 1.6, r);
-  vec3 h = vec3(5.5, 1.2, 18.2) - q; r = dot(h, h); c += vec3(1.7, 0.05, 0.10) / (1.0 + r * 1.3) * smoothstep(1.0, 3.2, r);
-  return c;
+  if (uDirect > 0.5) return vec3(1.0, 0.42, 0.16) * 1.9 * max(dot(n, vec3(0.80, 0.10, 0.58)), 0.0);
+  vec2 q = vec2(w.x - floor(w.x / 40.0 + 0.5) * 40.0, w.z);
+  vec3 a = lampAt(q + n.xz * 0.55), b = lampAt(q - n.xz * 0.55);
+  return calm(max(a * 1.35 - b * 0.35, a * 0.25)) * exp(-max(w.y - 0.7, 0.0) * 0.55) * (0.8 + 0.2 * n.y);
 }
 vec3 haze(vec3 c, vec3 w) {
   if (uDirect > 0.5) return c;
-  vec2 d = vec2(w.x - (5.5 + uSide * 40.0), w.z - 8.5) / vec2(1.0, 1.25);
-  float f = smoothstep(9.0, 20.0, length(d));
-  vec3 fog = mix(FOG, vec3(0.36, 0.16, 0.20), smoothstep(6.0, -12.0, w.z) * 0.55);
-  return mix(c, fog, f * 0.94);
+  vec2 d = vec2(w.x - (5.5 + uSide * 40.0), w.z - 8.5) / vec2(1.0, 1.3);
+  float f = smoothstep(7.5, 17.0, length(d));
+  return mix(c, mix(FOG, vec3(0.075, 0.018, 0.024), smoothstep(5.0, -9.0, w.z) * 0.75), f * 0.96);
 }
-vec3 tone(vec3 c) { c *= 0.98; c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
+// Microfacet shine: rough stone hardly glints, wet meat and iron do.
+float ggx(float nh, float nv, float nl, float r) { float a = r * r, a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; float k = (r + 1.0); k = k * k * 0.125; return a2 / (3.1416 * d * d) * 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k)); }
+vec3 tone(vec3 c) { c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
 `;
 const MOVE = `
-layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec4 aCol; layout(location=3) in vec2 aMove;
-layout(location=4) in vec4 iA; layout(location=5) in vec4 iB; layout(location=6) in vec4 iC;
-void pose(out vec3 p, out vec3 n) {
-  p = aPos; n = aNor; float k = aMove.x, m = aMove.y, f = iB.y;
-  if (k == 1.0) { float a = sin(f) * 0.75 * sign(m), y = p.y - abs(m), c = cos(a), s = sin(a), z = p.z; p.y = abs(m) + y * c + z * s; p.z = z * c - y * s; }
-  else if (k == 2.0) { p.y += abs(p.x) * sin(f) * m; }
-  else if (k == 3.0) { float t = f + p.x * 0.7 + p.z * 1.3; p.x += sin(t * 9.0 + p.y * 9.0) * 0.045 * m; p.z += cos(t * 7.0 + p.y * 8.0) * 0.035 * m; p.y += sin(t * 13.0) * 0.05 * m; }
-  else if (k == 4.0) { float a = f * m, c = cos(a), s = sin(a); p.xz = mat2(c, s, -s, c) * p.xz; n.xz = mat2(c, s, -s, c) * n.xz; p.y += sin(f * 1.7 + aPos.x * 3.0) * 0.02; }
-  else if (k == 5.0) { p.y += sin(f * 2.0) * 0.035; }
-  else if (k == 6.0) { float s = sin(f) * 0.14; p.xz *= 1.0 + s; p.y *= 1.0 - s; }
-  else if (k == 7.0) { p += n * clamp(f, 0.0, 3.0) * 0.06 * m; }
-  else if (k == 8.0) { p.x += sin(f + p.z * 7.0) * m; }
-  p.y *= iC.w; p *= iB.x; float c = cos(iA.w), s = sin(iA.w);
-  p = vec3(p.x * c + p.z * s, p.y, p.z * c - p.x * s) + iA.xyz; n = vec3(n.x * c + n.z * s, n.y, n.z * c - n.x * s);
+layout(location=0) in vec3 aPos; layout(location=1) in vec4 aNor; layout(location=2) in vec4 aCol; layout(location=3) in uvec4 aBone;
+layout(location=4) in vec4 iA; layout(location=5) in vec4 iB; layout(location=6) in vec4 iC; layout(location=7) in vec4 iD;
+uniform highp sampler2D uPose; uniform float uCheap;
+mat4x3 bone(uint b, int row) { int x = int(b) * 3; vec4 p = texelFetch(uPose, ivec2(x, row), 0), q = texelFetch(uPose, ivec2(x + 1, row), 0), r = texelFetch(uPose, ivec2(x + 2, row), 0);
+  return mat4x3(p.x, q.x, r.x, p.y, q.y, r.y, p.z, q.z, r.z, p.w, q.w, r.w); }
+mat4x3 lerp(mat4x3 a, mat4x3 b, float t) { return mat4x3(mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t), mix(a[3], b[3], t)); }
+mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0, -s, 0, 1, 0, s, 0, c); }
+// Rest pose to world: where the point goes, and how its axes turned.
+void pose(out vec3 p, out mat3 m) {
+  p = aPos; m = mat3(1.0); vec3 n = aNor.xyz; uint b = aBone.y; float t = uTime + iD.w;
+  if (iB.z >= 0.0 && b < 200u) {
+    int f = int(iB.z); mat4x3 k = bone(b, f);
+    if (uCheap < 0.5) { float u = fract(iB.z), w = float(aBone.w) / 255.0; k = lerp(k, bone(b, f + 1), u); if (w > 0.02 && aBone.z < 200u) k = lerp(k, lerp(bone(aBone.z, f), bone(aBone.z, f + 1), u), w); }
+    p = k * vec4(p, 1.0); m = mat3(k[0], k[1], k[2]);
+  } else if (b >= 200u) {
+    if (b == 201u) { m = rotY(t * 1.1); p = m * p; }
+    else if (b == 206u) { m = rotY(-t * 1.7); p = m * p; }
+    else if (b == 207u) { m = rotY(t * 3.4); p = m * p; }
+    if (b == 202u || b == 201u || b >= 206u) p.y += sin(t * 2.1 + float(b)) * 0.03;
+    if (b == 204u) { float k; if (iB.z < -9.0) k = -10.0 - iB.z; else { float u = fract(t * 1.2); k = exp(-(u - 0.08) * (u - 0.08) * 260.0) + 0.65 * exp(-(u - 0.3) * (u - 0.3) * 260.0); } p += n * k * (iB.z < -9.0 ? 0.045 : 0.018); }
+  }
+  if (iB.z == -2.0 && aBone.x == 5u) p.xz += vec2(sin(t * 0.9 + p.y), cos(t * 0.7 + p.y * 1.3)) * 0.014 * p.y;
+  p.y *= iB.y; p *= iB.x; p.xz += iD.xy * p.y;
+  mat3 r = rotY(iA.w); p = r * p; p += iA.xyz; m = r * m;
 }`;
 const V_BODY = COMMON + MOVE + `
-out vec3 vW, vN; out vec4 vC; out vec4 vI; out vec3 vT; out vec3 vL;
-void main() { vec3 p, n; pose(p, n); vW = p; vN = n; vC = aCol; vI = vec4(iB.z, iB.w, aMove.x, iB.y); vT = iC.rgb; vL = aPos; gl_Position = uCam * vec4(p, 1.0); }`;
+out vec3 vW, vL, vX, vY, vM; flat out uint vMat; out vec4 vC; out float vAO; flat out vec4 vI; flat out vec3 vT; flat out float vCast;
+void main() { vec3 p; mat3 m; pose(p, m); p.xz -= vec2(0.0); vW = p; vL = aPos; vX = m[0]; vY = m[1]; vM = aNor.xyz; vC = vec4(aCol.rgb * aCol.rgb, aCol.a > 0.998 ? -1.0 : aCol.a * 4.0); vAO = aNor.w; vMat = aBone.x;
+  vI = vec4(iB.w, iC.w, iD.z, iB.z); vT = iC.rgb; vCast = aBone.y == 205u ? 1.0 : 0.0; gl_Position = uCam * vec4(p, 1.0); }`;
 const F_BODY = COMMON + `
-in vec3 vW, vN; in vec4 vC; in vec4 vI; in vec3 vT; in vec3 vL; out vec4 o;
+in vec3 vW, vL, vX, vY, vM; flat in uint vMat; in vec4 vC; in float vAO; flat in vec4 vI; flat in vec3 vT; flat in float vCast; out vec4 o;
+// Tile size, how deep its relief is, metalness, roughness scale. One row a material, in Blood's order.
+const vec4 STUFF[10] = vec4[10](vec4(1.05, 1.0, 0.0, 1.0), vec4(1.5, 0.8, 0.0, 0.85), vec4(2.2, 0.9, 0.0, 0.8), vec4(1.7, 0.7, 0.85, 0.95), vec4(1.6, 1.0, 0.0, 1.0),
+  vec4(2.1, 0.9, 0.0, 1.0), vec4(1.1, 0.45, 0.0, 1.0), vec4(1.9, 1.0, 0.0, 0.85), vec4(2.3, 0.4, 0.95, 0.7), vec4(0.6, 0.0, 0.0, 0.4));
 void main() {
-  vec3 n = normalize(vN), v = normalize(uEye - vW); if (uDirect > 0.5) v = normalize(vec3(0.0, 0.5, 1.0));
   if (vI.y < -0.5) { vec2 g = floor(gl_FragCoord.xy); if (mod(g.x + g.y, 2.0) < 0.5) discard; }
-  float nl = max(dot(n, uL), 0.0), s = shade(vW, nl);
-  vec3 alb = vC.rgb, glow = vec3(0.0);
-  if (vC.a < 0.0) { alb = vT * 0.25; glow = vT * 1.5; } else glow = vC.rgb * vC.a * 1.5;
-  if (vI.z == 9.0) { vec2 d = vL.xy - vec2(5.5, 1.1); float r = length(d), a = atan(d.y, d.x);
-    float w = sin(a * 3.0 + r * 9.0 - uTime * 4.0) * 0.5 + 0.5; w *= sin(a * 5.0 - r * 14.0 + uTime * 2.6) * 0.5 + 0.7;
-    glow = mix(vec3(0.05, 0.0, 0.01), vec3(2.6, 0.06, 0.14), w * smoothstep(0.0, 0.5, r)) + vec3(2.2, 0.35, 0.2) * smoothstep(0.86, 1.02, r); alb = vec3(0.0); }
-  float chill = max(vI.y, 0.0); alb = mix(alb, vec3(0.38, 0.62, 0.85), chill * 0.75);
-  vec3 amb = mix(BOUNCE, SKY, n.y * 0.5 + 0.5);
-  float key = uDirect > 0.5 ? 2.6 : 1.0;
-  vec3 c = alb * (SUN * nl * s + amb * 1.15 + lamps(vW, n)) * key;
-  vec3 h = normalize(uL + v); c += SUN * pow(max(dot(n, h), 0.0), 34.0) * 0.16 * s;
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0); c += rim * (vec3(0.22, 0.27, 0.46) * (0.35 + n.y * 0.5) + vT * step(vC.a, -0.5) * 0.3 + vec3(0.3, 0.7, 1.0) * chill);
-  c += glow + vec3(1.5, 0.35, 0.3) * vI.x * 0.55 * step(-0.5, vI.y);
-  if (vI.y < -1.5) c = c * 0.35 + vec3(1.1, 0.03, 0.05); else if (vI.y < -0.5) c = c * 0.9 + vec3(0.1, 0.16, 0.24);
-  c = haze(c, vW); o = uDirect > 0.5 ? vec4(tone(c), 1.0) : vec4(c, 1.0);
+  vec4 st = STUFF[vMat]; vec3 rn = normalize(vM), w3 = pow(abs(rn), vec3(5.0)); w3 /= w3.x + w3.y + w3.z;
+  vec3 q = vL * st.x; float lod = log2(max(length(fwidth(q)) * 256.0 * 0.72, 1.0)), lay = float(vMat);
+  // Wrap the tile on from three sides, bending the surface by its slope.
+  vec4 t = vec4(0.0); vec3 bend = vec3(0.0);
+  if (w3.x > 0.08) { vec4 s = textureLod(uTile, vec3(q.zy, lay), lod); t += s * w3.x; bend += vec3(0.0, s.z - 0.5, s.y - 0.5) * w3.x; }
+  if (w3.y > 0.08) { vec4 s = textureLod(uTile, vec3(q.xz, lay), lod); t += s * w3.y; bend += vec3(s.y - 0.5, 0.0, s.z - 0.5) * w3.y; }
+  if (w3.z > 0.08) { vec4 s = textureLod(uTile, vec3(q.xy, lay), lod); t += s * w3.z; bend += vec3(s.y - 0.5, s.z - 0.5, 0.0) * w3.z; }
+  rn = normalize(rn + bend * 2.3 * st.y); mat3 m = mat3(vX, vY, cross(vX, vY)); vec3 n = normalize(m * rn), v = normalize(uEye - vW); if (uDirect > 0.5) v = normalize(vec3(0.0, 0.42, 1.0));
+  float ao = clamp(vAO * 1.02, 0.0, 1.0); ao *= ao; float metal = st.z, rough = clamp(t.a * st.w, 0.09, 1.0);
+  vec3 alb = vC.rgb * t.r * 2.0, glow = vec3(0.0);
+  if (vMat == 9u) { alb = vC.rgb * 0.5; rough = 0.16; }
+  if (vC.a < 0.0) { alb = vT * 0.2; glow = vT * 1.25; } else glow = vC.rgb * vC.a;
+  if (vMat == 6u) { alb = mix(alb, vC.rgb * 1.1, 0.35); glow += vC.rgb * pow(1.0 - max(dot(n, v), 0.0), 2.0) * 0.32; }
+  if (vCast > 0.5) { vec2 d = vL.xy - vec2(0.0, 1.12); float r = length(d * vec2(1.0, 0.9)), a = atan(d.y, d.x);
+    float k = sin(a * 3.0 + r * 9.0 - uTime * 3.4) * 0.5 + 0.5; k *= sin(a * 5.0 - r * 14.0 + uTime * 2.2) * 0.5 + 0.7;
+    glow = mix(vec3(0.02, 0.0, 0.003), vec3(1.5, 0.03, 0.05), k * smoothstep(0.05, 0.7, r)) + vec3(1.7, 0.16, 0.08) * smoothstep(0.82, 1.1, r); alb = vec3(0.0); ao = 1.0; }
+  // Snow settles on what faces up, thickest where the surface is rough.
+  float snow = 0.0; if (vI.w < -1.5 && vI.w > -9.0 && vMat != 9u) { snow = smoothstep(0.38, 0.62, n.y + (t.r - 0.5) * 0.5) * 0.92; alb = mix(alb, vec3(0.62, 0.66, 0.74), snow); rough = mix(rough, 0.75, snow); metal *= 1.0 - snow; }
+  float chill = max(vI.y, 0.0); alb = mix(alb, vec3(0.30, 0.52, 0.72) * (0.6 + t.r * 0.8), chill * 0.8); rough = mix(rough, 0.18, chill * 0.7); metal *= 1.0 - chill;
+  float burnt = vI.z; alb *= 1.0 - burnt * 0.85; if (burnt > 0.0) glow += vec3(1.5, 0.32, 0.04) * smoothstep(0.62, 0.8, t.r) * burnt * (0.7 + 0.3 * sin(uTime * 9.0 + vL.y * 20.0));
+  float nl = max(dot(n, uL), 0.0), nv = max(dot(n, v), 0.02), s = shade(vW, nl); vec3 h = normalize(uL + v); float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);
+  vec3 f0 = mix(vec3(0.045), alb, metal), dif = alb * (1.0 - metal), F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+  vec3 lamp = lamps(vW, n), amb = mix(BOUNCE, SKY, n.y * 0.5 + 0.5) * (uDirect > 0.5 ? 2.2 : 1.0);
+  // Light bleeds a little way round flesh.
+  float soft = vMat == 2u || vMat == 7u || vMat == 1u ? 0.22 : 0.0; float wrap = max((dot(n, uL) + soft) / (1.0 + soft), 0.0);
+  vec3 c = dif * (MOON * wrap * mix(s, 1.0, soft * 0.4) + (amb + lamp) * ao) + MOON * s * nl * F * min(ggx(nh, nv, max(nl, 0.05), rough), 9.0);
+  // What the surface reflects: the fires around it, and a slip of sky.
+  vec3 r = reflect(-v, n), env; if (uDirect > 0.5) env = SKY * 2.5 * (r.y * 0.5 + 0.5) + vec3(1.0, 0.42, 0.16) * 1.6 * pow(max(dot(r, vec3(0.80, 0.10, 0.58)), 0.0), 4.0);
+  else env = lamps(vW + vec3(r.x, 0.0, r.z) * (0.4 + rough * 0.5), r) * 0.75 + mix(BOUNCE, SKY * 1.7, r.y * 0.5 + 0.5);
+  c += env * (f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0)) * ao * (1.0 - rough * 0.55) * 1.5;
+  // A cold edge from the moon behind, so shapes read against the dark.
+  float rim = pow(1.0 - nv, 3.0) * smoothstep(-0.35, 0.6, dot(n, normalize(vec3(uL.x, 0.35, uL.z)))); c += rim * (vec3(0.20, 0.27, 0.42) * (vI.w >= 0.0 ? 1.15 : 0.5) + vec3(0.2, 0.5, 0.8) * chill) * ao;
+  if (vI.w >= 0.0) c += vT * pow(1.0 - nv, 2.2) * 0.10;
+  c += glow * (1.0 - burnt * 0.6) + vec3(1.2, 0.22, 0.14) * clamp(vI.x, 0.0, 1.4) * 0.42 * (0.3 + 0.7 * pow(1.0 - nv, 1.5)) * step(-0.5, vI.y);
+  if (vI.y < -1.5) c = c * 0.3 + vec3(0.75, 0.015, 0.02); else if (vI.y < -0.5) c = c * 1.3 + vec3(0.05, 0.10, 0.18);
+  c = haze(c, vW); o = uDirect > 0.5 ? vec4(tone(c * 1.15), 1.0) : vec4(c, 1.0);
 }`;
 const V_DARK = COMMON + MOVE + `
-flat out float vG; void main() { vec3 p, n; pose(p, n); vG = iB.w; gl_Position = uSun * vec4(p, 1.0); }`;
+flat out float vG; void main() { vec3 p; mat3 m; pose(p, m); vG = min(iC.w, aBone.y == 205u ? -1.0 : 0.0); gl_Position = uSun * vec4(p, 1.0); }`;
 const F_DARK = COMMON + `flat in float vG; void main() { if (vG < -0.5) discard; }`;
 const F_LAND = COMMON + `
-in vec3 vW, vN; in vec4 vC; in vec4 vI; in vec3 vT; in vec3 vL; out vec4 o;
-uniform sampler2D uSnow, uStain; uniform vec4 uRing; uniform vec3 uCell; uniform float uGrid;
+in vec3 vW, vL, vX, vY, vM; flat in uint vMat; in vec4 vC; in float vAO; flat in vec4 vI; flat in vec3 vT; flat in float vCast; out vec4 o;
+uniform sampler2D uStain; uniform vec4 uRing; uniform vec3 uCell; uniform float uGrid;
 void main() {
-  vec3 w = vW; float ox = floor(w.x / 40.0 + 0.5) * 40.0; vec2 q = vec2(w.x - ox, w.z);
-  vec2 fq = fwidth(w.xz); float fr = max(fq.x, fq.y);
-  vec4 a = texture(uSnow, w.xz * 0.085), b = texture(uSnow, w.zx * 0.31 + 0.37);
-  vec2 st = (q + 1.0) * 20.0 / vec2(260.0, 380.0), px = 1.0 / vec2(260.0, 380.0); vec2 m = vec2(0.0), mx = m, mz = m;
+  vec3 w = vW; float ox = floor(w.x / 40.0 + 0.5) * 40.0; vec2 q = vec2(w.x - ox, w.z), fq = fwidth(w.xz); float fr = max(fq.x, fq.y);
+  vec2 st = (q + 1.0) * 20.0 / vec2(260.0, 380.0), px = 1.5 / vec2(260.0, 380.0); vec2 m = vec2(0.0), slope = m; float field = 0.0;
   bool own = abs(ox - floor(uSide + 0.5) * 40.0) < 1.0 && all(greaterThan(st, vec2(0.0))) && all(lessThan(st, vec2(1.0)));
-  vec2 g2 = vec2(0.0);
-  if (own) { m = texture(uStain, st).rg; vec2 k = vec2(0.4, 0.42);
-    mx = vec2(dot(k, texture(uStain, st + vec2(px.x * 1.5, 0)).rg), dot(k, texture(uStain, st - vec2(px.x * 1.5, 0)).rg)); mz = vec2(dot(k, texture(uStain, st + vec2(0, px.y * 1.5)).rg), dot(k, texture(uStain, st - vec2(0, px.y * 1.5)).rg));
-    g2 = clamp(vec2(mx.x - mx.y, mz.x - mz.y), -0.4, 0.4); }
-  // Blood soaks along the grain of the snow, so its edge is ragged.
-  float grain = b.b - 0.5, wet = smoothstep(0.16, 0.42, m.r + grain * 0.34), deep = smoothstep(0.45, 1.0, m.r + grain * 0.2);
-  float trod = smoothstep(0.08, 0.8, m.g);
-  vec3 n = normalize(vN + vec3((a.r - 0.5) * 0.55 + (b.r - 0.5) * 0.5, 0.0, (a.g - 0.5) * 0.55 + (b.g - 0.5) * 0.5) * (1.0 - 0.4 * wet)
-    + vec3(g2.x, 0.0, g2.y) * 0.75);
-  vec3 alb = vC.rgb * (0.86 + 0.2 * a.b); alb = mix(alb, vec3(0.40, 0.45, 0.60), trod * 0.62);
-  alb = mix(alb, mix(vec3(0.62, 0.075, 0.09), vec3(0.23, 0.004, 0.012), deep), wet);
-  vec3 v = normalize(uEye - w); float nl = max(dot(n, uL), 0.0), s = shade(w, nl);
-  vec3 c = alb * (SUN * nl * s + mix(BOUNCE, SKY, n.y * 0.5 + 0.5) * 1.12 + lamps(w, n));
-  vec3 h = normalize(uL + v); c += SUN * s * pow(max(dot(n, h), 0.0), mix(18.0, 60.0, wet)) * mix(0.05, 0.4 * (0.2 + deep), wet);
-  float gl = b.a * step(0.55, fract(a.b * 17.0 + dot(v, vec3(23.0, 17.0, 31.0)))); c += vec3(1.1, 1.0, 1.1) * gl * s * (1.0 - wet) * 0.8;
+  if (own) { m = texture(uStain, st).rg; vec2 k = vec2(0.34, 0.5);
+    slope = clamp(vec2(dot(k, texture(uStain, st + vec2(px.x, 0)).rg - texture(uStain, st - vec2(px.x, 0)).rg), dot(k, texture(uStain, st + vec2(0, px.y)).rg - texture(uStain, st - vec2(0, px.y)).rg)), -0.45, 0.45); }
+  { vec2 a = smoothstep(vec2(-0.7, -1.2), vec2(0.5, 0.3), q) * smoothstep(vec2(11.7, 18.6), vec2(10.5, 16.8), q); field = a.x * a.y; }
+  vec4 sn = texture(uTile, vec3(w.xz * 0.13, 9.0)), s2 = texture(uTile, vec3(w.zx * 0.41 + 0.37, 9.0)), fl = texture(uTile, vec3(q * vec2(0.25, 0.2) + vec2(0.02, 0.1), 8.0)), broad = texture(uTile, vec3(w.xz * 0.029 + 0.21, 9.0));
+  // Old paving under the snow. Wind has bared some of it; feet and falling stone bare the rest.
+  float trod = smoothstep(0.03, 0.62, m.g), stone = fl.r * 2.0;
+  float cover = 0.33 + (broad.r - 0.47) * 13.0 + (sn.r - 0.47) * 5.0 - (stone - 0.62) * 0.9 - trod * 0.8 + (1.0 - field) * 1.6;
+  float snow = smoothstep(0.18, 0.55, cover);
+  vec2 bs = (sn.yz - 0.5) * 0.7 + (s2.yz - 0.5) * 0.45, bf = (fl.yz - 0.5) * 1.6; vec2 edge = vec2(dFdx(snow), dFdy(snow));
+  float wet = smoothstep(0.14, 0.40, m.r + (s2.r - 0.47) * 2.6 + (0.6 - stone) * 0.10), deep = smoothstep(0.42, 1.0, m.r);
+  vec3 n = normalize(vM + vec3(mix(bf, bs, snow) * (1.0 - 0.55 * wet * deep), 0.0).xzy * vec3(1.0, 0.0, 1.0) - vec3(slope.x, 0.0, slope.y) * -0.8 * (0.35 + snow));
+  vec3 alb = mix(vec3(0.115, 0.112, 0.125) * stone, vec3(0.30, 0.325, 0.385) * (0.55 + 0.95 * sn.r), snow); alb = mix(alb, alb * vec3(0.62, 0.66, 0.78), trod * snow);
+  float rough = mix(0.72, 0.68, snow);
+  alb = mix(alb, mix(mix(vec3(0.20, 0.010, 0.014), vec3(0.42, 0.030, 0.036), snow), vec3(0.055, 0.001, 0.003), deep), wet); rough = mix(rough, mix(0.42, 0.13, deep), wet);
+  vec3 v = normalize(uEye - w); float nl = max(dot(n, uL), 0.0), nv = max(dot(n, v), 0.02), s = shade(w, nl), ao = mix(0.55 + 0.45 * smoothstep(0.1, 0.7, stone), 1.0, max(snow, wet * 0.6));
+  vec3 lamp = lamps(w, n), h = normalize(uL + v);
+  vec3 c = alb * (MOON * nl * s + (mix(BOUNCE, SKY, n.y * 0.5 + 0.5) + lamp) * ao);
+  c += MOON * s * nl * (0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0)) * min(ggx(max(dot(n, h), 0.0), nv, max(nl, 0.05), rough), 8.0);
+  vec3 r = reflect(-v, n); c += (calm(lampAt(q + r.xz * 0.7)) * 0.8 + SKY * 1.4) * (0.05 + 0.9 * pow(1.0 - nv, 5.0)) * (1.0 - rough) * 1.9;
+  vec2 gc = floor(w.xz * 38.0); float gh = fract(sin(dot(gc, vec2(127.1, 311.7))) * 43758.5); c += (MOON * s * 0.5 + lamp) * step(0.988, gh) * smoothstep(0.35, 1.0, sin(gh * 9000.0 + dot(v, vec3(40.0, 60.0, 50.0)) + uTime * 0.7)) * smoothstep(0.32, 0.1, length(fract(w.xz * 38.0) - 0.5)) * snow * (1.0 - wet) * smoothstep(0.03, 0.012, fr) * 1.5;
   if (own && uGrid > 0.0 && q.x > 0.0 && q.x < 11.0 && q.y > 0.0 && q.y < 17.0) {
     vec2 g = abs(fract(q) - 0.5), fw = fq * 1.1; float ln = max(smoothstep(0.5 - fw.x, 0.5, g.x), smoothstep(0.5 - fw.y, 0.5, g.y));
-    c = mix(c, vec3(0.10, 0.12, 0.28), ln * 0.4 * uGrid);
-    if (uCell.z > 0.0 && all(equal(floor(q), uCell.xy))) c = mix(c, uCell.z > 1.5 ? vec3(1.3, 0.04, 0.07) : vec3(0.5, 0.85, 1.25), 0.45);
+    c += vec3(0.10, 0.17, 0.34) * ln * uGrid;
+    if (uCell.z > 0.0 && all(equal(floor(q), uCell.xy))) c = mix(c, uCell.z > 1.5 ? vec3(0.75, 0.012, 0.02) : vec3(0.16, 0.36, 0.66), 0.5);
   }
-  if (own && uRing.z > 0.0) { float d = length(q - uRing.xy), fw = fr;
-    c += vec3(1.0, 0.16, 0.2) * uRing.w * (smoothstep(uRing.z, uRing.z - 0.03, d) * 0.1 + smoothstep(fw * 1.6, 0.0, abs(d - uRing.z)) * 1.1); }
+  if (own && uRing.z > 0.0) { float d = length(q - uRing.xy), k = smoothstep(uRing.z, uRing.z * 0.55, d);
+    c += uRing.w * (vec3(0.9, 0.09, 0.08) * smoothstep(fr * 2.0, 0.0, abs(d - uRing.z)) + vec3(0.30, 0.02, 0.02) * step(d, uRing.z) * (1.0 - k) * 0.55); }
   o = vec4(haze(c, w), 1.0);
 }`;
 const V_MARK = COMMON + `
@@ -131,7 +163,7 @@ void main() {
   float x = clamp(vP.x, 0.0, vLen), d = length(vP - vec2(x, 0.0)) / vR;
   if (vS < 0.5) { float g = exp(-d * d * 1.1) + 0.9 * smoothstep(0.75, 0.2, d); o = vec4(vC.rgb * g * vC.a, 0.0); return; }
   float m = smoothstep(1.0, 0.75, d) * vC.a;
-  vec3 c = vC.rgb; if (vS < 1.5) { float h = clamp(0.5 - vP.y / vR * 0.5, 0.0, 1.0); c = c * (0.9 + h) + vec3(0.7) * smoothstep(0.45, 0.0, length(vec2(vP.x - x, vP.y) / vR - vec2(-0.3, 0.35))) * 0.5; }
+  vec3 c = vC.rgb; if (vS < 1.5) { float h = clamp(0.5 - vP.y / vR * 0.5, 0.0, 1.0); c = c * (0.35 + 0.75 * h) + vec3(0.20, 0.22, 0.28) * smoothstep(0.30, 0.0, length(vec2(vP.x - x, vP.y) / vR - vec2(-0.25, 0.4))); }
   o = vec4(c * m, m);
 }`;
 const V_FULL = `#version 300 es
@@ -148,9 +180,9 @@ void main() { vec2 p = 1.0 / vec2(textureSize(uT, 0)); vec3 c = texture(uT, uv).
   c += texture(uT, uv + p).rgb + texture(uT, uv - p).rgb + texture(uT, uv + vec2(p.x, -p.y)).rgb + texture(uT, uv + vec2(-p.x, p.y)).rgb; o = vec4(c / 16.0, 1.0); }`;
 const F_LAST = COMMON + `
 in vec2 uv; out vec4 o; uniform sampler2D uT, uB; uniform float uHurt;
-void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * 0.55; vec2 d = uv - 0.5; float v = dot(d, d);
-  c *= 1.0 - v * 0.62; c = mix(c, vec3(0.9, 0.01, 0.03), smoothstep(0.12, 0.55, v) * uHurt); c = tone(c);
-  c = mix(c, c * c * (3.0 - 2.0 * c), 0.35); o = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23))) * 43758.5) - 0.5) / 255.0, 1.0); }`;
+void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * 0.42; vec2 d = uv - 0.5; float v = dot(d, d);
+  c *= 1.0 - v * 1.05; c = mix(c, vec3(0.9, 0.01, 0.03), smoothstep(0.12, 0.55, v) * uHurt); c = tone(c * 1.12);
+  float g = dot(c, vec3(0.3, 0.59, 0.11)); c = mix(c * vec3(0.94, 0.98, 1.08), c * vec3(1.05, 0.99, 0.93), smoothstep(0.1, 0.6, g));   c = mix(c, c * c * (3.0 - 2.0 * c), 0.35); o = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23))) * 43758.5) - 0.5) / 255.0, 1.0); }`;
 
 export function makeRenderer(canvas, blood) {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
@@ -172,14 +204,16 @@ export function makeRenderer(canvas, blood) {
   const body = program(V_BODY, F_BODY), land = program(V_BODY, F_LAND), dark = program(V_DARK, F_DARK), mark = program(V_MARK, F_MARK);
   const down = program(V_FULL, F_DOWN), up = program(V_FULL, F_UP), last = program(V_FULL, F_LAST);
 
-  // Models: one buffer, one entry per model.
-  const { count, first, sizes, data } = blood.models();
-  const vbo = gl.createBuffer(), ibo = gl.createBuffer(), mbo = gl.createBuffer(), qbo = gl.createBuffer();
+  // Models: one buffer of corners, one of triangles, one entry per model.
+  const { count, first, sizes, verts, index } = blood.models;
+  const vbo = gl.createBuffer(), ebo = gl.createBuffer(), ibo = gl.createBuffer(), mbo = gl.createBuffer(), qbo = gl.createBuffer();
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-  [[0, 3, 0], [1, 3, 12], [2, 4, 24], [3, 2, 40]].forEach(([i, n, o]) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 48, o); });
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, true, 24, 12);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 24, 16); gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_BYTE, 24, 20);
   gl.bindBuffer(gl.ARRAY_BUFFER, ibo);
-  for (let i = 4; i < 7; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
+  for (let i = 4; i < 8; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   const mvao = gl.createVertexArray(); gl.bindVertexArray(mvao);
   gl.bindBuffer(gl.ARRAY_BUFFER, qbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -192,7 +226,11 @@ export function makeRenderer(canvas, blood) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt === gl.LINEAR_MIPMAP_LINEAR ? gl.LINEAR : filt);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap); return x;
   };
-  const snow = texture(256, 256, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, blood.snow(), gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT); gl.generateMipmap(gl.TEXTURE_2D);
+  const L = blood.surfaces.length, tiles = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tiles); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 9, gl.RGBA8, 256, 256, L);
+  blood.surfaces.forEach((d, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, 256, 256, 1, gl.RGBA, gl.UNSIGNED_BYTE, d)); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); const af = gl.getExtension('EXT_texture_filter_anisotropic'); if (af) gl.texParameteri(gl.TEXTURE_2D_ARRAY, af.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+  const poses = texture(72, blood.poses.length / 288, gl.RGBA32F, gl.RGBA, gl.FLOAT, blood.poses, gl.NEAREST, gl.CLAMP_TO_EDGE);
+  const light = texture(60, 92, gl.R11F_G11F_B10F, gl.RGB, gl.FLOAT, new Float32Array(60 * 92 * 3), gl.LINEAR, gl.CLAMP_TO_EDGE);
   const stain = texture(260, 380, gl.RG8, gl.RG, gl.UNSIGNED_BYTE, null, gl.LINEAR, gl.CLAMP_TO_EDGE);
   const SH = Math.min(innerWidth, innerHeight) < 700 ? 1536 : 2048;
   const shade = texture(SH, SH, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null, gl.LINEAR, gl.CLAMP_TO_EDGE);
@@ -213,13 +251,14 @@ export function makeRenderer(canvas, blood) {
     main = target(w, h); chain = []; let a = w, b = h;
     for (let i = 0; i < 5 && Math.min(a, b) > 24; i++) { a = a >> 1; b = b >> 1; chain.push(target(a, b)); }
   };
-  const LAND = count - 1, LITE = count - 11;
-  const at = off => { gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, off); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, off + 16); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 48, off + 32); };
-  const run = (runs, m) => { const n = runs[m * 2 + 1]; if (!n) return; at(runs[m * 2] * 48); gl.drawArraysInstanced(gl.TRIANGLES, first[m], sizes[m], n); };
+  const LAND = count - 1, SZ = 64;
+  const at = off => { for (let i = 0; i < 4; i++) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, SZ, off + i * 16); };
+  const run = (runs, m, g) => { const n = runs[m * 2 + 1]; if (!n || !sizes[m]) return; at(runs[m * 2] * SZ); if (g) gl.uniform1f(g.u.uCheap, m >= 18 && m < 27 ? 1 : 0); gl.drawElementsInstanced(gl.TRIANGLES, sizes[m], gl.UNSIGNED_INT, first[m] * 4, n); };
   const tex = (u, i, t) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u, i); };
-  const common = (g, s) => { gl.useProgram(g.p); gl.uniformMatrix4fv(g.u.uCam, false, s.mats.subarray(0, 16)); if (g.u.uSun) gl.uniformMatrix4fv(g.u.uSun, false, s.mats.subarray(16, 32));
+  const common = (g, s) => { gl.useProgram(g.p); if (g.u.uCam) gl.uniformMatrix4fv(g.u.uCam, false, s.mats.subarray(0, 16)); if (g.u.uSun) gl.uniformMatrix4fv(g.u.uSun, false, s.mats.subarray(16, 32));
     if (g.u.uEye) gl.uniform3fv(g.u.uEye, s.mats.subarray(32, 35)); if (g.u.uL) gl.uniform3fv(g.u.uL, s.mats.subarray(35, 38));
-    if (g.u.uTime) gl.uniform1f(g.u.uTime, s.time); if (g.u.uDirect) gl.uniform1f(g.u.uDirect, s.direct ? 1 : 0); if (g.u.uSide) gl.uniform1f(g.u.uSide, s.side || 0); if (g.u.uShade) tex(g.u.uShade, 0, shade); };
+    if (g.u.uTime) gl.uniform1f(g.u.uTime, s.time); if (g.u.uDirect) gl.uniform1f(g.u.uDirect, s.direct ? 1 : 0); if (g.u.uSide) gl.uniform1f(g.u.uSide, s.side || 0); if (g.u.uShade) tex(g.u.uShade, 0, shade); if (g.u.uTile) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tiles); gl.uniform1i(g.u.uTile, 1); }
+    if (g.u.uLight) tex(g.u.uLight, 3, light); if (g.u.uPose) tex(g.u.uPose, 4, poses); };
   const fill = (g, f, w, h) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, w, h); gl.drawArrays(gl.TRIANGLES, 0, 3); };
 
   return {
@@ -227,14 +266,15 @@ export function makeRenderer(canvas, blood) {
     stain(d) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, stain); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 260, 380, gl.RG, gl.UNSIGNED_BYTE, d); },
     draw(s) {
       let n = 0; for (let m = 0; m < count; m++) n += s.runs[m * 2 + 1];
-      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, ibo); gl.bufferData(gl.ARRAY_BUFFER, s.inst.subarray(0, n * 12), gl.DYNAMIC_DRAW);
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, ibo); gl.bufferData(gl.ARRAY_BUFFER, s.inst.subarray(0, n * 16), gl.DYNAMIC_DRAW);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, light); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 60, 92, gl.RGB, gl.FLOAT, s.light);
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, shFbo); gl.viewport(0, 0, SH, SH); gl.clear(gl.DEPTH_BUFFER_BIT);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null); gl.useProgram(dark.p); gl.uniformMatrix4fv(dark.u.uSun, false, s.mats.subarray(16, 32));
-      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); for (let m = 0; m < LAND; m++) if (m < LITE || m >= LITE + 9 || s.runs[m * 2 + 1] < 700) run(s.runs, m); gl.disable(gl.POLYGON_OFFSET_FILL);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.viewport(0, 0, W, H); gl.clearColor(0.22, 0.13, 0.20, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      common(body, s); for (let m = 0; m < LAND; m++) run(s.runs, m);
-      common(land, s); tex(land.u.uSnow, 1, snow); tex(land.u.uStain, 2, stain); gl.uniform4fv(land.u.uRing, s.ring); gl.uniform3fv(land.u.uCell, s.cell); gl.uniform1f(land.u.uGrid, s.grid); run(s.runs, LAND);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null); common(dark, s);
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); for (let m = 0; m < LAND; m++) if (m < 18 || m >= 27 || s.runs[m * 2 + 1] < 700) run(s.runs, m, dark); gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.viewport(0, 0, W, H); gl.clearColor(0.045, 0.02, 0.03, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      common(body, s); for (let m = 0; m < LAND; m++) run(s.runs, m, body);
+      common(land, s); tex(land.u.uStain, 2, stain); gl.uniform4fv(land.u.uRing, s.ring); gl.uniform3fv(land.u.uCell, s.cell); gl.uniform1f(land.u.uGrid, s.grid); run(s.runs, LAND, land);
       if (s.marks) { gl.bindVertexArray(mvao); gl.bindBuffer(gl.ARRAY_BUFFER, mbo); gl.bufferData(gl.ARRAY_BUFFER, s.mark.subarray(0, s.marks * 12), gl.DYNAMIC_DRAW);
         common(mark, s); gl.uniform1f(mark.u.uAspect, W / H); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.marks); gl.depthMask(true); gl.disable(gl.BLEND); }
@@ -254,10 +294,10 @@ export function makeRenderer(canvas, blood) {
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, c); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
       gl.bindFramebuffer(gl.FRAMEBUFFER, r); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
       const k = 1.72 / tall, a = 0.42, C = Math.cos(a), S = Math.sin(a), my = tall * 0.47;
-      const mats = new Float32Array(38); mats.set([k, 0, 0, 0, 0, k * C, -S * 0.3, 0, 0, -k * S, -C * 0.3, 0, 0, -my * C * k, 0, 1]); mats.set([0, 1, 3, -0.45, 0.72, 0.53], 32); mats[16] = mats[21] = mats[26] = mats[31] = 1;
+      const mats = new Float32Array(38); mats.set([k, 0, 0, 0, 0, k * C, -S * 0.3, 0, 0, -k * S, -C * 0.3, 0, 0, -my * C * k, 0, 1]); mats.set([0, 1, 3, -0.62, 0.62, 0.48], 32); mats[16] = mats[21] = mats[26] = mats[31] = 1;
       gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, px, px); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.disable(gl.BLEND);
       gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, ibo); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.DYNAMIC_DRAW);
-      common(body, { mats, time: 0.4, direct: true }); for (let m = 0; m < LAND; m++) run(runs, m);
+      common(body, { mats, time: 0.4, direct: true }); for (let m = 0; m < LAND; m++) run(runs, m, body);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, r); gl.blitFramebuffer(0, 0, px, px, 0, 0, px, px, gl.COLOR_BUFFER_BIT, gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, r); const b = new Uint8ClampedArray(px * px * 4); gl.readPixels(0, 0, px, px, gl.RGBA, gl.UNSIGNED_BYTE, b);
       const e = document.createElement('canvas'); e.width = e.height = px; const x = e.getContext('2d'), im = x.createImageData(px, px);

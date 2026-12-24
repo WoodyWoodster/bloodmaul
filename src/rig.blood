@@ -1,0 +1,600 @@
+/// Skeletons. A creature is a set of joints; each bone runs between two of them and carries the
+/// clay hung on it. Walks plant their feet and solve the knees from there, so nothing slides.
+/// Deaths are simulated: the joints are thrown, fall under gravity and drag on the ground.
+namespace rig
+
+pub const WALK: u64 = 24
+pub const FALL: u64 = 30
+/// Frames per creature: one walk, with its first frame repeated, then two deaths.
+pub const ROWS: u64 = 85
+pub const MAX_BONES: u64 = 24
+
+@derive(Copy)
+pub struct Bone { a: u32, b: u32 }
+
+pub struct Rig {
+    rest: Vec<mesh.V3>
+    bones: Vec<Bone>
+    ties: Vec<Bone>
+    /// Joints that must not fold closer than a share of their rest distance: knees and elbows.
+    stiff: Vec<Bone>
+    /// The two joints whose line is the creature's left-to-right axis, front and back.
+    front: Bone
+    back: Bone
+    /// How many bones, from the first, turn with the back pair and not the front.
+    hind: Vec<u32>
+}
+
+pub struct Pose { at: Vec<mesh.V3>, side: mesh.V3, hip: mesh.V3 }
+
+pub fn rx(v: mesh.V3, a: f32) -> mesh.V3 { mesh.v(v.x, v.y * a.cos() - v.z * a.sin(), v.y * a.sin() + v.z * a.cos()) }
+pub fn ry(v: mesh.V3, a: f32) -> mesh.V3 { mesh.v(v.x * a.cos() + v.z * a.sin(), v.y, v.z * a.cos() - v.x * a.sin()) }
+pub fn rz(v: mesh.V3, a: f32) -> mesh.V3 { mesh.v(v.x * a.cos() - v.y * a.sin(), v.x * a.sin() + v.y * a.cos(), v.z) }
+
+@derive(Copy)
+struct Basis { x: mesh.V3, y: mesh.V3, z: mesh.V3 }
+
+priv fn basis(dir: mesh.V3, side: mesh.V3) -> Basis {
+    let y = mesh.unit(dir)
+    let s = mesh.sub(side, mesh.mul(y, mesh.dot(side, y)))
+    if mesh.dot(s, s) < 0.0004 { s = mesh.cross(y, mesh.v(0.0, 0.31, 0.95)) }
+    let x = mesh.unit(s)
+    Basis { x, y, z: mesh.cross(x, y) }
+}
+
+/// Write bone `i` as three rows of four: how a point hung on it at rest moves in this pose.
+priv fn matrix(r: Rig, p: Pose, i: u64, mut out: Vec<f32>) {
+    let b = r.bones[i]
+    let hind: bool = r.hind.contains(i.to_u32())
+    let line = if hind { r.back } else { r.front }
+    let from = mesh.sub(r.rest[line.a.to_u64()], r.rest[line.b.to_u64()])
+    let u = basis(mesh.sub(r.rest[b.b.to_u64()], r.rest[b.a.to_u64()]), from)
+    let w = basis(mesh.sub(p.at[b.b.to_u64()], p.at[b.a.to_u64()]), if hind { p.hip } else { p.side })
+    let o = r.rest[b.a.to_u64()]
+    let t = p.at[b.a.to_u64()]
+    let rows = [
+        (mesh.v(w.x.x * u.x.x + w.y.x * u.y.x + w.z.x * u.z.x, w.x.x * u.x.y + w.y.x * u.y.y + w.z.x * u.z.y, w.x.x * u.x.z + w.y.x * u.y.z + w.z.x * u.z.z), t.x)
+        (mesh.v(w.x.y * u.x.x + w.y.y * u.y.x + w.z.y * u.z.x, w.x.y * u.x.y + w.y.y * u.y.y + w.z.y * u.z.y, w.x.y * u.x.z + w.y.y * u.y.z + w.z.y * u.z.z), t.y)
+        (mesh.v(w.x.z * u.x.x + w.y.z * u.y.x + w.z.z * u.z.x, w.x.z * u.x.y + w.y.z * u.y.y + w.z.z * u.z.y, w.x.z * u.x.z + w.y.z * u.y.z + w.z.z * u.z.z), t.z)
+    ]
+    for k: u64 in 0..3 {
+        let (m, at) = rows[k]
+        out.push(m.x)
+        out.push(m.y)
+        out.push(m.z)
+        out.push(at - mesh.dot(m, o))
+    }
+}
+
+pub fn write_pose(r: Rig, p: Pose, mut out: Vec<f32>) {
+    for i in 0..MAX_BONES {
+        if i < r.bones.len() {
+            matrix(r, p, i, mut out)
+        } else {
+            for k: u64 in 0..12 { out.push(if k % 5 == 0 { 1.0 } else { 0.0 }) }
+        }
+    }
+}
+
+/// Bend a two-part limb from `h` so it ends at `t`, the joint pushed toward `bend`. Returns the
+/// joint and the end, which falls short when the target is out of reach.
+pub fn solve(h: mesh.V3, t: mesh.V3, l1: f32, l2: f32, bend: mesh.V3) -> (mesh.V3, mesh.V3) {
+    let d = mesh.sub(t, h)
+    let far: f32 = sculpt.len(d)
+    let dir = mesh.unit(d)
+    let r: f32 = std.f32.clamp(far, (l1 - l2).abs() + 0.002, (l1 + l2) * 0.998)
+    let along: f32 = (l1 * l1 - l2 * l2 + r * r) / (2.0 * r)
+    let up: f32 = std.f32.max(l1 * l1 - along * along, 0.0).sqrt()
+    let b = mesh.unit(mesh.sub(bend, mesh.mul(dir, mesh.dot(bend, dir))))
+    (mesh.add(h, mesh.add(mesh.mul(dir, along), mesh.mul(b, up))), mesh.add(h, mesh.mul(dir, r)))
+}
+
+/// Where a foot is at `u` of its cycle: planted and carried back for `duty` of it, then swung
+/// forward. Returns how far ahead, how high, and how much the toe drops.
+pub fn step(u0: f32, duty: f32, stride: f32, lift: f32) -> (f32, f32, f32) {
+    let u: f32 = u0.fract()
+    let reach: f32 = stride * duty * 0.5
+    if u < duty { return (reach - stride * u, 0.0, std.f32.max(u / duty - 0.72, 0.0) * 2.2) }
+    let s: f32 = (u - duty) / (1.0 - duty)
+    let e: f32 = s * s * (3.0 - 2.0 * s)
+    (-reach + 2.0 * reach * e, lift * (s * 3.14159).sin() * (1.15 - 0.4 * s), 0.62 * (1.0 - s) * (1.0 - s) - 0.35 * s * s)
+}
+
+// ── Walkers on two legs ────────────────────────────────────────────────────────────────────
+
+/// Pelvis, waist, neck, crown; then shoulder, elbow, wrist, knuckles; hip, knee, ankle and toe,
+/// left before right; then a tail or a hanging cloth.
+pub fn two_legs(k: u32) -> Rig {
+    let p: [mesh.V3; 15] = if k == 0 {
+        [mesh.v(0.0, 0.33, -0.01), mesh.v(0.0, 0.42, 0.0), mesh.v(0.0, 0.57, 0.05), mesh.v(0.0, 0.70, 0.11)
+            mesh.v(0.125, 0.545, 0.03), mesh.v(0.185, 0.425, 0.01), mesh.v(0.21, 0.30, 0.05), mesh.v(0.212, 0.235, 0.075)
+            mesh.v(0.062, 0.32, 0.0), mesh.v(0.075, 0.185, 0.02), mesh.v(0.07, 0.05, -0.012), mesh.v(0.078, 0.02, 0.07)
+            mesh.v(0.0, 0.32, -0.05), mesh.v(0.0, 0.21, -0.085), mesh.v(0.0, 0.10, -0.095)]
+    } else if k == 3 {
+        [mesh.v(0.0, 0.38, -0.03), mesh.v(0.0, 0.52, -0.01), mesh.v(0.0, 0.75, 0.10), mesh.v(0.0, 0.83, 0.25)
+            mesh.v(0.27, 0.71, 0.06), mesh.v(0.41, 0.49, 0.04), mesh.v(0.44, 0.27, 0.13), mesh.v(0.44, 0.13, 0.16)
+            mesh.v(0.125, 0.37, -0.01), mesh.v(0.155, 0.215, 0.035), mesh.v(0.15, 0.065, -0.015), mesh.v(0.165, 0.025, 0.11)
+            mesh.v(0.0, 0.36, 0.12), mesh.v(0.0, 0.25, 0.14), mesh.v(0.0, 0.14, 0.14)]
+    } else {
+        [mesh.v(0.0, 0.80, -0.03), mesh.v(0.0, 1.02, -0.02), mesh.v(0.0, 1.42, 0.08), mesh.v(0.0, 1.64, 0.22)
+            mesh.v(0.42, 1.35, 0.03), mesh.v(0.60, 1.02, -0.01), mesh.v(0.65, 0.70, 0.12), mesh.v(0.655, 0.50, 0.17)
+            mesh.v(0.18, 0.78, -0.02), mesh.v(0.235, 0.46, 0.07), mesh.v(0.215, 0.14, -0.05), mesh.v(0.235, 0.04, 0.16)
+            mesh.v(0.0, 0.78, -0.16), mesh.v(0.0, 0.50, -0.34), mesh.v(0.0, 0.24, -0.56)]
+    }
+    let rest: Vec<mesh.V3> = []
+    for i: u64 in 0..4 { rest.push(p[i]) }
+    for i: u64 in 4..8 { rest.push(p[i]) }
+    for i: u64 in 4..8 { rest.push(mesh.v(-p[i].x, p[i].y, p[i].z)) }
+    for i: u64 in 8..12 { rest.push(p[i]) }
+    for i: u64 in 8..12 { rest.push(mesh.v(-p[i].x, p[i].y, p[i].z)) }
+    for i: u64 in 12..15 { rest.push(p[i]) }
+    Rig {
+        rest: move rest
+        bones: bones_of([0, 1, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7, 8, 9, 9, 10, 10, 11, 12, 13, 13, 14, 14, 15, 16, 17, 17, 18, 18, 19, 20, 21, 21, 22])
+        ties: bones_of([4, 8, 4, 2, 8, 2, 4, 1, 8, 1, 4, 3, 8, 3, 12, 16, 12, 0, 16, 0, 12, 1, 16, 1, 0, 2, 20, 0, 20, 12, 20, 16, 4, 12, 8, 16])
+        stiff: bones_of([4, 6, 8, 10, 12, 14, 16, 18, 5, 7, 9, 11, 13, 15, 17, 19, 1, 3, 20, 22])
+        front: Bone { a: 4, b: 8 }, back: Bone { a: 12, b: 16 }
+        hind: [0, 9, 10, 11, 12, 13, 14, 15, 16]
+    }
+}
+
+priv fn bones_of(flat: [u32]) -> Vec<Bone> {
+    let out: Vec<Bone> = []
+    for i in 0..flat.len() / 2 { out.push(Bone { a: flat[i * 2], b: flat[i * 2 + 1] }) }
+    out
+}
+
+@derive(Copy)
+struct Gait { stride: f32, duty: f32, lift: f32, bob: f32, sway: f32, lean: f32, twist: f32, swing: f32, flex: f32, limp: f32, nod: f32, crouch: f32 }
+
+priv fn gait_of(kind: u32) -> Gait {
+    match kind {
+        0 => Gait { stride: 0.66, duty: 0.44, lift: 0.075, bob: 0.017, sway: 0.016, lean: 0.24, twist: 0.2, swing: 0.62, flex: 0.95, limp: 0.35, nod: 0.12, crouch: 0.022 },
+        3 => Gait { stride: 0.80, duty: 0.56, lift: 0.075, bob: 0.022, sway: 0.04, lean: 0.16, twist: 0.24, swing: 0.42, flex: 0.3, limp: 0.0, nod: 0.05, crouch: 0.02 },
+        _ => Gait { stride: 1.30, duty: 0.60, lift: 0.16, bob: 0.04, sway: 0.07, lean: 0.12, twist: 0.2, swing: 0.36, flex: 0.35, limp: 0.0, nod: 0.05, crouch: 0.045 },
+    }
+}
+
+/// How far a creature travels in one cycle of its walk.
+pub fn stride_of(kind: u32) -> f32 {
+    match kind {
+        0 => 0.66,
+        1 => 1.12,
+        2 => 0.30,
+        3 => 0.80,
+        4 => 0.62,
+        5 => 0.55,
+        6 => 0.34,
+        7 => 0.60,
+        _ => 1.30,
+    }
+}
+
+priv fn walk_two(r: Rig, kind: u32, t: f32) -> Pose {
+    let g = gait_of(kind)
+    let w: f32 = t * 6.283185
+    let p: Vec<mesh.V3> = r.rest.clone()
+    let hop: f32 = -g.bob * (2.0 * w + 0.5).cos() - g.crouch
+    let pelvis = mesh.add(r.rest[0], mesh.v(g.sway * w.sin(), hop - g.limp * 0.02 * w.sin(), 0.0))
+    let yaw: f32 = -g.twist * 0.55 * w.cos()
+    let roll: f32 = g.sway * 1.6 * w.sin()
+    p[0] = pelvis
+    let lean: f32 = g.lean + 0.05 * (2.0 * w).sin()
+    let chest_yaw: f32 = g.twist * w.cos()
+    p[1] = mesh.add(p[0], ry(rx(mesh.sub(r.rest[1], r.rest[0]), lean * 0.5), yaw * 0.4))
+    p[2] = mesh.add(p[1], ry(rx(rz(mesh.sub(r.rest[2], r.rest[1]), -roll * 0.8), lean), chest_yaw))
+    p[3] = mesh.add(p[2], ry(rx(rz(mesh.sub(r.rest[3], r.rest[2]), g.limp * 0.3 * (w + 0.7).sin()), lean * 0.25 + g.nod * (2.0 * w + 1.2).sin()), chest_yaw * 0.3))
+    for s: u64 in 0..2 {
+        let sign: f32 = if s == 0 { 1.0 } else { -1.0 }
+        let arm: u64 = 4 + s * 4
+        let leg: u64 = 12 + s * 4
+        // The arm swings against its own leg, elbow first and wrist late.
+        let a: f32 = g.swing * sign * -(w + 0.35).cos()
+        let late: f32 = g.swing * sign * -(w - 0.35).cos()
+        let sh = mesh.add(p[1], ry(rx(rz(mesh.sub(r.rest[arm], r.rest[1]), -roll * 0.8), lean), chest_yaw))
+        let reach: f32 = if kind == 0 { 0.55 } else { 0.1 }
+        p[arm] = sh
+        p[arm + 1] = mesh.add(sh, ry(rx(mesh.sub(r.rest[arm + 1], r.rest[arm]), -(a + reach)), chest_yaw))
+        p[arm + 2] = mesh.add(p[arm + 1], ry(rx(mesh.sub(r.rest[arm + 2], r.rest[arm + 1]), -(late + reach + g.flex)), chest_yaw))
+        p[arm + 3] = mesh.add(p[arm + 2], ry(rx(mesh.sub(r.rest[arm + 3], r.rest[arm + 2]), -(late + reach + g.flex * 0.8)), chest_yaw))
+        let hip = mesh.add(p[0], ry(rz(mesh.sub(r.rest[leg], r.rest[0]), roll), yaw))
+        let drag: f32 = if s == 1 { 1.0 - g.limp * 0.75 } else { 1.0 }
+        let (ahead, high, toe) = step(t + (if s == 0 { 0.0 } else { 0.5 }), g.duty, g.stride, g.lift * drag)
+        let heel = r.rest[leg + 2]
+        let target = mesh.v(heel.x * 0.86, heel.y + high + std.f32.max(toe, 0.0) * 0.05, heel.z + ahead)
+        let l1: f32 = sculpt.len(mesh.sub(r.rest[leg + 1], r.rest[leg]))
+        let l2: f32 = sculpt.len(mesh.sub(r.rest[leg + 2], r.rest[leg + 1]))
+        let (knee, ankle) = solve(hip, target, l1, l2, mesh.v(0.16 * sign, 0.0, 1.0))
+        p[leg] = hip
+        p[leg + 1] = knee
+        p[leg + 2] = ankle
+        p[leg + 3] = mesh.add(ankle, rx(mesh.sub(r.rest[leg + 3], r.rest[leg + 2]), toe * 0.9))
+    }
+    // Cloth or tail follows the hips a beat late.
+    let lag: f32 = (w - 0.9).sin()
+    p[20] = mesh.add(p[0], ry(mesh.sub(r.rest[20], r.rest[0]), yaw))
+    p[21] = mesh.add(p[20], ry(rx(mesh.sub(r.rest[21], r.rest[20]), 0.12 * (2.0 * w - 0.8).sin()), 0.3 * lag))
+    p[22] = mesh.add(p[21], ry(rx(mesh.sub(r.rest[22], r.rest[21]), 0.2 * (2.0 * w - 1.6).sin()), 0.55 * (w - 1.6).sin()))
+    let side = mesh.sub(p[4], p[8])
+    let hips = mesh.sub(p[12], p[16])
+    Pose { at: move p, side, hip: hips }
+}
+
+// ── Four legs ──────────────────────────────────────────────────────────────────────────────
+
+/// Rump, loin, withers, skull, snout; fore shoulder, elbow, paw; hind hip, stifle, hock, paw;
+/// three of tail.
+priv fn four_legs() -> Rig {
+    let rest: Vec<mesh.V3> = [mesh.v(0.0, 0.335, -0.22), mesh.v(0.0, 0.345, -0.04), mesh.v(0.0, 0.365, 0.15), mesh.v(0.0, 0.445, 0.30), mesh.v(0.0, 0.39, 0.46)]
+    for s: u32 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        rest.push(mesh.v(0.075 * k, 0.32, 0.14))
+        rest.push(mesh.v(0.085 * k, 0.185, 0.105))
+        rest.push(mesh.v(0.08 * k, 0.025, 0.135))
+    }
+    for s: u32 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        rest.push(mesh.v(0.07 * k, 0.32, -0.21))
+        rest.push(mesh.v(0.088 * k, 0.21, -0.14))
+        rest.push(mesh.v(0.08 * k, 0.115, -0.265))
+        rest.push(mesh.v(0.08 * k, 0.025, -0.225))
+    }
+    rest.push(mesh.v(0.0, 0.34, -0.26))
+    rest.push(mesh.v(0.0, 0.36, -0.40))
+    rest.push(mesh.v(0.0, 0.44, -0.53))
+    Rig {
+        rest: move rest
+        bones: bones_of([0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 12, 12, 13, 13, 14, 15, 16, 16, 17, 17, 18, 19, 20, 20, 21])
+        ties: bones_of([5, 8, 5, 2, 8, 2, 5, 1, 8, 1, 11, 15, 11, 0, 15, 0, 11, 1, 15, 1, 0, 2, 19, 0, 19, 11, 19, 15, 2, 4, 5, 11, 8, 15])
+        stiff: bones_of([5, 7, 8, 10, 11, 13, 15, 17, 12, 14, 16, 18, 1, 3, 19, 21])
+        front: Bone { a: 5, b: 8 }, back: Bone { a: 11, b: 15 }
+        hind: [0, 8, 9, 10, 11, 12, 13, 14, 15]
+    }
+}
+
+/// A gallop: the back coils and springs, hind feet land together, then the fore.
+priv fn walk_four(r: Rig, t: f32) -> Pose {
+    let w: f32 = t * 6.283185
+    let p: Vec<mesh.V3> = r.rest.clone()
+    let coil: f32 = w.sin()
+    let rise: f32 = 0.035 * (w + 0.9).sin()
+    let pitch: f32 = 0.17 * w.cos()
+    let mid = mesh.add(r.rest[1], mesh.v(0.0, rise + 0.028 * coil, 0.0))
+    p[1] = mid
+    p[0] = mesh.add(mid, rx(mesh.sub(r.rest[0], r.rest[1]), -pitch + 0.24 * coil))
+    p[2] = mesh.add(mid, rx(mesh.sub(r.rest[2], r.rest[1]), -pitch - 0.2 * coil))
+    p[3] = mesh.add(p[2], rx(mesh.sub(r.rest[3], r.rest[2]), 0.1 + 0.2 * (w + 0.5).cos()))
+    p[4] = mesh.add(p[3], rx(mesh.sub(r.rest[4], r.rest[3]), 0.12 * (w + 1.0).cos()))
+    let phases = [0.50f32, 0.60, 0.0, 0.1]
+    for s: u64 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        let f: u64 = 5 + s * 3
+        let sh = mesh.add(p[2], rx(mesh.sub(r.rest[f], r.rest[2]), -pitch))
+        let (ahead, high, _) = step(t + phases[s], 0.26, 1.12, 0.13)
+        let (elbow, paw) = solve(sh, mesh.v(0.055 * k, 0.025 + high, r.rest[f + 2].z + ahead * 1.05), 0.14, 0.163, mesh.v(0.0, 0.0, -1.0))
+        p[f] = sh
+        p[f + 1] = elbow
+        p[f + 2] = paw
+        let h: u64 = 11 + s * 4
+        let hip = mesh.add(p[0], rx(mesh.sub(r.rest[h], r.rest[0]), -pitch))
+        let (back, up, toe) = step(t + phases[s + 2], 0.26, 1.12, 0.12)
+        let foot = mesh.v(0.06 * k, 0.025 + up, r.rest[h + 3].z + back * 1.05 + 0.04)
+        let hock0 = mesh.add(foot, rx(mesh.sub(r.rest[h + 2], r.rest[h + 3]), toe * 0.8))
+        let (stifle, hock) = solve(hip, hock0, 0.131, 0.157, mesh.v(0.0, 0.0, 1.0))
+        p[h] = hip
+        p[h + 1] = stifle
+        p[h + 2] = hock
+        p[h + 3] = mesh.add(hock, mesh.sub(foot, hock0))
+    }
+    p[19] = mesh.add(p[0], rx(mesh.sub(r.rest[19], r.rest[0]), -pitch))
+    p[20] = mesh.add(p[19], rx(mesh.sub(r.rest[20], r.rest[19]), 0.3 * (w - 0.8).sin()))
+    p[21] = mesh.add(p[20], rx(mesh.sub(r.rest[21], r.rest[20]), 0.55 * (w - 1.7).sin()))
+    let side = mesh.sub(p[5], p[8])
+    let hips = mesh.sub(p[11], p[15])
+    Pose { at: move p, side, hip: hips }
+}
+
+// ── Six legs ───────────────────────────────────────────────────────────────────────────────
+
+/// Sac, body, head; then hip, knee and claw for each of six legs, left and right by turns.
+priv fn six_legs() -> Rig {
+    let rest: Vec<mesh.V3> = [mesh.v(0.0, 0.17, -0.17), mesh.v(0.0, 0.135, -0.01), mesh.v(0.0, 0.12, 0.12)]
+    let flat: Vec<u32> = [0, 1, 1, 2]
+    for i: u32 in 0..6 {
+        let k: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let z: f32 = 0.055 - (i / 2).to_f32() * 0.055
+        let fan: f32 = 0.10 - (i / 2).to_f32() * 0.115
+        rest.push(mesh.v(0.045 * k, 0.13, z))
+        rest.push(mesh.v(0.145 * k, 0.215, z + fan * 0.55))
+        rest.push(mesh.v(0.225 * k, 0.01, z + fan * 1.25))
+        flat.push(3 + i * 3)
+        flat.push(4 + i * 3)
+        flat.push(4 + i * 3)
+        flat.push(5 + i * 3)
+    }
+    Rig {
+        rest: move rest, bones: bones_of(flat)
+        ties: bones_of([3, 6, 9, 12, 15, 18, 3, 1, 6, 1, 9, 1, 12, 1, 15, 1, 18, 1, 3, 15, 6, 18, 3, 0, 6, 0, 15, 0, 18, 0, 0, 2])
+        stiff: bones_of([3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20])
+        front: Bone { a: 3, b: 6 }, back: Bone { a: 15, b: 18 }, hind: [0, 10, 11, 12, 13]
+    }
+}
+
+priv fn walk_six(r: Rig, t: f32) -> Pose {
+    let w: f32 = t * 6.283185
+    let p: Vec<mesh.V3> = r.rest.clone()
+    let lift = mesh.v(0.008 * w.sin(), 0.008 * (2.0 * w).sin(), 0.0)
+    p[0] = mesh.add(r.rest[0], mesh.add(lift, mesh.v(-0.02 * w.sin(), 0.008 * (2.0 * w - 1.0).sin(), 0.0)))
+    p[1] = mesh.add(r.rest[1], lift)
+    p[2] = mesh.add(r.rest[2], mesh.add(lift, mesh.v(0.008 * w.cos(), 0.0, 0.0)))
+    for i: u64 in 0..6 {
+        let a: u64 = 3 + i * 3
+        // Two sets of three, one always down.
+        let set: f32 = if (i / 2 + i) % 2 == 0 { 0.0 } else { 0.5 }
+        let (ahead, high, _) = step(t + set + (i / 2).to_f32() * 0.05, 0.55, 0.30, 0.055)
+        let hip = mesh.add(r.rest[a], lift)
+        let l1: f32 = sculpt.len(mesh.sub(r.rest[a + 1], r.rest[a]))
+        let l2: f32 = sculpt.len(mesh.sub(r.rest[a + 2], r.rest[a + 1]))
+        let (knee, claw) = solve(hip, mesh.add(r.rest[a + 2], mesh.v(0.0, high, ahead)), l1, l2, mesh.v(0.0, 1.0, 0.0))
+        p[a] = hip
+        p[a + 1] = knee
+        p[a + 2] = claw
+    }
+    let side = mesh.sub(p[3], p[6])
+    let hips = mesh.sub(p[15], p[18])
+    Pose { at: move p, side, hip: hips }
+}
+
+// ── Wings ──────────────────────────────────────────────────────────────────────────────────
+
+/// Rump, chest, skull, snout; shoulder, elbow, wrist, wingtip; hip and claw; two of tail.
+priv fn wings() -> Rig {
+    let rest: Vec<mesh.V3> = [mesh.v(0.0, -0.02, -0.13), mesh.v(0.0, 0.02, 0.03), mesh.v(0.0, 0.07, 0.15), mesh.v(0.0, 0.05, 0.25)]
+    for s: u32 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        rest.push(mesh.v(0.055 * k, 0.045, 0.045))
+        rest.push(mesh.v(0.20 * k, 0.09, 0.0))
+        rest.push(mesh.v(0.36 * k, 0.06, 0.11))
+        rest.push(mesh.v(0.62 * k, 0.03, -0.05))
+        rest.push(mesh.v(0.045 * k, -0.04, -0.10))
+        rest.push(mesh.v(0.06 * k, -0.15, -0.17))
+    }
+    rest.push(mesh.v(0.0, -0.03, -0.27))
+    rest.push(mesh.v(0.0, 0.0, -0.40))
+    Rig {
+        rest: move rest
+        bones: bones_of([0, 1, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7, 10, 11, 11, 12, 12, 13, 8, 9, 14, 15, 0, 16, 16, 17])
+        ties: bones_of([4, 10, 4, 1, 10, 1, 4, 0, 10, 0, 8, 14, 8, 0, 14, 0, 8, 1, 14, 1, 0, 2])
+        stiff: bones_of([4, 6, 10, 12, 5, 7, 11, 13, 0, 17, 1, 3])
+        front: Bone { a: 4, b: 10 }, back: Bone { a: 8, b: 14 }, hind: [9, 10, 11, 12]
+    }
+}
+
+priv fn fly(r: Rig, t: f32) -> Pose {
+    let w: f32 = t * 6.283185
+    let p: Vec<mesh.V3> = r.rest.clone()
+    // The body drops as the wings rise and is thrown up by the downbeat.
+    let heave = mesh.v(0.0, -0.05 * w.sin(), 0.0)
+    for i in 0..p.len() { p[i] = mesh.add(p[i], heave) }
+    p[2] = mesh.add(p[1], rx(mesh.sub(r.rest[2], r.rest[1]), 0.12 * w.sin()))
+    p[3] = mesh.add(p[2], rx(mesh.sub(r.rest[3], r.rest[2]), 0.2 * w.sin() + 0.1))
+    for s: u64 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        let a: u64 = 4 + s * 6
+        let beat: f32 = 0.2 + 0.85 * w.sin()
+        let late: f32 = 0.75 * (w - 0.75).sin()
+        let last: f32 = 0.9 * (w - 1.35).sin()
+        let fold: f32 = 0.35 * std.f32.max(w.cos(), 0.0)
+        p[a + 1] = mesh.add(p[a], ry(rz(mesh.sub(r.rest[a + 1], r.rest[a]), beat * k), fold * k))
+        p[a + 2] = mesh.add(p[a + 1], ry(rz(mesh.sub(r.rest[a + 2], r.rest[a + 1]), (beat * 0.5 + late * 0.6) * k), fold * 1.6 * k))
+        p[a + 3] = mesh.add(p[a + 2], ry(rz(mesh.sub(r.rest[a + 3], r.rest[a + 2]), (late * 0.5 + last * 0.8) * k), fold * 1.8 * k))
+        p[a + 5] = mesh.add(p[a + 4], rx(mesh.sub(r.rest[a + 5], r.rest[a + 4]), 0.3 + 0.2 * (w - 1.0).sin()))
+    }
+    p[17] = mesh.add(p[16], rx(mesh.sub(r.rest[17], r.rest[16]), 0.5 * (w - 1.5).sin()))
+    let side = mesh.sub(p[4], p[10])
+    let hips = mesh.sub(p[8], p[14])
+    Pose { at: move p, side, hip: hips }
+}
+
+// ── Soft things ────────────────────────────────────────────────────────────────────────────
+
+/// A clot is four heavy lumps on a foot, each slopping after the last.
+priv fn lumps(k: f32) -> Rig {
+    let v: [mesh.V3; 10] = [
+        mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.22, 0.0), mesh.v(0.02, 0.2, 0.0), mesh.v(0.16, 0.34, 0.05)
+        mesh.v(-0.02, 0.2, 0.0), mesh.v(-0.17, 0.30, -0.04), mesh.v(0.0, 0.22, 0.02), mesh.v(0.0, 0.44, 0.03), mesh.v(0.0, 0.16, 0.06), mesh.v(0.0, 0.2, 0.24)
+    ]
+    let rest: Vec<mesh.V3> = []
+    for i: u64 in 0..10 { rest.push(mesh.mul(v[i], k)) }
+    Rig {
+        rest: move rest, bones: bones_of([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        ties: bones_of([1, 2, 1, 4, 1, 6, 1, 8, 2, 4, 6, 2, 6, 4, 8, 2, 8, 4, 0, 8]), stiff: bones_of([3, 5, 3, 7, 5, 7])
+        front: Bone { a: 3, b: 5 }, back: Bone { a: 3, b: 5 }, hind: []
+    }
+}
+
+priv fn slop(r: Rig, t: f32, k: f32) -> Pose {
+    let w: f32 = t * 6.283185
+    let p: Vec<mesh.V3> = []
+    for q in r.rest {
+        // Taller things sway further and later.
+        let h: f32 = q.y / k
+        let late: f32 = w - h * 2.6
+        let press: f32 = 1.0 - 0.16 * (2.0 * w - 0.4 - h).sin() * (0.35 + h)
+        p.push(mesh.mul(mesh.v(q.x / k * (1.0 + 0.10 * (2.0 * w - 0.4).sin()) + 0.10 * h * late.sin(), h * press, q.z / k + 0.15 * h * late.cos() + 0.03), k))
+    }
+    Pose { at: move p, side: mesh.v(1.0, 0.0, 0.0), hip: mesh.v(1.0, 0.0, 0.0) }
+}
+
+/// A leech: seven joints, the last three reared up.
+priv fn worm() -> Rig {
+    Rig {
+        rest: [mesh.v(0.0, 0.05, -0.44), mesh.v(0.0, 0.08, -0.31), mesh.v(0.0, 0.10, -0.17), mesh.v(0.0, 0.11, -0.03), mesh.v(0.0, 0.20, 0.10), mesh.v(0.0, 0.36, 0.15), mesh.v(0.0, 0.50, 0.24)]
+        bones: bones_of([0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6]), ties: [], stiff: bones_of([0, 2, 1, 3, 2, 4, 3, 5, 4, 6])
+        front: Bone { a: 0, b: 0 }, back: Bone { a: 0, b: 0 }, hind: []
+    }
+}
+
+priv fn crawl(r: Rig, t: f32) -> Pose {
+    let w: f32 = t * 6.283185
+    let p: Vec<mesh.V3> = []
+    for i in 0..r.rest.len() {
+        let q = r.rest[i]
+        let u: f32 = i.to_f32()
+        let wave: f32 = (w + u * 1.05).sin()
+        let up: f32 = if i < 4 { 0.035 * (2.0 * w + u * 1.5).sin() + 0.02 } else { 0.03 * (2.0 * w + u).sin() }
+        p.push(mesh.v(q.x + wave * (if i < 4 { 0.055 } else { 0.05 + (u - 3.0) * 0.02 }), std.f32.max(q.y + up, 0.045), q.z + (if i > 4 { 0.05 * (2.0 * w).sin() } else { 0.0 })))
+    }
+    Pose { at: move p, side: mesh.v(1.0, 0.0, 0.0), hip: mesh.v(1.0, 0.0, 0.0) }
+}
+
+pub fn skeleton(kind: u32) -> Rig {
+    match kind {
+        0 => two_legs(0),
+        1 => four_legs(),
+        2 => six_legs(),
+        3 => two_legs(3),
+        4 => wings(),
+        5 => lumps(1.0),
+        6 => lumps(0.62),
+        7 => worm(),
+        _ => two_legs(8),
+    }
+}
+
+pub fn walk(r: Rig, kind: u32, t: f32) -> Pose {
+    match kind {
+        1 => walk_four(r, t),
+        2 => walk_six(r, t),
+        4 => fly(r, t),
+        5 => slop(r, t, 1.0),
+        6 => slop(r, t, 0.62),
+        7 => crawl(r, t),
+        _ => walk_two(r, kind, t),
+    }
+}
+
+// ── Falling ────────────────────────────────────────────────────────────────────────────────
+
+/// Throw a creature and record it falling: `FALL` frames, thirty a second. The body is a set of
+/// weights held apart by its own bones.
+priv fn fall(r: Rig, kind: u32, turn: u32, mut out: Vec<f32>) {
+    let start = walk(r, kind, if turn == 0 { 0.1 } else { 0.55 })
+    let now: Vec<mesh.V3> = start.at.clone()
+    let big: f32 = if kind == 8 { 2.0 } else { 1.0 }
+    let top: f32 = 0.01
+    for q in now { top = std.f32.max(top, q.y) }
+    let rng = std.rand.seeded(kind.to_u64() * 7 + turn.to_u64() + 3)
+    let old: Vec<mesh.V3> = []
+    let dt: f32 = 1.0 / 120.0
+    for q in now {
+        // Hit high and from the front, so the head goes back first; or spun off its feet.
+        let h: f32 = std.f32.max(q.y, 0.0) / top
+        let j = mesh.v(rng.unit_f32() - 0.5, rng.unit_f32() * 0.5, rng.unit_f32() - 0.5)
+        let push = if turn == 0 {
+            mesh.v(0.25 * h, 0.75 + 0.35 * h, -1.45 * h - 0.25)
+        } else {
+            mesh.v(1.15 * h + 0.2 - q.z * 1.5, 0.95 + 0.2 * h, 0.35 - 0.6 * h + q.x * 2.0)
+        }
+        let v = mesh.mul(mesh.add(push, mesh.mul(j, 0.7)), if kind == 8 { 0.72 } else { 1.0 })
+        old.push(mesh.sub(q, mesh.mul(v, dt * big.sqrt())))
+    }
+    let floor: f32 = match kind {
+        8 => 0.12,
+        3 => 0.075,
+        4 => 0.035,
+        5 => 0.05,
+        2 => 0.02,
+        _ => 0.042,
+    }
+    let ground: f32 = if kind == 4 { -0.75 } else { 0.0 }
+    for frame: u64 in 0..FALL {
+        for _ in 0..4u32 {
+            for i in 0..now.len() {
+                let q = now[i]
+                let v = mesh.mul(mesh.sub(q, old[i]), 0.996)
+                old[i] = q
+                now[i] = mesh.add(q, mesh.add(v, mesh.v(0.0, -6.2 * dt * dt * big.sqrt(), 0.0)))
+            }
+            for _ in 0..7u32 {
+                for b in r.bones { tie(r.rest, mut now, b, false) }
+                for b in r.ties { tie(r.rest, mut now, b, false) }
+                for b in r.stiff { tie(r.rest, mut now, b, true) }
+                for i in 0..now.len() {
+                    if now[i].y < ground + floor {
+                        now[i].y = ground + floor
+                        // Snow grips.
+                        let slide = mesh.sub(now[i], old[i])
+                        now[i].x -= slide.x * 0.09
+                        now[i].z -= slide.z * 0.09
+                    }
+                }
+            }
+        }
+        let side = mesh.sub(now[r.front.a.to_u64()], now[r.front.b.to_u64()])
+        let hip = mesh.sub(now[r.back.a.to_u64()], now[r.back.b.to_u64()])
+        if r.front.a == r.front.b {
+            side = mesh.v(1.0, 0.0, 0.0)
+            hip = side
+        }
+        write_pose(r, Pose { at: now.clone(), side, hip }, mut out)
+        let _ = frame
+    }
+}
+
+priv fn tie(rest: Vec<mesh.V3>, mut now: Vec<mesh.V3>, b: Bone, only_apart: bool) {
+    let i: u64 = b.a.to_u64()
+    let j: u64 = b.b.to_u64()
+    let want: f32 = sculpt.len(mesh.sub(rest[j], rest[i])) * (if only_apart { 0.62 } else { 1.0 })
+    let d = mesh.sub(now[j], now[i])
+    let l: f32 = sculpt.len(d)
+    if l < 0.0001 || (only_apart && l >= want) { return }
+    let fix = mesh.mul(d, (l - want) / l * 0.5)
+    now[i] = mesh.add(now[i], fix)
+    now[j] = mesh.sub(now[j], fix)
+}
+
+/// Every frame of every creature, ready for the graphics card.
+pub fn record() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for kind: u32 in 0..9 {
+        let r = skeleton(kind)
+        for f: u64 in 0..(WALK + 1) { write_pose(r, walk(r, kind, (f % WALK).to_f32() / WALK.to_f32()), mut out) }
+        fall(r, kind, 0, mut out)
+        fall(r, kind, 1, mut out)
+    }
+    out
+}
+
+test "planted feet never slide" {
+    for kind: u32 in 0..9 {
+        if kind != 0 && kind != 3 && kind != 8 { continue }
+        let r = skeleton(kind)
+        let g = gait_of(kind)
+        assert g.stride == stride_of(kind)
+        for i: u32 in 1..8 {
+            let t: f32 = g.duty * i.to_f32() / 10.0
+            let a = walk(r, kind, t).at[14]
+            let b = walk(r, kind, t + 0.02).at[14]
+            // The body moves forward by exactly what the foot moves back.
+            assert ((b.z - a.z) + 0.02 * g.stride).abs() < 0.004
+            assert (a.y - r.rest[14].y).abs() < 0.03
+        }
+    }
+}
+
+test "bones keep their length when a creature falls" {
+    let r = skeleton(0)
+    let frames: Vec<f32> = []
+    fall(r, 0, 0, mut frames)
+    assert frames.len() == FALL * MAX_BONES * 12
+    // A bone's matrix is a pure turn, so its rows stay one long.
+    for i in 0..frames.len() / 4 {
+        let n: f32 = frames[i * 4] * frames[i * 4] + frames[i * 4 + 1] * frames[i * 4 + 1] + frames[i * 4 + 2] * frames[i * 4 + 2]
+        assert (n - 1.0).abs() < 0.01
+    }
+    // It ends lying down: the head bone's top is near the ground.
+    let o: u64 = (FALL - 1) * MAX_BONES * 12 + 2 * 12
+    let c = r.rest[3]
+    assert frames[o + 4] * c.x + frames[o + 5] * c.y + frames[o + 6] * c.z + frames[o + 7] < 0.25
+}

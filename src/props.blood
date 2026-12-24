@@ -1,0 +1,372 @@
+/// The place itself: gate, altar, Heart, walls, trees and graves, and where each one stands.
+namespace props
+
+pub const PINE: u32 = 0
+pub const PINE_TALL: u32 = 1
+pub const SNAG: u32 = 2
+pub const ROCK: u32 = 3
+pub const WALL: u32 = 4
+pub const WALL_LOW: u32 = 5
+pub const POST: u32 = 6
+pub const GATE: u32 = 7
+pub const PORTAL: u32 = 8
+pub const ALTAR: u32 = 9
+pub const GRAVE: u32 = 10
+pub const COLUMN: u32 = 11
+pub const COUNT: u32 = 12
+
+pub fn grain(id: u32) -> f32 {
+    match id {
+        0 => 0.12,
+        1 => 0.15,
+        2 => 0.055,
+        3 => 0.07,
+        4 => 0.05,
+        5 => 0.05,
+        6 => 0.052,
+        7 => 0.066,
+        8 => 0.05,
+        9 => 0.085,
+        10 => 0.034,
+        _ => 0.05,
+    }
+}
+
+fn stone(mut c: sculpt.Clay, k: f32) { c.of(sculpt.STONE, 0.185 * k, 0.18 * k, 0.19 * k) }
+
+pub fn clay(id: u32) -> sculpt.Clay {
+    let c = sculpt.Clay.new()
+    match id {
+        0 => pine(mut c, 1.7, 0.78, 6, 3),
+        1 => pine(mut c, 2.9, 0.98, 8, 11),
+        2 => snag(mut c),
+        3 => {
+            stone(mut c, 0.95)
+            c.soft(0.09, 0.05)
+            c.ball(mesh.v(0.0, 0.12, 0.0), 0.42, 0.3, 0.36)
+            c.ball(mesh.v(0.26, 0.05, 0.13), 0.24, 0.19, 0.23)
+            c.ball(mesh.v(-0.19, 0.24, -0.09), 0.23, 0.2, 0.21)
+        }
+        4 => {
+            // Fitted blocks, some of them slipped.
+            for i: u32 in 0..3 {
+                for j: u32 in 0..2 {
+                    let h: f32 = mesh.hash(i * 5 + j * 17 + 2)
+                    stone(mut c, 0.8 + h * 0.5)
+                    c.soft(0.012, 0.013)
+                    let z: f32 = (i.to_f32() - 1.0) * 0.27 + (if j == 0 { 0.0 } else { 0.1 })
+                    c.box(mesh.v((h - 0.5) * 0.05, 0.1 + j.to_f32() * 0.19, z), 0.19, 0.098, 0.128, 0.024, (h - 0.5) * 0.2)
+                }
+            }
+            stone(mut c, 1.1)
+            c.box(mesh.v(0.02, 0.43, -0.12), 0.17, 0.07, 0.13, 0.024, 0.35)
+        }
+        5 => {
+            for i: u32 in 0..3 {
+                let h: f32 = mesh.hash(i * 7 + 50)
+                stone(mut c, 0.8 + h * 0.4)
+                c.soft(0.012, 0.014)
+                c.box(mesh.v((h - 0.5) * 0.12, 0.08, (i.to_f32() - 1.0) * 0.27), 0.18, 0.095, 0.12, 0.026, (h - 0.5) * 0.7)
+            }
+            c.box(mesh.v(0.27, 0.05, 0.1), 0.1, 0.075, 0.09, 0.026, 0.9)
+        }
+        6 => {
+            // A pillar with an iron fire basket.
+            stone(mut c, 0.95)
+            c.soft(0.012, 0.011)
+            c.box(mesh.v(0.0, 0.08, 0.0), 0.3, 0.11, 0.3, 0.02, 0.0)
+            for i: u32 in 0..3 { c.box(mesh.v(0.0, 0.3 + i.to_f32() * 0.225, 0.0), 0.225 - i.to_f32() * 0.008, 0.108, 0.225 - i.to_f32() * 0.008, 0.022, (mesh.hash(i) - 0.5) * 0.12) }
+            c.box(mesh.v(0.0, 0.93, 0.0), 0.29, 0.06, 0.29, 0.018, 0.0)
+            c.of(sculpt.IRON, 0.18, 0.17, 0.17)
+            c.soft(0.01, 0.004)
+            c.post(mesh.v(0.0, 0.98, 0.0), mesh.v(0.0, 1.07, 0.0), 0.12, 0.2)
+            c.ring(mesh.v(0.0, 1.08, 0.0), mesh.v(0.0, 1.0, 0.0), 0.205, 0.022)
+            for i: u32 in 0..6 { c.horn([armory.turn(i, 6, 0.2, 1.06), armory.turn(i, 6, 0.245, 1.18), armory.turn(i, 6, 0.2, 1.3)], 0.021, 0.006) }
+            c.of(sculpt.GLASS, 1.0, 0.24, 0.03)
+            c.lit(2.4)
+            c.soft(0.03, 0.02)
+            c.ball(mesh.v(0.0, 1.08, 0.0), 0.165, 0.06, 0.165)
+        }
+        7 => gate(mut c),
+        8 => {
+            c.of(sculpt.GLASS, 0.8, 0.01, 0.04)
+            c.lit(1.0)
+            c.on(sculpt.SWIRL)
+            c.soft(0.01, 0.0)
+            c.box(mesh.v(0.0, 1.12, 0.0), 0.98, 1.1, 0.03, 0.02, 0.0)
+        }
+        9 => altar(mut c),
+        10 => {
+            stone(mut c, 0.95)
+            c.soft(0.02, 0.012)
+            c.box(mesh.v(0.0, 0.2, 0.0), 0.155, 0.23, 0.045, 0.03, 0.0)
+            c.ball(mesh.v(0.0, 0.41, 0.0), 0.155, 0.11, 0.05)
+            c.soft(0.006, 0.0)
+            c.carve()
+            c.box(mesh.v(0.0, 0.32, 0.052), 0.013, 0.1, 0.012, 0.003, 0.0)
+            c.carve()
+            c.box(mesh.v(0.0, 0.35, 0.052), 0.055, 0.013, 0.012, 0.003, 0.0)
+            c.soft(0.04, 0.02)
+            c.ball(mesh.v(0.0, 0.0, 0.2), 0.2, 0.07, 0.28)
+        }
+        _ => {
+            stone(mut c, 1.1)
+            c.soft(0.016, 0.012)
+            c.box(mesh.v(0.0, 0.07, 0.0), 0.3, 0.09, 0.3, 0.02, 0.0)
+            c.post(mesh.v(0.0, 0.14, 0.0), mesh.v(0.0, 1.35, 0.0), 0.2, 0.18)
+            for i: u32 in 0..9 {
+                c.carve()
+                c.limb(armory.turn(i, 9, 0.215, 0.2), armory.turn(i, 9, 0.195, 1.6), 0.032, 0.03)
+            }
+            c.soft(0.05, 0.03)
+            c.carve()
+            c.box(mesh.v(0.2, 1.4, 0.0), 0.3, 0.16, 0.4, 0.05, 0.5)
+        }
+    }
+    c
+}
+
+/// A spruce: a trunk, then drooping boughs in rings. Snow settles on them in the shader.
+fn pine(mut c: sculpt.Clay, tall: f32, wide: f32, rings: u32, seed: u32) {
+    c.of(sculpt.WOOD, 0.085, 0.06, 0.05)
+    c.soft(0.03, 0.012)
+    c.limb(mesh.v(0.0, -0.1, 0.0), mesh.v(0.0, tall * 0.9, 0.0), 0.085 * wide + 0.02, 0.015)
+    for i: u32 in 0..rings {
+        let u: f32 = i.to_f32() / rings.to_f32()
+        let y: f32 = tall * (0.2 + 0.72 * u)
+        let r: f32 = wide * (1.0 - u * 0.86) * 0.72
+        let n: u32 = 7 - (u * 3.0).to_u32()
+        for j: u32 in 0..n {
+            let h: f32 = mesh.hash(seed * 97 + i * 13 + j)
+            let a: f32 = (j.to_f32() + h * 0.5 + i.to_f32() * 0.41) / n.to_f32() * 6.283185
+            let l: f32 = r * (0.78 + h * 0.4)
+            c.of(sculpt.HIDE, 0.028 + h * 0.012, 0.052 + h * 0.018, 0.038)
+            c.soft(0.05, 0.05)
+            let p = armory.around(a, 0.03, y)
+            let m = armory.around(a, l * 0.55, y - l * 0.12)
+            let e = armory.around(a + 0.12, l, y - l * 0.46)
+            c.limb(p, m, 0.052 + r * 0.05, 0.075 + r * 0.07)
+            c.limb(m, e, 0.075 + r * 0.07, 0.022)
+        }
+    }
+    c.limb(mesh.v(0.0, tall * 0.86, 0.0), mesh.v(0.0, tall, 0.0), 0.07, 0.012)
+}
+
+fn snag(mut c: sculpt.Clay) {
+    c.of(sculpt.WOOD, 0.095, 0.075, 0.068)
+    c.soft(0.05, 0.014)
+    let t = [mesh.v(0.0, -0.1, 0.0), mesh.v(0.05, 0.4, 0.02), mesh.v(0.0, 0.85, 0.05), mesh.v(0.1, 1.3, 0.0), mesh.v(0.06, 1.65, -0.05)]
+    c.horn(t, 0.125, 0.03)
+    for i: u32 in 0..4 {
+        let a: f32 = i.to_f32() * 1.57 + 0.4
+        c.horn([armory.around(a, 0.06, 0.1), armory.around(a, 0.2, 0.02), armory.around(a, 0.34, -0.06)], 0.065, 0.02)
+    }
+    for i: u32 in 0..6 {
+        let h: f32 = mesh.hash(i + 71)
+        let a: f32 = i.to_f32() * 2.4
+        let b = mesh.mix(t[1], t[3], 0.25 + i.to_f32() * 0.15)
+        let m = mesh.add(b, armory.around(a, 0.3 + h * 0.15, 0.2))
+        let e = mesh.add(m, armory.around(a + 0.5, 0.22, 0.24))
+        c.soft(0.03, 0.008)
+        c.horn([b, m, e], 0.048 - i.to_f32() * 0.004, 0.009)
+        c.horn([m, mesh.add(m, armory.around(a - 0.7, 0.22, 0.1)), mesh.add(m, armory.around(a - 0.9, 0.33, 0.27))], 0.024, 0.006)
+        c.horn([mesh.mix(m, e, 0.5), mesh.add(mesh.mix(m, e, 0.5), armory.around(a + 1.4, 0.16, 0.14))], 0.015, 0.004)
+    }
+}
+
+fn gate(mut c: sculpt.Clay) {
+    for s: u32 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        // Buttressed piers of cut stone.
+        for i: u32 in 0..7 {
+            let h: f32 = mesh.hash(i + s * 20)
+            stone(mut c, 0.72 + h * 0.4)
+            c.soft(0.014, 0.018)
+            let w: f32 = 0.46 - i.to_f32() * 0.018
+            c.box(mesh.v((1.32 + (h - 0.5) * 0.04) * k, 0.17 + i.to_f32() * 0.35, 0.0), w, 0.168, w * 0.9, 0.035, (h - 0.5) * 0.09)
+        }
+        stone(mut c, 0.85)
+        c.soft(0.03, 0.02)
+        c.limb(mesh.v(2.0 * k, 0.0, 0.1), mesh.v(1.5 * k, 1.9, 0.0), 0.28, 0.17)
+        // Ribs of something large grown round them.
+        c.of(sculpt.BONE, 0.36, 0.29, 0.21)
+        c.soft(0.04, 0.012)
+        c.horn([mesh.v(1.72 * k, 0.05, 0.5), mesh.v(1.86 * k, 0.9, 0.52), mesh.v(1.78 * k, 1.8, 0.42), mesh.v(1.42 * k, 2.6, 0.32), mesh.v(0.82 * k, 3.12, 0.28), mesh.v(0.22 * k, 3.24, 0.32)], 0.17, 0.03)
+        c.horn([mesh.v(1.95 * k, 0.05, -0.2), mesh.v(2.3 * k, 1.0, -0.15), mesh.v(2.25 * k, 2.1, -0.1), mesh.v(1.95 * k, 3.05, 0.0), mesh.v(1.7 * k, 3.7, 0.15)], 0.15, 0.015)
+        for i: u32 in 0..4 {
+            let y: f32 = 0.55 + i.to_f32() * 0.46
+            c.horn([mesh.v(1.72 * k, y, 0.42), mesh.v(2.15 * k, y + 0.14, 0.58), mesh.v(2.42 * k, y + 0.4, 0.6)], 0.08, 0.006)
+        }
+        // Low flanking walls, broken at the ends.
+        for i: u32 in 0..8 {
+            let h: f32 = mesh.hash(i + s * 31 + 60)
+            stone(mut c, 0.72 + h * 0.5)
+            c.soft(0.014, 0.018)
+            let x: f32 = 2.25 + (i / 2).to_f32() * 0.54 + (if i % 2 == 0 { 0.0 } else { 0.24 })
+            if i < 5 || i % 2 == 0 { c.box(mesh.v(x * k, 0.17 + (i % 2).to_f32() * 0.33, -0.2 + (h - 0.5) * 0.1), 0.265, 0.165, 0.24, 0.035, (h - 0.5) * 0.12) }
+        }
+    }
+    // The lintel, and the skull that watches from it.
+    for i: u32 in 0..5 {
+        stone(mut c, 0.75 + mesh.hash(i + 90) * 0.4)
+        c.soft(0.014, 0.018)
+        c.box(mesh.v((i.to_f32() - 2.0) * 0.52, 2.5 + (0.1 - (i.to_f32() - 2.0).abs() * 0.05), 0.0), 0.262, 0.2, 0.4, 0.035, 0.0)
+    }
+    c.of(sculpt.BONE, 0.46, 0.38, 0.27)
+    c.soft(0.12, 0.012)
+    c.ball(mesh.v(0.0, 2.66, 0.36), 0.37, 0.34, 0.36)
+    c.limb(mesh.v(0.0, 2.5, 0.56), mesh.v(0.0, 2.25, 0.82), 0.22, 0.135)
+    c.ball(mesh.v(0.0, 2.72, 0.62), 0.29, 0.075, 0.12)
+    c.soft(0.04, 0.005)
+    for s: u32 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        c.carve()
+        c.ball(mesh.v(0.135 * k, 2.6, 0.7), 0.092, 0.075, 0.12)
+        c.carve()
+        c.ball(mesh.v(0.045 * k, 2.32, 0.92), 0.03, 0.045, 0.06)
+        c.of(sculpt.BONE, 0.24, 0.185, 0.135)
+        c.horn([mesh.v(0.27 * k, 2.86, 0.3), mesh.v(0.65 * k, 3.04, 0.25), mesh.v(0.98 * k, 3.36, 0.42), mesh.v(0.98 * k, 3.74, 0.68)], 0.14, 0.012)
+        c.of(sculpt.BONE, 0.46, 0.38, 0.27)
+        c.soft(0.02, 0.0)
+        for i: u32 in 0..4 { c.limb(mesh.v((0.15 - i.to_f32() * 0.03) * k, 2.24, 0.62 + i.to_f32() * 0.075), mesh.v((0.145 - i.to_f32() * 0.03) * k, 2.07, 0.64 + i.to_f32() * 0.078), 0.034, 0.008) }
+        c.of(sculpt.GLASS, 1.0, 0.05, 0.03)
+        c.lit(3.4)
+        c.soft(0.004, 0.0)
+        c.ball(mesh.v(0.132 * k, 2.595, 0.62), 0.05, 0.042, 0.042)
+        c.of(sculpt.BONE, 0.46, 0.38, 0.27)
+        c.soft(0.04, 0.005)
+    }
+}
+
+fn altar(mut c: sculpt.Clay) {
+    for i: u32 in 0..3 {
+        stone(mut c, 0.8 + i.to_f32() * 0.14)
+        c.soft(0.02, 0.016)
+        let r: f32 = 1.72 - i.to_f32() * 0.36
+        c.post(mesh.v(0.0, -0.1 + i.to_f32() * 0.12, 0.0), mesh.v(0.0, 0.12 + i.to_f32() * 0.12, 0.0), r, r * 0.97)
+    }
+    for i: u32 in 0..16 {
+        let a: f32 = i.to_f32() * 0.3927
+        c.soft(0.01, 0.0)
+        c.carve()
+        c.box(armory.around(a, 1.5, 0.12), 0.012, 0.03, 0.3, 0.004, 1.5708 - a)
+    }
+    c.of(sculpt.GLASS, 0.5, 0.004, 0.014)
+    c.lit(0.35)
+    c.soft(0.02, 0.0)
+    c.post(mesh.v(0.0, 0.33, 0.0), mesh.v(0.0, 0.375, 0.0), 0.8, 0.79)
+    for i: u32 in 0..6 {
+        let a: f32 = i.to_f32() * 1.0472 + 0.5236
+        c.of(sculpt.GLASS, 0.5, 0.004, 0.014)
+        c.lit(0.3)
+        c.horn([armory.around(a + 0.3, 0.72, 0.37), armory.around(a + 0.3, 1.02, 0.36), armory.around(a + 0.32, 1.06, 0.25), armory.around(a + 0.3, 1.38, 0.24), armory.around(a + 0.28, 1.43, 0.13), armory.around(a + 0.26, 1.75, 0.1)], 0.062, 0.034)
+        c.of(sculpt.BONE, 0.38, 0.30, 0.215)
+        c.soft(0.04, 0.012)
+        c.horn([armory.around(a, 1.36, 0.05), armory.around(a, 1.6, 0.5), armory.around(a, 1.52, 1.0), armory.around(a, 1.2, 1.38), armory.around(a, 0.86, 1.5)], 0.135, 0.014)
+        c.of(sculpt.IRON, 0.17, 0.16, 0.16)
+        c.soft(0.012, 0.004)
+        c.ring(armory.around(a, 1.565, 0.62), mesh.v(0.0, 1.0, 0.0), 0.135, 0.026)
+    }
+}
+
+/// The Heart, leaning back so its face looks up at the camera.
+pub fn heart() -> sculpt.Clay {
+    let c = sculpt.Clay.new()
+    c.on(sculpt.PULSE)
+    c.of(sculpt.GORE, 0.235, 0.010, 0.015)
+    c.soft(0.2, 0.016)
+    c.ball(mesh.v(0.03, 0.62, 0.0), 0.44, 0.47, 0.4)
+    c.limb(mesh.v(0.04, 0.5, 0.05), mesh.v(0.16, 0.08, 0.13), 0.34, 0.09)
+    c.of(sculpt.GORE, 0.19, 0.009, 0.015)
+    c.ball(mesh.v(-0.26, 0.9, 0.02), 0.27, 0.24, 0.25)
+    c.ball(mesh.v(0.29, 0.9, 0.02), 0.25, 0.22, 0.24)
+    // Fat and sinew along the grooves.
+    c.of(sculpt.FLESH, 0.36, 0.2, 0.12)
+    c.soft(0.05, 0.014)
+    c.horn([mesh.v(-0.3, 0.74, 0.34), mesh.v(-0.06, 0.76, 0.41), mesh.v(0.18, 0.79, 0.38), mesh.v(0.4, 0.8, 0.24)], 0.055, 0.04)
+    c.horn([mesh.v(-0.02, 0.76, 0.41), mesh.v(0.04, 0.54, 0.42), mesh.v(0.13, 0.3, 0.34), mesh.v(0.18, 0.13, 0.24)], 0.045, 0.02)
+    // The great vessels.
+    c.of(sculpt.GORE, 0.27, 0.022, 0.026)
+    c.soft(0.08, 0.008)
+    c.horn([mesh.v(0.0, 0.98, 0.0), mesh.v(-0.03, 1.26, -0.02), mesh.v(0.1, 1.44, -0.03), mesh.v(0.32, 1.42, -0.04), mesh.v(0.44, 1.24, -0.06)], 0.145, 0.105)
+    c.horn([mesh.v(0.02, 1.38, -0.03), mesh.v(0.02, 1.58, -0.05)], 0.062, 0.05)
+    c.horn([mesh.v(0.18, 1.44, -0.03), mesh.v(0.21, 1.62, -0.06)], 0.058, 0.046)
+    c.of(sculpt.GORE, 0.18, 0.03, 0.09)
+    c.horn([mesh.v(-0.26, 1.02, 0.02), mesh.v(-0.36, 1.26, 0.0), mesh.v(-0.4, 1.46, -0.04)], 0.115, 0.095)
+    c.horn([mesh.v(0.1, 1.0, 0.12), mesh.v(-0.12, 1.16, 0.15), mesh.v(-0.38, 1.12, 0.12)], 0.1, 0.075)
+    c.soft(0.02, 0.0)
+    for m: u32 in 0..4 {
+        c.carve()
+        match m {
+            0 => c.ball(mesh.v(0.02, 1.62, -0.055), 0.036, 0.05, 0.036),
+            1 => c.ball(mesh.v(0.215, 1.66, -0.065), 0.032, 0.05, 0.032),
+            2 => c.ball(mesh.v(-0.41, 1.52, -0.05), 0.07, 0.07, 0.07),
+            _ => c.ball(mesh.v(-0.43, 1.11, 0.115), 0.07, 0.055, 0.055),
+        }
+    }
+    // Veins, lit from inside.
+    c.of(sculpt.GLASS, 0.9, 0.03, 0.035)
+    c.lit(1.1)
+    c.soft(0.014, 0.0)
+    c.horn([mesh.v(0.02, 0.72, 0.42), mesh.v(-0.12, 0.56, 0.4), mesh.v(-0.15, 0.4, 0.34), mesh.v(-0.08, 0.24, 0.26)], 0.02, 0.008)
+    c.horn([mesh.v(-0.13, 0.52, 0.39), mesh.v(-0.28, 0.46, 0.27), mesh.v(-0.34, 0.36, 0.13)], 0.015, 0.006)
+    c.horn([mesh.v(0.08, 0.52, 0.42), mesh.v(0.24, 0.47, 0.35), mesh.v(0.38, 0.52, 0.19)], 0.019, 0.007)
+    c.horn([mesh.v(0.14, 0.32, 0.35), mesh.v(0.27, 0.28, 0.24)], 0.014, 0.005)
+    for i in 0..c.parts.len() {
+        c.parts[i].a = lean(c.parts[i].a)
+        c.parts[i].mid = lean(c.parts[i].mid)
+        if c.parts[i].kind == 0 { c.parts[i].b = lean(c.parts[i].b) }
+    }
+    c
+}
+fn lean(p: mesh.V3) -> mesh.V3 {
+    let q = rig.rx(mesh.v(p.x, p.y - 0.62, p.z), -0.62)
+    mesh.v(q.x, q.y + 0.66, q.z)
+}
+
+@derive(Copy)
+pub struct Stand { id: u32, x: f32, y: f32, z: f32, yaw: f32, scale: f32 }
+
+/// Where everything goes. The same for both fields.
+pub fn stands() -> Vec<Stand> {
+    let out: Vec<Stand> = []
+    let rng = std.rand.seeded(11)
+    out.push(Stand { id: GATE, x: 5.5, y: 0.0, z: -0.95, yaw: 0.0, scale: 1.0 })
+    out.push(Stand { id: PORTAL, x: 5.5, y: 0.0, z: -1.0, yaw: 0.0, scale: 1.0 })
+    out.push(Stand { id: ALTAR, x: 5.5, y: 0.0, z: 18.25, yaw: 0.0, scale: 1.0 })
+    for side: u32 in 0..2 {
+        let x: f32 = if side == 0 { -0.45 } else { 11.45 }
+        for i: u32 in 0..5 { out.push(Stand { id: POST, x, y: 0.0, z: 0.3 + i.to_f32() * 4.1, yaw: 0.0, scale: 1.0 }) }
+        for i: u32 in 0..20 {
+            let z: f32 = 0.95 + i.to_f32() * 0.82
+            let near: f32 = ((z - 0.3) / 4.1).fract()
+            if near < 0.12 || near > 0.88 { continue }
+            let h: f32 = mesh.hash(i * 3 + side * 100)
+            if h < 0.1 { continue }
+            out.push(Stand { id: if h < 0.36 { WALL_LOW } else { WALL }, x: x + (h - 0.5) * 0.1, y: -0.03, z, yaw: if mesh.hash(i + side * 7) < 0.5 { 0.0 } else { 3.14159 }, scale: 0.94 + h * 0.12 })
+        }
+    }
+    let tries: u32 = 0
+    while tries < 150 {
+        tries += 1
+        let x: f32 = rng.range_f32(-11.0, 22.0)
+        let z: f32 = rng.range_f32(-9.5, 23.0)
+        let inside: bool = x > -1.9 && x < 12.9 && z > -2.6 && z < 21.0
+        let front: bool = z > 17.5 && x > -4.0 && x < 15.0
+        let lane: bool = z < -1.0 && x > 0.6 && x < 10.4 && z > -3.6
+        if inside || front || lane { continue }
+        let far: f32 = std.f32.max(std.f32.max(-1.0 - x, x - 12.0), 0.0)
+        let r: f32 = rng.unit_f32()
+        let close: bool = far < 1.8 && z > -2.0
+        let id: u32 = if close { if r < 0.45 { GRAVE } else if r < 0.7 { ROCK } else if r < 0.85 { COLUMN } else { SNAG } } else if r < 0.42 { PINE } else if r < 0.72 { PINE_TALL } else if r < 0.84 { SNAG } else { ROCK }
+        out.push(Stand { id, x, y: land.height(x, z) - 0.04, z, yaw: if id == GRAVE { (rng.unit_f32() - 0.5) * 0.7 } else { rng.unit_f32() * 6.28 }, scale: 0.8 + rng.unit_f32() * 0.5 })
+    }
+    out
+}
+
+test "nothing stands on the maze" {
+    for s in stands() {
+        let big: bool = s.id == GATE || s.id == PORTAL || s.id == ALTAR
+        assert big || s.x < -0.3 || s.x > 11.3 || s.z < -0.3 || s.z > 17.3
+    }
+}

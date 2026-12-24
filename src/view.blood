@@ -1,10 +1,12 @@
-/// What the screen shows: the camera, and a list of things to draw for the host to hand to the
-/// GPU. The host never looks inside a match.
+/// What the screen shows: the camera, everything that moves on a spring, the light, and a list of
+/// things to draw for the host to hand to the GPU. The host never looks inside a match.
 namespace view
 
 pub const APART: f32 = 40.0
-const TILT: f32 = 1.02
+pub const STRIDE: u64 = 16
+const TILT: f32 = 1.0
 const LENS: f32 = 0.30
+const NOBODY: u32 = 99
 
 @derive(Copy)
 pub struct Camera {
@@ -17,17 +19,51 @@ pub struct Camera {
     tan: f32
 }
 
+/// How one tower is moving: falling into place, squashing, leaning, recoiling, swinging round.
+@derive(Copy)
+pub struct Body {
+    kind: u32
+    level: u32
+    high: f32
+    fall: f32
+    squash: spring.Spring
+    lean_x: spring.Spring
+    lean_z: spring.Spring
+    recoil: spring.Spring
+    aim: spring.Spring
+    kick: f32
+    shine: f32
+}
+
+@derive(Copy)
+struct Gone { kind: u32, level: u32, cell: u32, t: f32, turn: f32 }
+
 pub struct Scene {
     cam: Camera
-    zoom: f32
-    pan_x: f32
-    pan_z: f32
-    side: f32
-    want: f32
+    // Where the camera is asked to be, and the springs that take it there.
+    wide: f32, high: f32, top: f32, bottom: f32
+    zoom: spring.Spring
+    pan_x: spring.Spring
+    pan_z: spring.Spring
+    side: spring.Spring
+    push: spring.Spring
+    fit_d: spring.Spring
+    held: bool
+    still: bool
     ghost: u32
     ghost_cell: u32
     ghost_why: u32
+    gx: spring.Spring
+    gz: spring.Spring
+    gup: spring.Spring
+    no: spring.Spring
     picked: u32
+    pulse: f32
+    bodies: Vec<Body>
+    gone: Vec<Gone>
+    body_side: u32
+    light: glow.Field
+    stands: Vec<props.Stand>
     ids: Vec<u32>
     inst: Vec<f32>
     marks: Vec<f32>
@@ -36,11 +72,25 @@ pub struct Scene {
     queue: Vec<u32>
 }
 
+const REST: Body = Body {
+    kind: 99, level: 0, high: 0.0, fall: 0.0
+    squash: spring.Spring { x: 1.0, to: 1.0 }
+    lean_x: spring.Spring { x: 0.0, to: 0.0 }
+    lean_z: spring.Spring { x: 0.0, to: 0.0 }
+    recoil: spring.Spring { x: 0.0, to: 0.0 }
+    aim: spring.Spring { x: 0.0, to: 0.0 }
+    kick: 0.0, shine: 0.0
+}
+
 pub fn Scene.new() -> Scene {
     Scene {
         cam: Camera { aspect: 0.5, dist: 40.0, tx: 5.5, tz: 9.0, sx: 0.0, sy: 0.0, tan: LENS }
-        zoom: 1.0, pan_x: 0.0, pan_z: 0.0, side: 0.0, want: 0.0
-        ghost: 99, ghost_cell: 999, ghost_why: 0, picked: 999
+        wide: 390.0, high: 760.0, top: 70.0, bottom: 170.0
+        zoom: spring.at(1.0), pan_x: spring.at(0.0), pan_z: spring.at(0.0), side: spring.at(0.0), push: spring.at(0.0), fit_d: spring.at(0.0)
+        held: false, still: false
+        ghost: NOBODY, ghost_cell: 999, ghost_why: 0, gx: spring.at(0.0), gz: spring.at(0.0), gup: spring.at(0.0), no: spring.at(0.0)
+        picked: 999, pulse: 0.0
+        bodies: Vec.filled<Body>(maul.CELLS, REST), gone: [], body_side: 999, light: glow.Field.new(), stands: props.stands()
         ids: [], inst: [], marks: [], dist: [], next: [], queue: []
     }
 }
@@ -58,36 +108,58 @@ pub fn Camera.project(c: Camera, x: f32, y: f32, z: f32) -> (f32, f32, f32) {
     ((dx / (c.tan * c.aspect)) / w + c.sx, ((dy * k - dz * s) / c.tan) / w + c.sy, w)
 }
 
-/// Pull back until the whole field, gate to Heart, fits between the bars of the interface.
-pub fn Scene.fit(mut v: Scene, w: f32, h: f32, top: f32, bottom: f32) {
+pub fn Scene.window(mut v: Scene, w: f32, h: f32, top: f32, bottom: f32) {
+    let first: bool = v.fit_d.x < 1.0
+    v.wide = w
+    v.high = h
+    v.top = top
+    v.bottom = bottom
     let c = v.cam
     c.aspect = w / h
+    v.cam = c
+    let d = v.fit().0
+    v.fit_d.to = d
+    if first { v.fit_d.x = d }
+    v.place()
+}
+
+/// How far back the whole field, gate to Heart, fits between the bars of the interface, and how
+/// far to slide the picture to center it.
+priv fn Scene.fit(v: Scene) -> (f32, f32) {
+    let c = v.cam
     c.sx = 0.0
     c.sy = 0.0
     c.tx = 5.5
     c.tz = 9.0
-    let room_y: f32 = 2.0 - 2.0 * (top + bottom) / h
+    let room_y: f32 = 2.0 - 2.0 * (v.top + v.bottom) / v.high
     let lo: f32 = 8.0
     let hi: f32 = 160.0
     let mid_y: f32 = 0.0
     for _ in 0..24 {
         c.dist = (lo + hi) * 0.5
         let a = c.project(5.5, 1.9, -0.9)
-        let b = c.project(5.5, 0.0, 19.6)
+        let b = c.project(5.5, 0.0, 19.4)
         let e = c.project(11.75, 0.0, 17.0)
         mid_y = (a.1 + b.1) * 0.5
         if a.1 - b.1 > room_y || e.0 > 0.985 { lo = c.dist } else { hi = c.dist }
     }
-    c.sy = (bottom - top) / h - mid_y
-    c.dist = c.dist / v.zoom
-    c.tx = 5.5 + v.pan_x + v.side * APART
-    c.tz = 9.0 + v.pan_z
-    if v.zoom > 1.0 { c.sy = c.sy / v.zoom }
+    (c.dist, (v.bottom - v.top) / v.high - mid_y)
+}
+
+/// Put the camera where its springs say.
+priv fn Scene.place(mut v: Scene) {
+    let sy: f32 = v.fit().1
+    let c = v.cam
+    c.dist = v.fit_d.x / v.zoom.x * (1.0 + v.push.x * 0.07)
+    c.tx = 5.5 + v.pan_x.x + v.side.x * APART
+    c.tz = 9.0 + v.pan_z.x
+    c.sx = 0.0
+    c.sy = sy / std.f32.max(v.zoom.x, 1.0)
     v.cam = c
 }
 
-/// The cell under a screen point, or -1.
-pub fn Scene.pick(v: Scene, nx: f32, ny: f32) -> i32 {
+/// The point on the ground under a screen point.
+priv fn Scene.ground(v: Scene, nx: f32, ny: f32) -> Option<(f32, f32)> {
     let c = v.cam
     let s: f32 = TILT.sin()
     let k: f32 = TILT.cos()
@@ -95,21 +167,81 @@ pub fn Scene.pick(v: Scene, nx: f32, ny: f32) -> i32 {
     let ry: f32 = (ny - c.sy) * c.tan
     let dy: f32 = ry * k - s
     let dz: f32 = -(ry * s) - k
-    if dy > -0.001 { return -1 }
+    if dy > -0.001 { return .None }
     let t: f32 = s * c.dist / -dy
-    let x: f32 = c.tx + rx * t - v.side.round() * APART
-    let z: f32 = c.tz + k * c.dist + dz * t
-    if x < 0.0 || z < 0.0 || x >= maul.W.to_f32() || z >= maul.H.to_f32() { return -1 }
-    maul.cell_at(x, z).to_i32()
+    .Some((c.tx + rx * t - v.side.x.round() * APART, c.tz + k * c.dist + dz * t))
 }
 
-/// Camera matrix, light matrix, eye, then sun: 38 numbers, column by column.
+/// The cell under a screen point, or -1.
+pub fn Scene.pick(v: Scene, nx: f32, ny: f32) -> i32 {
+    let .Some(p) = v.ground(nx, ny) else { return -1 }
+    if p.0 < 0.0 || p.1 < 0.0 || p.0 >= maul.W.to_f32() || p.1 >= maul.H.to_f32() { return -1 }
+    maul.cell_at(p.0, p.1).to_i32()
+}
+
+priv fn limits(zoom: f32) -> (f32, f32) {
+    let k: f32 = 1.0 - 1.0 / std.f32.max(zoom, 1.0)
+    (6.0 * k, 9.5 * k)
+}
+/// Past the edge a drag moves less and less, the way a stretched band does.
+priv fn band(x: f32, edge: f32) -> f32 {
+    let over: f32 = x.abs() - edge
+    if over <= 0.0 { return x }
+    let soft: f32 = edge + 2.2 * (1.0 - 1.0 / (over * 0.32 + 1.0))
+    if x < 0.0 { -soft } else { soft }
+}
+
+/// Fingers hold the ground: the spot that was under `from` goes to `to`, and pinching grows the
+/// picture about that spot.
+pub fn Scene.drag(mut v: Scene, fx: f32, fy: f32, tx: f32, ty: f32, grow: f32, dt: f32) {
+    v.held = true
+    let .Some(a) = v.ground(fx, fy) else { return }
+    let z: f32 = v.zoom.x * grow
+    // Zooming out past the whole field stretches too.
+    if z < 1.0 { z = 1.0 - (1.0 - z) * 0.55 }
+    v.zoom = spring.at(std.f32.clamp(z, 0.8, 3.4))
+    v.place()
+    let .Some(b) = v.ground(tx, ty) else { return }
+    let edge = limits(v.zoom.x)
+    let px: f32 = band(v.pan_x.x + a.0 - b.0, edge.0)
+    let pz: f32 = band(v.pan_z.x + a.1 - b.1, edge.1)
+    let k: f32 = 1.0 / std.f32.max(dt, 0.004)
+    let vx: f32 = std.f32.lerp(v.pan_x.v, (px - v.pan_x.x) * k, 0.4)
+    let vz: f32 = std.f32.lerp(v.pan_z.v, (pz - v.pan_z.x) * k, 0.4)
+    v.pan_x = spring.Spring { x: px, v: vx, to: px }
+    v.pan_z = spring.Spring { x: pz, v: vz, to: pz }
+    v.place()
+}
+
+/// Let go: the picture carries on, slows down, and comes back inside its edges.
+pub fn Scene.release(mut v: Scene) {
+    if !v.held { return }
+    v.held = false
+    v.zoom.to = std.f32.clamp(v.zoom.x, 1.0, 3.0)
+    let edge = limits(v.zoom.to)
+    v.pan_x.to = std.f32.clamp(v.pan_x.x + v.pan_x.v * 0.16, -edge.0, edge.0)
+    v.pan_z.to = std.f32.clamp(v.pan_z.x + v.pan_z.v * 0.16, -edge.1, edge.1)
+}
+
+/// Look at a field, from a little further back while something covers it.
+pub fn Scene.look(mut v: Scene, side: f32, push: f32) {
+    if side != v.side.to {
+        v.zoom.to = 1.0
+        v.pan_x.to = 0.0
+        v.pan_z.to = 0.0
+    }
+    v.side.to = side
+    v.push.to = push
+}
+
+/// Camera matrix, light matrix, eye, then moon: 38 numbers, column by column.
 pub fn Scene.matrices(v: Scene, shake: f32, time: f32, mut out: [f32]) {
     let c = v.cam
     let s: f32 = TILT.sin()
     let k: f32 = TILT.cos()
-    let jx: f32 = (time * 61.0).sin() * shake * 0.12
-    let jy: f32 = (time * 53.0).cos() * shake * 0.12
+    let jolt: f32 = if v.still { 0.0 } else { shake * shake * 0.34 + shake * 0.03 }
+    let jx: f32 = ((time * 61.0).sin() + (time * 37.0).cos() * 0.6) * jolt
+    let jy: f32 = ((time * 53.0).cos() + (time * 43.0).sin() * 0.6) * jolt
     let ex: f32 = c.tx + jx
     let ey: f32 = s * c.dist + jy
     let ez: f32 = c.tz + k * c.dist
@@ -130,11 +262,11 @@ pub fn Scene.matrices(v: Scene, shake: f32, time: f32, mut out: [f32]) {
         out[i * 4 + 2] = a * b[i] + (if i == 3 { d } else { 0.0 })
         out[i * 4 + 3] = w
     }
-    // The sun: low, behind and to the left, so shadows stretch toward the viewer.
-    let l = mesh.unit(mesh.v(-0.62, 0.70, -0.42))
+    // The moon: low, behind and to the left, so shadows reach toward the viewer.
+    let l = mesh.unit(mesh.v(-0.66, 0.66, -0.46))
     let side = mesh.unit(mesh.cross(mesh.v(0.0, 1.0, 0.0), l))
     let up = mesh.cross(l, side)
-    let o = mesh.v(5.5 + v.side * APART, 0.0, 8.6)
+    let o = mesh.v(5.5 + v.side.x * APART, 0.0, 8.6)
     let axes = [mesh.mul(side, 1.0 / 11.5), mesh.mul(up, 1.0 / 12.5), mesh.mul(l, -1.0 / 24.0)]
     for i: u64 in 0..3 {
         out[16 + i] = axes[i].x
@@ -154,140 +286,269 @@ pub fn Scene.matrices(v: Scene, shake: f32, time: f32, mut out: [f32]) {
     out[37] = l.z
 }
 
+/// One thing to draw. `row` picks a pose: 0 and up is a frame of a creature's motion, -1 stands
+/// still, -2 has snow lying on it, and below -9 is a beating heart.
 @derive(Copy)
 struct Put {
     x: f32, y: f32, z: f32
     yaw: f32 = 0.0
     scale: f32 = 1.0
-    phase: f32 = 0.0
-    flash: f32 = 0.0
-    chill: f32 = 0.0
-    r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0
     tall: f32 = 1.0
+    row: f32 = -1.0
+    flash: f32 = 0.0
+    r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0
+    chill: f32 = 0.0
+    lean_x: f32 = 0.0, lean_z: f32 = 0.0
+    burnt: f32 = 0.0
+    seed: f32 = 0.0
 }
 
 priv fn Scene.put(mut v: Scene, id: u64, p: Put) {
     v.ids.push(id.to_u32())
-    v.inst.push(p.x)
-    v.inst.push(p.y)
-    v.inst.push(p.z)
-    v.inst.push(p.yaw)
-    v.inst.push(p.scale)
-    v.inst.push(p.phase)
-    v.inst.push(p.flash)
-    v.inst.push(p.chill)
-    v.inst.push(p.r)
-    v.inst.push(p.g)
-    v.inst.push(p.b)
-    v.inst.push(p.tall)
+    for k in [p.x, p.y, p.z, p.yaw, p.scale, p.tall, p.row, p.flash, p.r, p.g, p.b, p.chill, p.lean_x, p.lean_z, p.burnt, p.seed] { v.inst.push(k) }
 }
 
 /// One streak, dot or bar. `solid` 0 glows, 1 is wet and lit, 2 is flat.
 priv fn Scene.mark(mut v: Scene, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, solid: f32, rgb: (f32, f32, f32), alpha: f32) {
     if v.marks.len() > 12 * 5400 { return }
-    v.marks.push(a.0)
-    v.marks.push(a.1)
-    v.marks.push(a.2)
-    v.marks.push(size)
-    v.marks.push(b.0)
-    v.marks.push(b.1)
-    v.marks.push(b.2)
-    v.marks.push(solid)
-    v.marks.push(rgb.0)
-    v.marks.push(rgb.1)
-    v.marks.push(rgb.2)
-    v.marks.push(alpha)
+    for k in [a.0, a.1, a.2, size, b.0, b.1, b.2, solid, rgb.0, rgb.1, rgb.2, alpha] { v.marks.push(k) }
 }
 
 /// Draw one tower. Also used for the ghost under the finger and the shop's portraits. A dual
 /// stands on its first element's core and wears its second's.
-pub fn Scene.tower(mut v: Scene, kind: u32, level: u32, cell: u32, x: f32, z: f32, aim: f32, kick: f32, age: f32, time: f32, ghost: f32) {
+pub fn Scene.tower(mut v: Scene, kind: u32, level: u32, cell: u32, x: f32, z: f32, m: Body, ghost: f32, near: bool) {
     let (a, b) = maul.elems_of(kind)
     let t = maul.tint_of(kind)
-    let grow: f32 = if age < 0.35 { let u: f32 = age / 0.35; 1.0 + (u * 9.0).sin() * 0.16 * (1.0 - u) - (1.0 - u) * (1.0 - u) * 0.6 } else { 1.0 }
-    let phase: f32 = time + cell.to_f32() * 0.7
-    let p = Put { x, y: 0.0, z, phase, chill: ghost, r: t.0, g: t.1, b: t.2, scale: grow }
+    let far: u64 = if near { 0 } else { atlas.FAR }
+    let sq: f32 = std.f32.clamp(m.squash.x, 0.4, 1.7)
+    // What a thing loses in height it gains in width.
+    let fat: f32 = 1.0 / sq.sqrt()
+    let p = Put {
+        x, y: m.high, z, chill: ghost, r: t.0, g: t.1, b: t.2, scale: fat, tall: sq / fat
+        lean_x: m.lean_x.x, lean_z: m.lean_z.x, flash: m.shine, seed: cell.to_f32() * 0.37
+    }
     if maul.is_wall(kind) {
-        // Quarter turns, so no two neighbours match but Rime still reads as a wall.
-        v.put(models.BASE + kind.to_u64(), Put { yaw: (cell * 7 % 4).to_f32() * (if kind / 4 == maul.FROST { 3.14159 } else { 1.5708 }), tall: 0.9 + (cell * 13 % 8).to_f32() * 0.035, ..p })
+        // Quarter turns, so no two neighbors match but Rime still reads as a wall.
+        let turn: f32 = (cell * 7 % 4).to_f32() * (if kind / 4 == maul.FROST { 3.14159 } else { 1.5708 })
+        v.put(atlas.TRUNK + far + kind.to_u64(), Put { yaw: turn, scale: fat * 1.16, tall: p.tall * (0.92 + (cell * 13 % 8).to_f32() * 0.035), ..p })
         return
     }
     let dual: bool = kind >= maul.DUALS
     let trunk: u32 = if dual { maul.own(a, maul.CORE) } else { kind }
     let top: u32 = if dual { maul.own(b, maul.CORE) } else { kind }
     let light: bool = maul.role(kind) == maul.LIGHT
-    let size: f32 = (0.84 + level.to_f32() * 0.08) * (if maul.role(kind) == maul.HEAVY { 1.06 } else if light { 1.14 } else { 1.0 }) * grow
-    let floor: f32 = if light { 0.0 } else { 0.17 }
+    let size: f32 = (0.84 + level.to_f32() * 0.08) * (if maul.role(kind) == maul.HEAVY { 1.06 } else if light { 1.14 } else { 1.0 })
+    let floor: f32 = if light { 0.0 } else { 0.165 }
     let tall: f32 = if dual { 1.22 } else { 1.0 }
-    if !light { v.put(models.PLINTH + std.num.clamp(level, 1, 3).to_u64() - 1, p) }
-    v.put(models.BASE + trunk.to_u64(), Put { y: floor * grow, scale: size, tall, ..p })
+    if !light { v.put(atlas.PLINTH + far + std.num.clamp(level, 1, 3).to_u64() - 1, p) }
+    let foot: f32 = floor * sq
+    v.put(atlas.TRUNK + far + trunk.to_u64(), Put { y: m.high + foot, scale: size * fat, tall: tall * sq / fat, x: x + m.lean_x.x * foot, z: z + m.lean_z.x * foot, ..p })
     // Lancet, Barb, Ossuary, Skullthrower and Icicle turn to face what they shoot.
     let turns: bool = top == 1 || top / 4 == maul.BONE || top == 13
-    let back: f32 = if turns { kick * 0.08 } else { 0.0 }
-    v.put(models.HEAD + top.to_u64(), Put {
-        x: x - aim.sin() * back, z: z - aim.cos() * back
-        y: floor * grow + armory.TOPS[trunk.to_u64()] * size * tall
-        yaw: if turns { aim } else { 0.0 }
-        scale: size * (if dual { 1.12 } else { 1.0 }) * (if turns { 1.0 } else { 1.0 + kick * 0.14 })
+    let back: f32 = if turns { m.recoil.x * 0.1 } else { 0.0 }
+    let up: f32 = foot + armory.TOPS[trunk.to_u64()] * size * tall * sq
+    v.put(atlas.HEAD + far + top.to_u64(), Put {
+        x: x + m.lean_x.x * up - m.aim.x.sin() * back, z: z + m.lean_z.x * up - m.aim.x.cos() * back
+        y: m.high + up
+        yaw: if turns { m.aim.x } else { 0.0 }
+        scale: size * fat * (if dual { 1.12 } else { 1.0 }) * (if turns { 1.0 } else { 1.0 + m.recoil.x * 0.16 })
         ..p
     })
-    if level >= 3 {
-        v.put(models.CROWN, Put { y: floor + (if light { 0.5 } else { 0.78 }) * tall, phase: time, ..p })
+}
+
+/// How much light a tower gives, by element: its own color, and how far it reaches.
+priv fn gleam(kind: u32) -> f32 {
+    let (a, b) = maul.elems_of(kind)
+    let one = [0.34f32, 0.0, 0.42, 0.2, 1.0, 0.5]
+    let k: f32 = one[a.to_u64()]
+    if kind >= maul.DUALS { std.f32.max(k, one[b.to_u64()]) * 0.9 } else if maul.role(kind) == maul.HEAVY { k * 1.3 } else if maul.is_wall(kind) { if a == maul.FLAME { 0.42 } else { 0.0 } } else { k * 0.8 }
+}
+
+/// Bring the tower springs up to date with the board: notice what is new, raised, sold or fired.
+priv fn Scene.settle(mut v: Scene, b: maul.Board, mut fx: maul.Fx, dt: f32) {
+    let calm: bool = v.body_side != b.side || v.still
+    if v.body_side != b.side {
+        v.body_side = b.side
+        v.gone.clear()
+        for i in 0..maul.CELLS { v.bodies[i] = REST }
+    }
+    let quakes: Vec<u32> = []
+    for t in b.towers {
+        let i: u64 = t.cell.to_u64()
+        let m = v.bodies[i]
+        if m.kind != t.kind {
+            let fresh: bool = m.kind == NOBODY
+            m = REST
+            m.kind = t.kind
+            m.level = t.level
+            m.aim = spring.at(t.aim)
+            if !calm && t.age < 0.6 {
+                m.high = if fresh { 1.5 } else { 0.8 }
+                m.fall = 3.0
+                m.squash = spring.Spring { x: 1.12, to: 1.0 }
+            }
+        }
+        if m.level != t.level {
+            m.level = t.level
+            m.squash = spring.Spring { x: 0.86, v: 6.0, to: 1.0 }
+            m.shine = 1.4
+        }
+        if m.high > 0.0 {
+            m.fall += 46.0 * dt
+            m.high -= m.fall * dt
+            if m.high <= 0.0 {
+                m.high = 0.0
+                // Landing: the speed goes into the squash, the snow and the neighbors.
+                m.squash = spring.Spring { x: 1.0, v: -(m.fall * 1.15), to: 1.0 }
+                quakes.push(t.cell)
+            }
+        }
+        if t.kick > m.kick + 0.3 { m.recoil.v += 13.0 }
+        m.kick = t.kick
+        let want: f32 = t.aim
+        while want - m.aim.x > 3.14159 { want -= 6.28318 }
+        while want - m.aim.x < -3.14159 { want += 6.28318 }
+        m.aim.to = want
+        m.aim.pull(spring.SNAP, dt)
+        m.squash.pull(spring.THUD, dt)
+        m.lean_x.pull(spring.SWAY, dt)
+        m.lean_z.pull(spring.SWAY, dt)
+        m.recoil.pull(spring.KICK, dt)
+        m.shine = std.f32.max(m.shine - dt * 3.2, 0.0)
+        v.bodies[i] = m
+    }
+    for i in 0..maul.CELLS {
+        if b.walls[i] == 0 && v.bodies[i].kind != NOBODY {
+            if !calm { v.gone.push(Gone { kind: v.bodies[i].kind, level: v.bodies[i].level, cell: i.to_u32(), t: 0.0, turn: v.bodies[i].aim.x }) }
+            v.bodies[i] = REST
+        }
+    }
+    for q in quakes {
+        let x: f32 = maul.cell_x(q)
+        let z: f32 = maul.cell_z(q)
+        fx.shake = std.f32.max(fx.shake, 0.2)
+        fx.cue(15, x, 0.75, b.side)
+        fx.burst(b.side, x, 0.05, z, 22, 2.7, 0.085, (0.62, 0.66, 0.78), 1.0, false)
+        fx.splat(b.side, x, z, 0.62, 0.5, 1)
+        for t in b.towers {
+            let dx: f32 = maul.cell_x(t.cell) - x
+            let dz: f32 = maul.cell_z(t.cell) - z
+            let d: f32 = std.f32.hypot(dx, dz)
+            if d < 0.1 || d > 2.9 { continue }
+            let i: u64 = t.cell.to_u64()
+            let m = v.bodies[i]
+            let k: f32 = 2.7 / (d * d)
+            m.lean_x.v += dx / d * k
+            m.lean_z.v += dz / d * k
+            v.bodies[i] = m
+        }
+    }
+    let j: u64 = 0
+    while j < v.gone.len() {
+        let g = v.gone[j]
+        g.t += dt
+        if g.t > 0.34 {
+            let last: u64 = v.gone.len() - 1
+            v.gone[j] = v.gone[last]
+            v.gone.truncate(last)
+        } else {
+            v.gone[j] = g
+            j += 1
+        }
     }
 }
 
-priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool) {
+priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool, fine: u32) {
     let ox: f32 = b.side.to_f32() * APART
-    let base = Put { x: ox, y: 0.0, z: 0.0, phase: time }
-    v.put(models.WORLD, base)
-    v.put(models.LAND, base)
+    let base = Put { x: ox, y: 0.0, z: 0.0 }
+    let here: bool = v.body_side == b.side
+    let close: bool = fine >= 2 && v.zoom.x > 1.7
+    v.put(atlas.LAND, base)
+    for i in 0..v.stands.len() {
+        let s = v.stands[i]
+        // Nothing far off the edges of the picture is worth sending.
+        v.put(atlas.PROP + s.id.to_u64(), Put { x: ox + s.x, y: s.y, z: s.z, yaw: s.yaw, scale: s.scale, row: -2.0, seed: i.to_f32() * 0.37 })
+    }
     // The Heart races when it is hurt, and again when little is left.
     let rate: f32 = if b.lives < 6 { 1.9 } else { 1.15 }
     let u: f32 = (time * rate).fract()
     let lub: f32 = (-(u - 0.08) * (u - 0.08) * 260.0).exp() + 0.65 * (-(u - 0.3) * (u - 0.3) * 260.0).exp()
-    v.put(models.HEART, Put { x: ox + 5.5, y: 0.25, z: 18.35, scale: 1.12, phase: lub + b.beat * 1.6, flash: b.beat * 0.8, ..base })
+    v.put(atlas.HEART, Put { x: ox + 5.5, y: 0.36, z: 18.25, scale: 1.08, row: -10.0 - lub - b.beat * 1.6, flash: b.beat * 0.8, ..base })
+    if near { v.lamps(b, time, lub) }
     for t in b.towers {
-        v.tower(t.kind, t.level, t.cell, ox + maul.cell_x(t.cell), maul.cell_z(t.cell), t.aim, t.kick, t.age, time, 0.0)
+        let m = if here { v.bodies[t.cell.to_u64()] } else { Body { aim: spring.at(t.aim), ..REST } }
+        v.tower(t.kind, t.level, t.cell, ox + maul.cell_x(t.cell), maul.cell_z(t.cell), m, 0.0, close)
+        if near && m.high <= 0.0 {
+            let k: f32 = gleam(t.kind) * (0.55 + t.level.to_f32() * 0.15)
+            if b.towers.len() < 90 || t.cell % 2 == 0 { v.burning(t, m, ox, time) }
+            let burst: f32 = std.f32.max(m.recoil.x, 0.0) * 1.3 + m.shine
+            if k > 0.01 || burst > 0.02 {
+                let f: f32 = 0.88 + 0.12 * (time * 9.0 + t.cell.to_f32() * 2.3).sin()
+                v.light.add(maul.cell_x(t.cell), maul.cell_z(t.cell) + 0.25, 1.35 + k * 0.9 + burst * 0.5, maul.tint_of(t.kind), k * f * 0.6 + burst * 0.4)
+            }
+        }
     }
+    if here {
+        for g in v.gone {
+            // Down it goes, shuddering.
+            let u: f32 = g.t / 0.34
+            let m = REST
+            m.high = -(u * u) * 1.25
+            m.lean_x = spring.at((g.t * 52.0).sin() * 0.06 * (1.0 - u))
+            m.lean_z = spring.at((g.t * 47.0).cos() * 0.05 * (1.0 - u))
+            m.squash = spring.at(1.0 - u * 0.25)
+            m.aim = spring.at(g.turn)
+            v.tower(g.kind, g.level, g.cell, ox + maul.cell_x(g.cell), maul.cell_z(g.cell), m, 0.0, close)
+        }
+    }
+    let grade: u64 = if b.live > 240 || (fine == 0 && b.live > 40) { atlas.HORDE } else if b.live > 45 || fine < 2 { atlas.CROWD } else { atlas.NEAR }
     let bars: bool = b.live < 260
-    let herd: u64 = if b.live > 900 { models.LITE } else { models.CREEP }
     for c in b.creeps {
         if !c.alive { continue }
-        let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (1.3, 0.5, 0.22) } else { maul.elem_rgb(c.elem) }
-        let y: f32 = c.y + (c.phase * 2.0).sin().abs() * c.radius * 0.1
-        let k: f32 = if c.kind == maul.COLOSSUS && b.wave % maul.LAST_WAVE == 0 { 1.25 } else { 1.0 }
-        v.put(herd + c.kind.to_u64(), Put {
-            x: ox + c.x, y, z: c.z, yaw: c.yaw, scale: k, phase: c.phase * 2.0
+        let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (0.9, 0.42, 0.2) } else { maul.elem_rgb(c.elem) }
+        let k: f32 = if c.kind == maul.COLOSSUS && c.prize && b.wave % maul.LAST_WAVE == 0 { 1.25 } else { 1.0 }
+        let big: u64 = if c.kind == maul.COLOSSUS && fine > 0 { atlas.NEAR } else { grade }
+        let beat: f32 = c.phase - c.phase.floor()
+        // A blow knocks it back a little.
+        let jolt: f32 = std.f32.clamp(c.flash, 0.0, 1.0) * 0.16
+        v.put(big + c.kind.to_u64(), Put {
+            x: ox + c.x, y: c.y, z: c.z, yaw: c.yaw, scale: k
+            row: (c.kind.to_u64() * rig.ROWS).to_f32() + beat * rig.WALK.to_f32()
             flash: c.flash, chill: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
-            r: tint.0, g: tint.1, b: tint.2
+            lean_x: -(c.yaw.sin() * jolt), lean_z: -(c.yaw.cos() * jolt)
+            burnt: if c.burn_t > 0.0 { 0.22 } else { 0.0 }
+            r: tint.0, g: tint.1, b: tint.2, seed: (c.uid % 97).to_f32() * 0.13
         })
+        if near && c.burn_t > 0.0 && b.live < 300 { v.light.add(c.x, c.z, 0.9, (1.3, 0.42, 0.08), 0.35) }
         if bars && near && c.hp < c.full * 0.995 {
             let top: f32 = c.y + (match c.kind {
-                0 => 0.85,
-                1 => 0.68,
-                2 => 0.4,
-                3 => 1.0,
-                4 => 0.3,
-                5 => 0.68,
-                6 => 0.45,
-                7 => 0.8,
-                _ => 2.2,
+                0 => 0.92,
+                1 => 0.72,
+                2 => 0.42,
+                3 => 1.1,
+                4 => 0.36,
+                5 => 0.72,
+                6 => 0.48,
+                7 => 0.85,
+                _ => 2.35,
             }) * k
             let w: f32 = if c.kind == maul.COLOSSUS { 0.62 } else { 0.1 + c.radius * 0.6 }
             let part: f32 = std.f32.clamp(c.hp / c.full, 0.0, 1.0)
             let x: f32 = ox + c.x
-            let h: f32 = if c.kind == maul.COLOSSUS { 0.07 } else { 0.042 }
-            v.mark((x - w, top, c.z), (x + w, top, c.z), h + 0.018, 2.0, (0.03, 0.01, 0.02), 0.85)
-            v.mark((x - w, top + 0.001, c.z + 0.01), (x - w + 2.0 * w * part, top + 0.001, c.z + 0.01), h, 2.0, (0.95, 0.09 + 0.6 * part * part, 0.12), 1.0)
+            let h: f32 = if c.kind == maul.COLOSSUS { 0.07 } else { 0.036 }
+            v.mark((x - w, top, c.z), (x + w, top, c.z), h + 0.018, 2.0, (0.02, 0.008, 0.012), 0.85)
+            v.mark((x - w, top + 0.001, c.z + 0.01), (x - w + 2.0 * w * part, top + 0.001, c.z + 0.01), h, 2.0, (0.72, 0.05 + 0.42 * part * part, 0.06), 1.0)
         }
     }
     for s in b.shots {
         let t = maul.tint_of(s.kind)
+        if near { v.light.add(s.x, s.z, 1.2, t, if s.kind / 4 == maul.BONE { 0.0 } else { 0.5 }) }
         if s.kind == maul.BARB || s.kind == 6 {
             let yaw: f32 = std.f32.atan2(s.tx - s.sx, s.tz - s.sz)
-            v.put(models.SPIKE, Put { x: ox + s.x, y: s.y, z: s.z, yaw, scale: (if s.kind == 6 { 1.5 } else { 0.95 }) * (if s.crit { 1.7 } else { 1.0 }), ..base })
+            v.put(atlas.SPIKE, Put { x: ox + s.x, y: s.y, z: s.z, yaw, scale: (if s.kind == 6 { 1.5 } else { 1.0 }) * (if s.crit { 1.7 } else { 1.0 }), ..base })
+            v.mark((ox + s.x, s.y, s.z), (ox + s.x - yaw.sin() * 0.7, s.y, s.z - yaw.cos() * 0.7), 0.02, 0.0, (0.2, 0.19, 0.16), 1.0)
         } else if s.kind == maul.SKULLTHROWER {
-            v.put(models.BOULDER, Put { x: ox + s.x, y: s.y, z: s.z, yaw: time * 9.0, scale: 0.8 + s.level.to_f32() * 0.2, ..base })
+            v.put(atlas.SKULL, Put { x: ox + s.x, y: s.y, z: s.z, yaw: time * 9.0, scale: 0.8 + s.level.to_f32() * 0.2, ..base })
         } else {
             let k: f32 = 0.085 + s.level.to_f32() * 0.022
             let bx: f32 = s.x - (s.tx - s.sx) * 0.1
@@ -297,94 +558,229 @@ priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool) {
     }
 }
 
+/// Fire where a tower has fire: torch, brazier, crucible, slag, and any dual crowned with flame.
+priv fn Scene.burning(mut v: Scene, t: maul.Tower, m: Body, ox: f32, time: f32) {
+    let (a, b) = maul.elems_of(t.kind)
+    let dual: bool = t.kind >= maul.DUALS
+    let lit: bool = if dual { a == maul.FLAME || b == maul.FLAME } else { a == maul.FLAME }
+    if !lit { return }
+    let role: u32 = maul.role(t.kind)
+    let top: f32 = if dual { if b == maul.FLAME { armory.TOPS[maul.own(a, maul.CORE).to_u64()] * 1.22 + 0.2 } else { 0.72 } } else { [0.24f32, 0.72, 0.68, 0.62][role.to_u64()] }
+    let wide: f32 = if dual { 0.2 } else { [0.15f32, 0.04, 0.17, 0.2][role.to_u64()] }
+    let n: u32 = if role == maul.WALL { 4 } else { 8 }
+    let size: f32 = (if role == maul.WALL { 0.075 } else { 0.125 }) * (1.0 + m.recoil.x * 0.6)
+    let x: f32 = ox + maul.cell_x(t.cell)
+    let z: f32 = maul.cell_z(t.cell)
+    for i: u32 in 0..n {
+        let h: f32 = mesh.hash(t.cell * 31 + i)
+        let u: f32 = (h + time * (1.0 + h * 0.8)).fract()
+        let k: f32 = (1.0 - u) * (1.0 - u)
+        let turn: f32 = h * 40.0 + i.to_f32() * 2.4
+        let px: f32 = x + turn.cos() * wide * (1.0 - u * 0.6) + (time * 4.0 + h * 9.0).sin() * 0.03 * u + m.lean_x.x * top
+        let pz: f32 = z + turn.sin() * wide * (1.0 - u * 0.6) + m.lean_z.x * top
+        let y: f32 = top * m.squash.x + u * (if role == maul.WALL { 0.3 } else { 0.55 })
+        v.mark((px, y, pz), (px, y - size * 0.8, pz), size * (0.25 + k * 0.75), 0.0, (0.85 * k, (0.10 + 0.26 * k) * k, 0.03 * k * k), 1.0)
+    }
+}
+
+/// The lights that belong to the place.
+priv fn Scene.lamps(mut v: Scene, b: maul.Board, time: f32, lub: f32) {
+    for i: u32 in 0..10 {
+        let x: f32 = if i % 2 == 0 { -0.35 } else { 11.35 }
+        let z: f32 = 0.35 + (i / 2).to_f32() * 4.1
+        let t: f32 = time + i.to_f32() * 2.7
+        let f: f32 = 0.84 + 0.1 * (t * 11.0).sin() * (t * 7.3).sin() + 0.07 * (t * 23.0).sin()
+        v.light.add(x + (t * 5.0).sin() * 0.04, z, 3.7, (1.0, 0.36, 0.085), 1.5 * f)
+    }
+    v.light.add(5.5, -0.35, 3.6, (1.0, 0.05, 0.05), 1.15 + 0.15 * (time * 2.0).sin())
+    v.light.add(5.5, 18.5, 4.2, (1.0, 0.06, 0.07), 0.75 + lub * 0.55 + b.beat * 1.4)
+}
+
 /// Dots that run along the way the creeps will walk.
 priv fn Scene.trail(mut v: Scene, b: maul.Board, extra: u64, time: f32) {
     maul.flood(b.walls, extra, mut v.dist, mut v.queue)
     if v.dist[maul.ENTRY] >= maul.FAR { return }
     maul.point_ways(b.walls, extra, v.dist, mut v.next)
+    let ox: f32 = b.side.to_f32() * APART
     let c: u32 = maul.ENTRY.to_u32()
     let u: f32 = (time * 2.2).fract()
     let i: u32 = 0
     while c != maul.EXIT.to_u32() && i < 190 {
         let n: u32 = v.next[c.to_u64()]
-        let x: f32 = std.f32.lerp(maul.cell_x(c), maul.cell_x(n), u)
+        let x: f32 = ox + std.f32.lerp(maul.cell_x(c), maul.cell_x(n), u)
         let z: f32 = std.f32.lerp(maul.cell_z(c), maul.cell_z(n), u)
         let k: f32 = 0.55 + 0.45 * (i.to_f32() * 0.55 - time * 5.0).sin()
-        v.mark((x, 0.05, z), (x, 0.05, z), 0.07 + k * 0.045, 0.0, (1.3 * k + 0.25, 0.05, 0.1), 1.0)
+        v.mark((x, 0.05, z), (x, 0.05, z), 0.06 + k * 0.04, 0.0, (1.0 * k + 0.2, 0.05, 0.07), 1.0)
         c = n
         i += 1
     }
 }
 
-/// Lay out one frame. Fills `inst` grouped by model, `runs` with each model's start and count,
-/// and `marks`; returns how many marks there are.
-pub fn Scene.compose(mut v: Scene, g: maul.Game, time: f32, mut inst: [f32], mut runs: [u32], mut marks: [f32]) -> u32 {
+/// Lay out one frame of player `me`'s match. Fills `inst` grouped by model, `runs` with each
+/// model's start and count, and `marks`; returns how many marks there are.
+pub fn Scene.compose(mut v: Scene, mut g: maul.Game, me: u64, time: f32, dt: f32, fine: u32, mut inst: [f32], mut runs: [u32], mut marks: [f32]) -> u32 {
     v.ids.clear()
     v.inst.clear()
     v.marks.clear()
+    v.light.clear()
+    if !v.held {
+        v.zoom.pull(spring.GLIDE, dt)
+        v.pan_x.pull(spring.GLIDE, dt)
+        v.pan_z.pull(spring.GLIDE, dt)
+    }
+    v.side.pull(spring.GLIDE, dt)
+    v.push.pull(spring.SETTLE, dt)
+    v.fit_d.pull(spring.SETTLE, dt)
+    if v.still {
+        v.side.x = v.side.to
+        v.push.x = 0.0
+    }
+    v.place()
+    let now: u64 = std.num.min(std.f32.max(v.side.x.round(), 0.0).to_u64(), g.boards.len() - 1)
+    v.settle(g.boards[now], mut g.fx, dt)
     for s in 0..g.boards.len() {
-        if (v.side - s.to_f32()).abs() < 0.98 { v.board(g.boards[s], time, (v.side - s.to_f32()).abs() < 0.5) }
+        if (v.side.x - s.to_f32()).abs() < 0.98 { v.board(g.boards[s], time, s == now, fine) }
     }
-    let home: bool = v.side < 0.5
-    if home && v.ghost < maul.TOWER_KINDS {
-        if v.ghost_cell.to_u64() < maul.CELLS {
-            v.tower(v.ghost, 1, v.ghost_cell, maul.cell_x(v.ghost_cell), maul.cell_z(v.ghost_cell), 0.0, 0.0, 9.0, time, if v.ghost_why == 0 { -1.0 } else { -2.0 })
-        }
-        let extra: u64 = if v.ghost_why == 0 && v.ghost_cell.to_u64() < maul.CELLS { v.ghost_cell.to_u64() } else { maul.CELLS }
-        v.trail(g.boards[0], extra, time)
-    } else if home && g.boards[0].wave == 0 {
-        v.trail(g.boards[0], maul.CELLS, time)
+    let home: bool = now == me && (v.side.x - me.to_f32()).abs() < 0.5
+    v.phantom(g, me, home, time, dt)
+    if home && v.ghost >= maul.TOWER_KINDS && g.boards[me].wave == 0 { v.trail(g.boards[me], maul.CELLS, time) }
+    let here: u32 = now.to_u32()
+    for c in g.fx.corpses {
+        if (c.side.to_f32() - v.side.x).abs() > 0.98 { continue }
+        let sink: f32 = std.f32.max(c.t - maul.FALLING - maul.LYING, 0.0) / maul.SINKING
+        let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (0.9, 0.42, 0.2) } else { maul.elem_rgb(c.elem) }
+        let frame: f32 = std.f32.min(c.t * 30.0, rig.FALL.to_f32() - 1.01)
+        let grade: u64 = if c.kind == maul.COLOSSUS && fine > 0 { atlas.NEAR } else if fine == 0 { atlas.HORDE } else { atlas.CROWD }
+        v.put(grade + c.kind.to_u64(), Put {
+            x: c.side.to_f32() * APART + c.x, y: c.y - sink * sink * 0.5 * c.scale * (if c.kind == maul.COLOSSUS { 1.6 } else { 0.7 }), z: c.z, yaw: c.yaw, scale: c.scale
+            row: (c.kind.to_u64() * rig.ROWS + rig.WALK + 1 + c.clip.to_u64() * rig.FALL).to_f32() + frame
+            r: tint.0 * 0.25, g: tint.1 * 0.25, b: tint.2 * 0.25, burnt: c.burnt, chill: c.cold, flash: std.f32.max(0.5 - c.t * 5.0, 0.0)
+        })
     }
+    let lit: u32 = 0
     for p in g.fx.bits {
         let ox: f32 = p.side.to_f32() * APART
         let k: f32 = std.f32.min(p.life / p.span * 1.6, 1.0)
         if p.solid > 0.5 {
-            v.mark((ox + p.x, p.y, p.z), (ox + p.x - p.vx * 0.03, p.y - p.vy * 0.03, p.z - p.vz * 0.03), p.size * 0.8, 1.0, (p.r, p.g, p.b), 1.0)
+            v.mark((ox + p.x, p.y, p.z), (ox + p.x - p.vx * 0.045, p.y - p.vy * 0.045, p.z - p.vz * 0.045), p.size * (0.3 + 0.32 * k), 1.0, (p.r, p.g, p.b), 1.0)
         } else {
-            v.mark((ox + p.x, p.y, p.z), (ox + p.x, p.y, p.z), p.size * k, 0.0, (p.r * k, p.g * k, p.b * k), 1.0)
+            v.mark((ox + p.x, p.y, p.z), (ox + p.x - p.vx * 0.02, p.y - p.vy * 0.02, p.z - p.vz * 0.02), p.size * k, 0.0, (p.r * k, p.g * k, p.b * k), 1.0)
+            lit += 1
+            if p.side == here && lit % 4 == 0 && lit < 480 { v.light.add(p.x, p.z, 0.9, (p.r, p.g, p.b), k * 0.26) }
         }
     }
+    let n: u32 = 0
     for m in g.fx.beams {
         let ox: f32 = m.side.to_f32() * APART
         let k: f32 = m.life / m.span
-        v.mark((ox + m.ax, m.ay, m.az), (ox + m.bx, m.by, m.bz), m.size * (0.5 + k * 0.5), 0.0, (m.r * k * 1.5, m.g * k * 1.5, m.b * k * 1.5), 1.0)
+        v.mark((ox + m.ax, m.ay, m.az), (ox + m.bx, m.by, m.bz), m.size * (0.4 + k * 0.6), 0.0, (m.r * k * 1.6, m.g * k * 1.6, m.b * k * 1.6), 1.0)
+        n += 1
+        if m.side == here && n < 120 { v.light.add(m.bx, m.bz, 1.3, (m.r, m.g, m.b), k * 0.4) }
     }
-    // Snow, drifting on the wind. Each flake is only a formula of the time.
+    v.air(time)
+    v.sort(fine, mut inst, mut runs)
+    let k: u64 = std.num.min(v.marks.len(), marks.len())
+    for i in 0..k { marks[i] = v.marks[i] }
+    (k / 12).to_u32()
+}
+
+/// The tower under the finger. It hangs in the air, slides from cell to cell, leans into the
+/// move, and shakes its head at a spot it can't have.
+priv fn Scene.phantom(mut v: Scene, g: maul.Game, me: u64, home: bool, time: f32, dt: f32) {
+    let on: bool = home && v.ghost < maul.TOWER_KINDS && v.ghost_cell.to_u64() < maul.CELLS
+    if home && v.ghost < maul.TOWER_KINDS {
+        v.trail(g.boards[me], if v.ghost_why == 0 && on { v.ghost_cell.to_u64() } else { maul.CELLS }, time)
+    }
+    if !on {
+        v.gup = spring.at(0.0)
+        return
+    }
+    let x: f32 = maul.cell_x(v.ghost_cell)
+    let z: f32 = maul.cell_z(v.ghost_cell)
+    if v.gup.to < 0.5 {
+        v.gx = spring.at(x)
+        v.gz = spring.at(z)
+        v.gup = spring.Spring { x: 0.3, to: 1.0 }
+    }
+    if v.gx.to != x || v.gz.to != z { if v.ghost_why != 0 { v.no.v = 9.0 } }
+    v.gx.to = x
+    v.gz.to = z
+    v.gx.pull(spring.QUICK, dt)
+    v.gz.pull(spring.QUICK, dt)
+    v.gup.pull(spring.SNAP, dt)
+    v.no.pull(spring.SWAY, dt)
+    let m = REST
+    m.high = 0.16 + 0.03 * (time * 4.0).sin()
+    m.squash = spring.at(v.gup.x)
+    m.lean_x = spring.at(std.f32.clamp(-(v.gx.v * 0.035), -0.4, 0.4) + v.no.x * 0.25)
+    m.lean_z = spring.at(std.f32.clamp(-(v.gz.v * 0.035), -0.4, 0.4))
+    let ox: f32 = me.to_f32() * APART
+    v.tower(v.ghost, 1, v.ghost_cell, ox + v.gx.x, v.gz.x, m, if v.ghost_why == 0 { -1.0 } else { -2.0 }, false)
+    v.light.add(v.gx.x, v.gz.x, 1.5, if v.ghost_why == 0 { (0.35, 0.6, 1.0) } else { (1.0, 0.04, 0.03) }, 0.55)
+}
+
+/// Snow on the wind, sparks off the braziers, ash off the gate. Each is only a formula of time.
+priv fn Scene.air(mut v: Scene, time: f32) {
     let cx: f32 = v.cam.tx - 5.5
-    for i: u32 in 0..230 {
+    for i: u32 in 0..210 {
         let a: f32 = mesh.hash(i * 3 + 1)
         let fall: f32 = 0.5 + mesh.hash(i * 3 + 2) * 0.6
         let y: f32 = 6.0 * (1.0 - (mesh.hash(i * 5) + time * fall * 0.16).fract())
         let x: f32 = -3.0 + 17.0 * (a + time * 0.021 * fall + (time * 0.5 + a * 40.0).sin() * 0.012).fract()
         let z: f32 = -2.0 + 23.0 * (mesh.hash(i * 7 + 3) + time * 0.012).fract()
-        let f: f32 = std.f32.min(y * 1.5, 1.0) * std.f32.min((6.0 - y) * 1.5, 1.0) * 0.5
-        v.mark((cx + x, y, z), (cx + x, y, z), 0.028 + a * 0.02, 0.0, (f * 0.8, f * 0.86, f), 1.0)
+        let f: f32 = std.f32.min(y * 1.5, 1.0) * std.f32.min((6.0 - y) * 1.5, 1.0) * 0.26
+        v.mark((cx + x, y, z), (cx + x, y, z), 0.024 + a * 0.018, 0.0, (f * 0.72, f * 0.82, f), 1.0)
     }
-    // Group instances by model with a counting sort.
-    let n: u64 = v.ids.len()
-    let fits: u64 = std.num.min(n, inst.len() / 12)
+    let ox: f32 = v.side.x.round() * APART
+    for i: u32 in 0..110 {
+        let j: u32 = i % 11
+        let u: f32 = (mesh.hash(i * 11 + 5) + time * (0.55 + mesh.hash(i) * 0.5)).fract()
+        let s: f32 = (time * 3.0 + i.to_f32()).sin()
+        // Ten braziers burn; the eleventh share drifts out of the gate.
+        let p: (f32, f32, f32) = if j == 10 { (4.6 + mesh.hash(i * 3) * 1.8, 0.3 + u * 2.6, -0.8 + u * 0.8) } else { (if j % 2 == 0 { -0.45 } else { 11.45 }, 1.12 + u * (0.75 + mesh.hash(i * 7) * 0.9), 0.3 + (j / 2).to_f32() * 4.1) }
+        let w: f32 = (mesh.hash(i * 13) - 0.5) * 0.3 * (1.0 - u * 0.4)
+        let k: f32 = (1.0 - u) * (1.0 - u)
+        let flame: bool = j < 10 && i % 3 != 0
+        let size: f32 = if flame { 0.13 * k + 0.02 } else { 0.017 }
+        let hot: (f32, f32, f32) = if j == 10 { (0.9 * k, 0.05 * k, 0.05 * k) } else if flame { (0.95 * k, (0.12 + 0.3 * k) * k, 0.05 * k * k) } else { (1.6 * k, 0.5 * k, 0.08 * k) }
+        v.mark((ox + p.0 + w + s * 0.05 * u, p.1, p.2 + w * 0.6), (ox + p.0 + w, p.1 - 0.1, p.2 + w * 0.6), size, 0.0, hot, 1.0)
+    }
+}
+
+/// Group instances by model with a counting sort.
+pub fn Scene.sort(v: Scene, fine: u32, mut inst: [f32], mut runs: [u32]) {
+    let fits: u64 = std.num.min(v.ids.len(), inst.len() / STRIDE)
+    let _ = fine
     for i in 0..runs.len() { runs[i] = 0 }
     for i in 0..fits { runs[v.ids[i].to_u64() * 2 + 1] += 1 }
     let at: u32 = 0
-    for m in 0..models.COUNT {
+    for m in 0..atlas.COUNT {
         runs[m * 2] = at
         at += runs[m * 2 + 1]
         runs[m * 2 + 1] = 0
     }
     for i in 0..fits {
         let m: u64 = v.ids[i].to_u64()
-        let to: u64 = (runs[m * 2] + runs[m * 2 + 1]).to_u64() * 12
-        for k: u64 in 0..12 { inst[to + k] = v.inst[i * 12 + k] }
+        let to: u64 = (runs[m * 2] + runs[m * 2 + 1]).to_u64() * STRIDE
+        for k: u64 in 0..STRIDE { inst[to + k] = v.inst[i * STRIDE + k] }
         runs[m * 2 + 1] += 1
     }
-    let k: u64 = std.num.min(v.marks.len(), marks.len())
-    for i in 0..k { marks[i] = v.marks[i] }
-    (k / 12).to_u32()
+}
+
+/// One creature or tower, posed for its picture.
+pub fn Scene.sitter(mut v: Scene, kind: u32, level: u32) {
+    if kind >= 100 {
+        let c: u32 = kind - 100
+        let mid: f32 = [0.12f32, 0.62, 0.1, 0.12, 0.3, 0.2, 0.2, 0.3, 0.12][c.to_u64()]
+        v.put(atlas.NEAR + c.to_u64(), Put { x: 0.0, y: if c == maul.BAT { 0.45 } else { 0.0 }, z: 0.0, yaw: 0.62, row: (c.to_u64() * rig.ROWS).to_f32() + mid * rig.WALK.to_f32(), r: 0.9, g: 0.3, b: 0.14 })
+        return
+    }
+    v.tower(kind, level, 0, 0.0, 0.0, Body { aim: spring.at(0.5), ..REST }, 0.0, true)
 }
 
 test "picking a cell undoes drawing it" {
     let v = Scene.new()
-    v.fit(390.0, 760.0, 70.0, 170.0)
+    v.window(390.0, 760.0, 70.0, 170.0)
     for c: u32 in 0..187 {
         let p = v.cam.project(maul.cell_x(c), 0.0, maul.cell_z(c))
         assert v.pick(p.0, p.1) == c.to_i32()
@@ -392,16 +788,51 @@ test "picking a cell undoes drawing it" {
     }
 }
 
+test "the ground stays under the finger, and comes home when let go" {
+    let v = Scene.new()
+    v.window(390.0, 760.0, 70.0, 170.0)
+    v.drag(0.0, 0.1, 0.0, 0.1, 2.0, 0.016)
+    let .Some(a) = v.ground(0.2, 0.1) else { return }
+    v.drag(0.2, 0.1, 0.05, -0.05, 1.0, 0.016)
+    let .Some(b) = v.ground(0.05, -0.05) else { return }
+    assert (a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02
+    for _ in 0..60 { v.drag(0.0, 0.0, 0.3, 0.2, 1.0, 0.016) }
+    let edge = limits(2.0)
+    assert v.pan_x.x < -edge.0
+    v.release()
+    for _ in 0..120 {
+        v.pan_x.pull(spring.GLIDE, 0.016)
+        v.pan_z.pull(spring.GLIDE, 0.016)
+    }
+    assert v.pan_x.x >= -(edge.0) - 0.01
+}
+
 test "a frame holds every living thing once" {
     let g = maul.Game.new(maul.BATH, 4, 2)
     let _ = g.command(9, 8, 0)
     for _ in 0..120 { g.step() }
     let v = Scene.new()
-    let inst: Vec<f32> = Vec.filled<f32>(12 * 9000, 0.0)
-    let runs: Vec<u32> = Vec.filled<u32>(models.COUNT * 2, 0)
+    let inst: Vec<f32> = Vec.filled<f32>(STRIDE * 9000, 0.0)
+    let runs: Vec<u32> = Vec.filled<u32>(atlas.COUNT * 2, 0)
     let marks: Vec<f32> = Vec.filled<f32>(12 * 6000, 0.0)
-    let _ = v.compose(g, 1.0, mut inst, mut runs, mut marks)
+    let _ = v.compose(mut g, 0, 1.0, 0.016, 2, mut inst, mut runs, mut marks)
     let creeps: u32 = 0
-    for k in 0..models.PLINTH { creeps += runs[k * 2 + 1] + runs[(models.LITE + k) * 2 + 1] }
-    assert creeps == g.boards[0].live && creeps > 100
+    for k in 0..atlas.PLINTH { creeps += runs[k * 2 + 1] }
+    assert creeps == g.boards[0].live + g.fx.corpses.len().to_u32() && creeps > 100
+}
+
+test "a new tower drops, lands and settles" {
+    let g = maul.Game.new(maul.MAUL, 4, 2)
+    let _ = g.command(6, 0, 0)
+    assert g.command(1, 0, 60) == 0
+    let v = Scene.new()
+    v.body_side = 0
+    v.settle(g.boards[0], mut g.fx, 0.016)
+    assert v.bodies[60].high > 1.0
+    let low: f32 = 1.0
+    for _ in 0..120 {
+        v.settle(g.boards[0], mut g.fx, 0.016)
+        low = std.f32.min(low, v.bodies[60].squash.x)
+    }
+    assert low < 0.8 && v.bodies[60].high == 0.0 && (v.bodies[60].squash.x - 1.0).abs() < 0.01
 }

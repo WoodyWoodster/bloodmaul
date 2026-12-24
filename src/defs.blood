@@ -215,7 +215,7 @@ pub const TOWER_TEXT: [str; 24] = [
     "Chips away and chills.",
     "Chills everything near the hit to a crawl.",
     "Freezes everything around it, then holds it slow.",
-    "Wall. Creeps beside it smoulder.",
+    "Wall. Creeps beside it smolder.",
     "Short reach, but it never stops spitting fire.",
     "Splashes fire that keeps burning.",
     "Its beam climbs to five times the damage on one target.",

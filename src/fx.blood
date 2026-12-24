@@ -30,10 +30,30 @@ pub struct Beam {
 @derive(Copy)
 pub struct Cue { id: u32, x: f32, gain: f32, side: u32 }
 
+/// A creature after the end: which way it falls, and what killed it.
+@derive(Copy)
+pub struct Corpse {
+    kind: u32
+    clip: u32
+    side: u32
+    x: f32, y: f32, z: f32
+    yaw: f32
+    scale: f32
+    elem: u32
+    t: f32
+    burnt: f32
+    cold: f32
+}
+/// How long the fall plays, then how long the body lies, then how long the snow takes it.
+pub const FALLING: f32 = 0.97
+pub const LYING: f32 = 1.3
+pub const SINKING: f32 = 0.9
+
 pub struct Fx {
     rng: std.rand.Rng
     bits: Vec<Bit>
     beams: Vec<Beam>
+    corpses: Vec<Corpse>
     cues: Vec<Cue>
     stain: Vec<Vec<u8>>
     row: u64
@@ -44,7 +64,7 @@ pub struct Fx {
 pub fn Fx.new(sides: u64) -> Fx {
     let stain: Vec<Vec<u8>> = []
     for _ in 0..sides { stain.push(Vec.filled<u8>(SX * SZ * 2, 0)) }
-    Fx { rng: std.rand.seeded(5), bits: [], beams: [], cues: [], stain: move stain, row: 0, shake: 0.0, quiet: false }
+    Fx { rng: std.rand.seeded(5), bits: [], beams: [], corpses: [], cues: [], stain: move stain, row: 0, shake: 0.0, quiet: false }
 }
 
 pub fn Fx.cue(mut fx: Fx, id: u32, x: f32, gain: f32, side: u32) {
@@ -55,6 +75,17 @@ pub fn Fx.cue(mut fx: Fx, id: u32, x: f32, gain: f32, side: u32) {
 pub fn Fx.beam(mut fx: Fx, move m: Beam) {
     if fx.quiet || fx.beams.len() > 500 { return }
     fx.beams.push(m)
+}
+
+pub fn Fx.lay(mut fx: Fx, move c: Corpse) {
+    if fx.quiet { return }
+    // In a massacre the oldest bodies make room.
+    if fx.corpses.len() >= 170 {
+        let old: u64 = (fx.row * 7) % 170
+        fx.corpses[old] = c
+        return
+    }
+    fx.corpses.push(c)
 }
 
 /// A soft, ragged splash on the stain map. `ch` 0 is blood and 1 is trodden snow.
@@ -172,6 +203,20 @@ pub fn Fx.step(mut fx: Fx, dt: f32) {
         } else {
             fx.beams[k] = m
             k += 1
+        }
+    }
+    let b: u64 = 0
+    while b < fx.corpses.len() {
+        let c = fx.corpses[b]
+        c.t += dt
+        if c.y > 0.0 { c.y = std.f32.max(c.y - dt * (0.6 + c.t * 9.0), 0.0) }
+        if c.t > FALLING + LYING + SINKING {
+            let last: u64 = fx.corpses.len() - 1
+            fx.corpses[b] = fx.corpses[last]
+            fx.corpses.truncate(last)
+        } else {
+            fx.corpses[b] = c
+            b += 1
         }
     }
     // Fresh snow settles one row at a time: tracks fill in, old blood dulls but never quite goes.

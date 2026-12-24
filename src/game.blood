@@ -50,7 +50,7 @@ pub fn Game.new(mode: u32, seed: u64, hard: u32) -> Game {
     g
 }
 
-/// Bloodbath starts with a finished, fully levelled maze and no way to lose.
+/// Bloodbath starts with a finished, fully leveled maze and no way to lose.
 priv fn Game.arm_bath(mut g: Game) {
     let m = Brain.new(g.seed, 0, 0.0)
     g.fx.quiet = true

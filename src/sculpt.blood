@@ -1,0 +1,753 @@
+/// Digital clay. A model is a list of soft shapes that melt into each other; this file turns the
+/// list into a mesh. Because the surface is a formula, every vertex can ask it for an exact
+/// normal, for how buried it is (baked shade) and for which bones it hangs from.
+namespace sculpt
+
+pub const STONE: u32 = 0
+pub const BONE: u32 = 1
+pub const FLESH: u32 = 2
+pub const IRON: u32 = 3
+pub const WOOD: u32 = 4
+pub const HIDE: u32 = 5
+pub const ICE: u32 = 6
+pub const GORE: u32 = 7
+pub const BRASS: u32 = 8
+pub const GLASS: u32 = 9
+
+// Bones from 200 up are motions the graphics card works out by itself.
+pub const SPIN: u32 = 201
+pub const HOVER: u32 = 202
+pub const FLICKER: u32 = 203
+pub const PULSE: u32 = 204
+pub const SWIRL: u32 = 205
+pub const SPIN_BACK: u32 = 206
+pub const SPIN_FAST: u32 = 207
+
+const LIMB: u32 = 0
+const BALL: u32 = 1
+const BOX: u32 = 2
+const RING: u32 = 3
+const POST: u32 = 4
+const WEB: u32 = 5
+const GEM: u32 = 6
+const CAP: u32 = 7
+
+@derive(Copy)
+pub struct Part {
+    kind: u32
+    cut: bool
+    a: mesh.V3
+    b: mesh.V3
+    c: mesh.V3
+    r0: f32
+    r1: f32
+    k: f32
+    rough: f32
+    mat: u32
+    r: f32, g: f32, bl: f32
+    glow: f32
+    bone: u32
+    reach: f32
+    mid: mesh.V3
+}
+
+pub struct Clay {
+    parts: Vec<Part>
+    // What the next shape will be made of.
+    mat: u32
+    r: f32, g: f32, bl: f32
+    glow: f32
+    k: f32
+    rough: f32
+    bone: u32
+    cut: bool
+}
+
+pub fn Clay.new() -> Clay {
+    Clay { parts: [], mat: STONE, r: 0.5, g: 0.5, bl: 0.5, glow: 0.0, k: 0.03, rough: 0.0, bone: 0, cut: false }
+}
+
+/// Choose a material and color, with no light of its own.
+pub fn Clay.of(mut c: Clay, mat: u32, r: f32, g: f32, b: f32) {
+    c.mat = mat
+    c.r = r
+    c.g = g
+    c.bl = b
+    c.glow = 0.0
+}
+/// Make the current color shine. Below zero it shines in the instance's own tint.
+pub fn Clay.lit(mut c: Clay, glow: f32) { c.glow = glow }
+/// How softly shapes melt together, and how rough their skin is.
+pub fn Clay.soft(mut c: Clay, k: f32, rough: f32) {
+    c.k = k
+    c.rough = rough
+}
+pub fn Clay.on(mut c: Clay, bone: u32) { c.bone = bone }
+
+priv fn Clay.push(mut c: Clay, kind: u32, a: mesh.V3, b: mesh.V3, w: mesh.V3, r0: f32, r1: f32, mid: mesh.V3, reach: f32) {
+    c.parts.push(Part {
+        kind, cut: c.cut, a, b, c: w, r0, r1, k: c.k, rough: c.rough, mat: c.mat, r: c.r, g: c.g, bl: c.bl
+        glow: c.glow, bone: c.bone, mid, reach: reach + c.rough
+    })
+    c.cut = false
+}
+
+/// A limb with a thickness at each end.
+pub fn Clay.limb(mut c: Clay, a: mesh.V3, b: mesh.V3, r0: f32, r1: f32) {
+    let l: f32 = len(mesh.sub(b, a)) * 0.5
+    c.push(LIMB, a, b, a, r0, r1, mesh.mix(a, b, 0.5), l + std.f32.max(r0, r1))
+}
+pub fn Clay.ball(mut c: Clay, a: mesh.V3, x: f32, y: f32, z: f32) {
+    c.push(BALL, a, mesh.v(x, y, z), a, 0.0, 0.0, a, std.f32.max(x, std.f32.max(y, z)))
+}
+/// A block with worn edges: half sizes, wear, and a turn about the upright.
+pub fn Clay.box(mut c: Clay, a: mesh.V3, x: f32, y: f32, z: f32, wear: f32, turn: f32) {
+    c.push(BOX, a, mesh.v(x, y, z), a, wear, turn, a, (x * x + y * y + z * z).sqrt())
+}
+/// A hoop round `axis`.
+pub fn Clay.ring(mut c: Clay, a: mesh.V3, axis: mesh.V3, r: f32, thick: f32) { c.push(RING, a, mesh.unit(axis), a, r, thick, a, r + thick) }
+/// A flat-ended post.
+pub fn Clay.post(mut c: Clay, a: mesh.V3, b: mesh.V3, r0: f32, r1: f32) {
+    let l: f32 = len(mesh.sub(b, a)) * 0.5
+    let r: f32 = std.f32.max(r0, r1)
+    c.push(POST, a, b, a, r0, r1, mesh.mix(a, b, 0.5), (l * l + r * r).sqrt())
+}
+/// A thin skin stretched between three points.
+pub fn Clay.web(mut c: Clay, a: mesh.V3, b: mesh.V3, w: mesh.V3, thick: f32) {
+    let m = mesh.mul(mesh.add(a, mesh.add(b, w)), 0.33333)
+    c.push(WEB, a, b, w, thick, 0.0, m, std.f32.max(len(mesh.sub(a, m)), std.f32.max(len(mesh.sub(b, m)), len(mesh.sub(w, m)))) + thick)
+}
+/// A six-sided crystal from its foot to its point.
+pub fn Clay.gem(mut c: Clay, a: mesh.V3, b: mesh.V3, r: f32) {
+    let l: f32 = len(mesh.sub(b, a)) * 0.5
+    c.push(GEM, a, b, a, r, 0.0, mesh.mix(a, b, 0.5), l + r)
+}
+/// A hollow plate: a ball with a slightly larger one scooped out of it from `under`. Unlike a
+/// carving, it leaves whatever it covers whole.
+pub fn Clay.cap(mut c: Clay, a: mesh.V3, x: f32, y: f32, z: f32, under: mesh.V3, wide: f32) {
+    c.push(CAP, a, mesh.v(x, y, z), mesh.add(a, under), wide, 0.0, a, std.f32.max(x, std.f32.max(y, z)))
+}
+/// The next shape is carved away instead of added.
+pub fn Clay.carve(mut c: Clay) { c.cut = true }
+
+/// A bent, tapering run through points: horns, tails, claws.
+pub fn Clay.horn(mut c: Clay, pts: [mesh.V3], r0: f32, r1: f32) {
+    let n: u64 = pts.len() - 1
+    for i: u64 in 0..n {
+        c.limb(pts[i], pts[i + 1], std.f32.lerp(r0, r1, i.to_f32() / n.to_f32()), std.f32.lerp(r0, r1, (i + 1).to_f32() / n.to_f32()))
+    }
+}
+
+@inline
+pub fn len(a: mesh.V3) -> f32 { mesh.dot(a, a).sqrt() }
+
+@inline
+priv fn clamp01(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+
+/// Distance from `p` to one shape.
+priv fn Part.dist(q: Part, p: mesh.V3) -> f32 {
+    match q.kind {
+        0 => {
+            let ab = mesh.sub(q.b, q.a)
+            let ap = mesh.sub(p, q.a)
+            let t: f32 = clamp01(mesh.dot(ap, ab) / (mesh.dot(ab, ab) + 0.0000001))
+            len(mesh.sub(ap, mesh.mul(ab, t))) - (q.r0 + (q.r1 - q.r0) * t)
+        }
+        1 => egg(mesh.sub(p, q.a), q.b),
+        2 => {
+            let d = mesh.sub(p, q.a)
+            let co: f32 = q.r1.cos()
+            let si: f32 = q.r1.sin()
+            box_dist((d.x * co - d.z * si).abs() - q.b.x + q.r0, d.y.abs() - q.b.y + q.r0, (d.x * si + d.z * co).abs() - q.b.z + q.r0) - q.r0
+        }
+        3 => {
+            let d = mesh.sub(p, q.a)
+            let h: f32 = mesh.dot(d, q.b)
+            let flat: f32 = len(mesh.sub(d, mesh.mul(q.b, h))) - q.r0
+            (flat * flat + h * h).sqrt() - q.r1
+        }
+        4 => {
+            let ab = mesh.sub(q.b, q.a)
+            let l: f32 = len(ab)
+            let ax = mesh.mul(ab, 1.0 / (l + 0.0000001))
+            let ap = mesh.sub(p, q.a)
+            let h: f32 = mesh.dot(ap, ax)
+            let t: f32 = clamp01(h / (l + 0.0000001))
+            let wear: f32 = std.f32.min(0.012, std.f32.min(q.r0, q.r1) * 0.4)
+            let x: f32 = len(mesh.sub(ap, mesh.mul(ax, h))) - (q.r0 + (q.r1 - q.r0) * t) + wear
+            let y: f32 = (h - l * 0.5).abs() - l * 0.5 + wear
+            box_dist(x, y, -1.0) - wear
+        }
+        5 => web_dist(p, q.a, q.b, q.c) - q.r0,
+        7 => std.f32.max(egg(mesh.sub(p, q.a), q.b), -egg(mesh.sub(p, q.c), mesh.mul(q.b, q.r0))),
+        _ => {
+            let ab = mesh.sub(q.b, q.a)
+            let l: f32 = len(ab)
+            let ax = mesh.mul(ab, 1.0 / (l + 0.0000001))
+            let u = mesh.unit(mesh.cross(ax, if ax.x.abs() < 0.8 { mesh.v(1.0, 0.0, 0.0) } else { mesh.v(0.0, 0.0, 1.0) }))
+            let w = mesh.cross(ax, u)
+            let ap = mesh.sub(p, q.a)
+            let h: f32 = mesh.dot(ap, ax) / (l + 0.0000001)
+            let x: f32 = mesh.dot(ap, u)
+            let y: f32 = mesh.dot(ap, w)
+            let hex: f32 = std.f32.max(x.abs(), std.f32.max((x * 0.5 + y * 0.866).abs(), (x * 0.5 - y * 0.866).abs()))
+            let fat: f32 = if h < 0.3 { 0.62 + h * 1.267 } else if h < 0.74 { 1.0 - (h - 0.3) * 0.45 } else { std.f32.max((1.0 - h) * 3.085, 0.0) }
+            let side: f32 = (hex - q.r0 * fat) * 0.8
+            if h < 0.0 { std.f32.max(side, -h * l) } else if h > 1.0 { std.f32.max(hex, (h - 1.0) * l) } else { side }
+        }
+    }
+}
+
+priv fn egg(d: mesh.V3, r: mesh.V3) -> f32 {
+    let u = mesh.v(d.x / r.x, d.y / r.y, d.z / r.z)
+    let w = mesh.v(u.x / r.x, u.y / r.y, u.z / r.z)
+    let k0: f32 = len(u)
+    let k1: f32 = len(w)
+    if k1 < 0.0001 { return -std.f32.min(r.x, std.f32.min(r.y, r.z)) }
+    k0 * (k0 - 1.0) / k1
+}
+
+@inline
+priv fn box_dist(x: f32, y: f32, z: f32) -> f32 {
+    let i: f32 = std.f32.min(std.f32.max(x, std.f32.max(y, z)), 0.0)
+    let a: f32 = std.f32.max(x, 0.0)
+    let b: f32 = std.f32.max(y, 0.0)
+    let c: f32 = std.f32.max(z, 0.0)
+    (a * a + b * b + c * c).sqrt() + i
+}
+
+priv fn edge(p: mesh.V3, a: mesh.V3, b: mesh.V3) -> f32 {
+    let ab = mesh.sub(b, a)
+    let ap = mesh.sub(p, a)
+    len(mesh.sub(ap, mesh.mul(ab, clamp01(mesh.dot(ap, ab) / (mesh.dot(ab, ab) + 0.0000001)))))
+}
+
+priv fn web_dist(p: mesh.V3, a: mesh.V3, b: mesh.V3, c: mesh.V3) -> f32 {
+    let n = mesh.cross(mesh.sub(b, a), mesh.sub(c, a))
+    let i: f32 = mesh.dot(mesh.cross(mesh.sub(b, a), n), mesh.sub(p, a))
+    let j: f32 = mesh.dot(mesh.cross(mesh.sub(c, b), n), mesh.sub(p, b))
+    let k: f32 = mesh.dot(mesh.cross(mesh.sub(a, c), n), mesh.sub(p, c))
+    if i <= 0.0 && j <= 0.0 && k <= 0.0 { return (mesh.dot(mesh.sub(p, a), n)).abs() / (len(n) + 0.0000001) }
+    std.f32.min(edge(p, a, b), std.f32.min(edge(p, b, c), edge(p, c, a)))
+}
+
+@overflow(wrap)
+priv fn grid_hash(x: i32, y: i32, z: i32) -> f32 {
+    let h: u32 = x.to_u32() * 374761393 + y.to_u32() * 668265263 + z.to_u32() * 2147483647 + 1274126177
+    h = (h ^ (h >> 13)) * 1274126177
+    ((h ^ (h >> 16)) & 65535).to_f32() / 32767.5 - 1.0
+}
+
+/// Smooth noise from -1 to 1.
+pub fn noise(p: mesh.V3) -> f32 {
+    let x: f32 = p.x.floor()
+    let y: f32 = p.y.floor()
+    let z: f32 = p.z.floor()
+    let u: f32 = fade(p.x - x)
+    let v: f32 = fade(p.y - y)
+    let w: f32 = fade(p.z - z)
+    let i: i32 = x.to_i32()
+    let j: i32 = y.to_i32()
+    let k: i32 = z.to_i32()
+    let a: f32 = std.f32.lerp(std.f32.lerp(grid_hash(i, j, k), grid_hash(i + 1, j, k), u), std.f32.lerp(grid_hash(i, j + 1, k), grid_hash(i + 1, j + 1, k), u), v)
+    let b: f32 = std.f32.lerp(std.f32.lerp(grid_hash(i, j, k + 1), grid_hash(i + 1, j, k + 1), u), std.f32.lerp(grid_hash(i, j + 1, k + 1), grid_hash(i + 1, j + 1, k + 1), u), v)
+    std.f32.lerp(a, b, w)
+}
+@inline
+priv fn fade(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// Distance to the whole model, looking only at the shapes in `near`.
+priv fn Clay.dist(c: Clay, near: [u32], p: mesh.V3) -> f32 {
+    let d: f32 = 1000.0
+    let rough: f32 = 0.0
+    for i in near {
+        let e: f32 = c.parts[i.to_u64()].dist(p)
+        let k: f32 = c.parts[i.to_u64()].k
+        if c.parts[i.to_u64()].cut {
+            let h: f32 = std.f32.max(k - (d + e).abs(), 0.0) / k
+            d = std.f32.max(d, -e) + h * h * k * 0.25
+        } else {
+            if e < d { rough = c.parts[i.to_u64()].rough }
+            let h: f32 = std.f32.max(k - (d - e).abs(), 0.0) / k
+            d = std.f32.min(d, e) - h * h * k * 0.25
+        }
+    }
+    if rough > 0.0 && d.abs() < rough * 3.0 {
+        d += rough * (0.65 * noise(mesh.mul(p, 17.0)) + 0.35 * noise(mesh.mul(p, 39.0)))
+    }
+    d
+}
+
+/// A finished mesh: six words a vertex (position, normal and shade, color and glow, material and
+/// bones) and three indices a triangle.
+pub struct Skin { verts: Vec<u32>, index: Vec<u32> }
+
+pub fn Skin.new() -> Skin { Skin { verts: [], index: [] } }
+pub fn Skin.count(s: Skin) -> u64 { s.verts.len() / 6 }
+
+priv fn byte(x: f32) -> u32 { std.f32.clamp(x * 255.0 + 0.5, 0.0, 255.0).to_u32() }
+priv fn sbyte(x: f32) -> u32 { std.f32.clamp(x * 127.0, -127.0, 127.0).round().to_i32().to_u32() & 255 }
+
+pub fn Skin.vertex(mut s: Skin, p: mesh.V3, n: mesh.V3, shade: f32, rgb: (f32, f32, f32), glow: f32, mat: u32, b0: u32, b1: u32, w: f32) {
+    s.verts.push(p.x.to_bits())
+    s.verts.push(p.y.to_bits())
+    s.verts.push(p.z.to_bits())
+    s.verts.push(sbyte(n.x) | (sbyte(n.y) << 8) | (sbyte(n.z) << 16) | (byte(shade * 0.498) << 24))
+    // Color is kept as its square root, which spends the bits where dark colors need them.
+    let g: u32 = if glow < 0.0 { 255 } else { std.num.min(byte(glow / 4.0), 254) }
+    s.verts.push(byte(rgb.0.sqrt()) | (byte(rgb.1.sqrt()) << 8) | (byte(rgb.2.sqrt()) << 16) | (g << 24))
+    s.verts.push(mat | (b0 << 8) | (b1 << 16) | (byte(w) << 24))
+}
+
+const CELLS: u64 = 5
+
+/// Is this shape too thin or too sharp for the grid? Then it is cut by hand instead.
+priv fn Part.fine(q: Part, h: f32) -> bool {
+    if q.cut { return false }
+    match q.kind {
+        6 => true,
+        3 => q.r1 < h * 1.05,
+        0 => std.f32.max(q.r0, q.r1) < h * 1.0,
+        1 => std.f32.max(q.b.x, std.f32.max(q.b.y, q.b.z)) < h * 1.25,
+        5 => q.r0 < h * 0.7,
+        _ => false,
+    }
+}
+
+/// Turn the clay into a mesh with cells of size `h`: the bulk of it on a grid, and crystals,
+/// thin rings and spikes one by one, so they stay sharp however coarse the grid is.
+pub fn Clay.bake(c: Clay, h: f32, mut out: Skin) {
+    let body = Clay.new()
+    let all: Vec<u32> = []
+    for q in c.parts {
+        if !q.fine(h) {
+            all.push(body.parts.len().to_u32())
+            body.parts.push(q)
+        }
+    }
+    let solid: bool = false
+    for q in body.parts { if !q.cut { solid = true } }
+    if solid { body.cast(h, mut out) }
+    for q in c.parts {
+        if !q.fine(h) { continue }
+        match q.kind {
+            6 => body.crystal(q, all, mut out),
+            3 => body.hoop(q, all, h, mut out),
+            1 => body.bead(q, all, mut out),
+            5 => body.skin(q, all, mut out),
+            _ => if std.f32.max(q.r0, q.r1) > h * 0.24 { body.spike(q, all, h, mut out) },
+        }
+    }
+}
+
+/// The same model without its smallest details, for a crowd seen from far off.
+pub fn Clay.plain(c: Clay, least: f32) -> Clay {
+    let out = Clay.new()
+    for q in c.parts {
+        let r: f32 = match q.kind {
+            0 => std.f32.max(q.r0, q.r1),
+            1 => std.f32.max(q.b.x, std.f32.max(q.b.y, q.b.z)),
+            3 => q.r1 * 1.4,
+            _ => 1.0,
+        }
+        if q.cut || r >= least { out.parts.push(q) }
+    }
+    out
+}
+
+priv fn Clay.dab(c: Clay, q: Part, near: Vec<u32>, p: mesh.V3, n: mesh.V3, mut out: Skin) {
+    let shade: f32 = if near.len() == 0 { 1.0 } else { c.shade(near.view_of()[0..near.len()], p, n) }
+    out.vertex(p, n, shade, (q.r, q.g, q.bl), q.glow, q.mat, q.bone, q.bone, 0.0)
+}
+
+/// A crystal: six flat faces, each on its own corners so the edges stay hard.
+priv fn Clay.crystal(c: Clay, q: Part, near: Vec<u32>, mut out: Skin) {
+    let ax = mesh.sub(q.b, q.a)
+    let l: f32 = len(ax)
+    let y = mesh.mul(ax, 1.0 / (l + 0.0000001))
+    let u = mesh.unit(mesh.cross(y, if y.x.abs() < 0.8 { mesh.v(1.0, 0.0, 0.0) } else { mesh.v(0.0, 0.0, 1.0) }))
+    let w = mesh.cross(u, y)
+    let salt: u32 = ((q.a.x + q.b.z * 3.0 + q.b.y * 7.0).abs() * 1000.0).to_u32()
+    let ring: Vec<mesh.V3> = []
+    for k: u32 in 0..3 {
+        for i: u32 in 0..6 {
+            // No crystal is quite regular.
+            let j: f32 = mesh.hash(salt + i * 7) - 0.5
+            let a: f32 = (i.to_f32() + j * 0.45) * 1.0472
+            let fat: f32 = [0.66f32, 1.0, 0.86][k.to_u64()] * (1.0 + j * 0.16)
+            let high: f32 = [0.0f32, 0.32, 0.74][k.to_u64()] + (if k == 2 { (mesh.hash(salt + i * 13 + 5) - 0.5) * 0.16 } else { 0.0 })
+            ring.push(mesh.add(mesh.add(q.a, mesh.mul(ax, high)), mesh.add(mesh.mul(u, a.cos() * q.r0 * fat), mesh.mul(w, a.sin() * q.r0 * fat))))
+        }
+    }
+    let tip = mesh.add(q.b, mesh.mul(u, (mesh.hash(salt) - 0.5) * q.r0 * 0.5))
+    for i: u64 in 0..6 {
+        let j: u64 = (i + 1) % 6
+        for k: u64 in 0..2 { c.facet(q, near, [ring[k * 6 + i], ring[k * 6 + j], ring[k * 6 + 6 + j], ring[k * 6 + 6 + i]], 4, mut out) }
+        c.facet(q, near, [ring[12 + i], ring[12 + j], tip, tip], 3, mut out)
+    }
+}
+priv fn Clay.facet(c: Clay, q: Part, near: Vec<u32>, f: [mesh.V3; 4], n: u32, mut out: Skin) {
+    let up = mesh.unit(mesh.cross(mesh.sub(f[1], f[0]), mesh.sub(f[2], f[0])))
+    let o: u32 = out.count().to_u32()
+    let mid = mesh.mix(q.a, q.b, 0.4)
+    let flip: bool = mesh.dot(up, mesh.sub(f[0], mid)) < 0.0
+    let out_way = if flip { mesh.mul(up, -1.0) } else { up }
+    for i: u64 in 0..n.to_u64() { c.dab(q, near, f[i], out_way, mut out) }
+    let t = if flip { [0u32, 2, 1, 0, 3, 2] } else { [0u32, 1, 2, 0, 2, 3] }
+    for i: u64 in 0..(if n == 4 { 6 } else { 3 }) { out.index.push(o + t[i]) }
+}
+
+priv fn Clay.hoop(c: Clay, q: Part, near: Vec<u32>, h: f32, mut out: Skin) {
+    let u = mesh.unit(mesh.cross(q.b, if q.b.x.abs() < 0.8 { mesh.v(1.0, 0.0, 0.0) } else { mesh.v(0.0, 0.0, 1.0) }))
+    let w = mesh.cross(q.b, u)
+    let n: u32 = std.num.clamp((q.r0 * 6.3 / (h * 1.8)).to_u32(), 9, 26)
+    let o: u32 = out.count().to_u32()
+    for i: u32 in 0..n {
+        let a: f32 = i.to_f32() / n.to_f32() * 6.283185
+        let d = mesh.add(mesh.mul(u, a.cos()), mesh.mul(w, a.sin()))
+        for j: u32 in 0..5 {
+            let b: f32 = j.to_f32() * 1.256637
+            let m = mesh.add(mesh.mul(d, b.cos()), mesh.mul(q.b, b.sin()))
+            c.dab(q, near, mesh.add(mesh.add(q.a, mesh.mul(d, q.r0)), mesh.mul(m, q.r1)), m, mut out)
+        }
+    }
+    for i: u32 in 0..n {
+        for j: u32 in 0..5 {
+            let a: u32 = o + i * 5 + j
+            let b: u32 = o + i * 5 + (j + 1) % 5
+            let d: u32 = o + (i + 1) % n * 5 + j
+            let e: u32 = o + (i + 1) % n * 5 + (j + 1) % 5
+            for k in [a, e, b, a, d, e] { out.index.push(k) }
+        }
+    }
+}
+
+/// A small ball: eyes, rivets, knuckles.
+priv fn Clay.bead(c: Clay, q: Part, near: Vec<u32>, mut out: Skin) {
+    let o: u32 = out.count().to_u32()
+    for k: u32 in 0..4 {
+        let a: f32 = k.to_f32() * 1.047198
+        for i: u32 in 0..(if k == 0 || k == 3 { 1 } else { 6 }) {
+            let b: f32 = (i.to_f32() + k.to_f32() * 0.5) * 1.047198
+            let n = mesh.v(a.sin() * b.cos(), a.cos(), a.sin() * b.sin())
+            c.dab(q, near, mesh.add(q.a, mesh.v(n.x * q.b.x, n.y * q.b.y, n.z * q.b.z)), n, mut out)
+        }
+    }
+    for i: u32 in 0..6 {
+        let j: u32 = (i + 1) % 6
+        for k in [0u32, 1 + j, 1 + i, 1 + i, 1 + j, 7 + i, 1 + j, 7 + j, 7 + i, 13, 7 + i, 7 + j] { out.index.push(o + k) }
+    }
+}
+
+/// A sheet of skin, seen from both sides.
+priv fn Clay.skin(c: Clay, q: Part, near: Vec<u32>, mut out: Skin) {
+    let n = mesh.unit(mesh.cross(mesh.sub(q.b, q.a), mesh.sub(q.c, q.a)))
+    let o: u32 = out.count().to_u32()
+    for k: u32 in 0..2 {
+        let m = mesh.mul(n, if k == 0 { 1.0 } else { -1.0 })
+        for p in [q.a, q.b, q.c] { c.dab(q, near, mesh.add(p, mesh.mul(m, q.r0 * 0.5)), m, mut out) }
+    }
+    for k in [0u32, 1, 2, 3, 5, 4] { out.index.push(o + k) }
+}
+
+priv fn Clay.spike(c: Clay, q: Part, near: Vec<u32>, h: f32, mut out: Skin) {
+    let y = mesh.unit(mesh.sub(q.b, q.a))
+    let u = mesh.unit(mesh.cross(y, if y.x.abs() < 0.8 { mesh.v(1.0, 0.0, 0.0) } else { mesh.v(0.0, 0.0, 1.0) }))
+    let w = mesh.cross(u, y)
+    let n: u32 = if std.f32.max(q.r0, q.r1) > h * 0.55 { 6 } else { 4 }
+    let o: u32 = out.count().to_u32()
+    c.dab(q, near, mesh.sub(q.a, mesh.mul(y, q.r0 * 0.8)), mesh.mul(y, -1.0), mut out)
+    for k: u32 in 0..2 {
+        for i: u32 in 0..n {
+            let a: f32 = i.to_f32() / n.to_f32() * 6.283185
+            let d = mesh.add(mesh.mul(u, a.cos()), mesh.mul(w, a.sin()))
+            c.dab(q, near, mesh.add(if k == 0 { q.a } else { q.b }, mesh.mul(d, if k == 0 { q.r0 } else { q.r1 })), d, mut out)
+        }
+    }
+    c.dab(q, near, mesh.add(q.b, mesh.mul(y, q.r1 * 0.8)), y, mut out)
+    for i: u32 in 0..n {
+        let a: u32 = o + 1 + i
+        let b: u32 = o + 1 + (i + 1) % n
+        for k in [o, a, b, a, b + n, b, a, a + n, b + n, a + n, o + 1 + n * 2, b + n] { out.index.push(k) }
+    }
+}
+
+/// Mesh the clay on a grid. Space is split into blocks first, and only blocks the surface passes
+/// through are looked at closely.
+priv fn Clay.cast(c: Clay, h: f32, mut out: Skin) {
+    let lo = mesh.v(1000.0, 1000.0, 1000.0)
+    let hi = mesh.v(-1000.0, -1000.0, -1000.0)
+    for q in c.parts {
+        if !q.cut {
+            lo = mesh.v(std.f32.min(lo.x, q.mid.x - q.reach), std.f32.min(lo.y, q.mid.y - q.reach), std.f32.min(lo.z, q.mid.z - q.reach))
+            hi = mesh.v(std.f32.max(hi.x, q.mid.x + q.reach), std.f32.max(hi.y, q.mid.y + q.reach), std.f32.max(hi.z, q.mid.z + q.reach))
+        }
+    }
+    let pad: f32 = h * 1.6
+    lo = mesh.sub(lo, mesh.v(pad, pad, pad))
+    let bx: u64 = ((hi.x + pad - lo.x) / h / CELLS.to_f32()).to_u64() + 1
+    let by: u64 = ((hi.y + pad - lo.y) / h / CELLS.to_f32()).to_u64() + 1
+    let bz: u64 = ((hi.z + pad - lo.z) / h / CELLS.to_f32()).to_u64() + 1
+    let nx: u64 = bx * CELLS + 1
+    let ny: u64 = by * CELLS + 1
+    let nz: u64 = bz * CELLS + 1
+    let field: Vec<f32> = Vec.filled<f32>(nx * ny * nz, 1.0)
+    let from: Vec<u32> = []
+    let near: Vec<u32> = []
+    let half: f32 = h * CELLS.to_f32() * 0.5
+    let diag: f32 = half * 1.7321
+    let all: Vec<u32> = []
+    for i in 0..c.parts.len() { all.push(i.to_u32()) }
+    for z in 0..bz {
+        for y in 0..by {
+            for x in 0..bx {
+                from.push(near.len().to_u32())
+                let m = mesh.add(lo, mesh.v((x.to_f32() * 2.0 + 1.0) * half, (y.to_f32() * 2.0 + 1.0) * half, (z.to_f32() * 2.0 + 1.0) * half))
+                let close: f32 = 1000.0
+                for q in c.parts {
+                    if !q.cut { close = std.f32.min(close, len(mesh.sub(m, q.mid)) - q.reach) }
+                }
+                if close > diag + 0.06 { continue }
+                let start: u64 = near.len()
+                for i in 0..c.parts.len() {
+                    if c.parts[i].dist(m) < diag * 2.0 + c.parts[i].k + 0.1 { near.push(i.to_u32()) }
+                }
+                if near.len() == start { continue }
+                for k in 0..(if z + 1 == bz { CELLS + 1 } else { CELLS }) {
+                    for j in 0..(if y + 1 == by { CELLS + 1 } else { CELLS }) {
+                        for i in 0..(if x + 1 == bx { CELLS + 1 } else { CELLS }) {
+                            let gx: u64 = x * CELLS + i
+                            let gy: u64 = y * CELLS + j
+                            let gz: u64 = z * CELLS + k
+                            let p = mesh.add(lo, mesh.v(gx.to_f32() * h, gy.to_f32() * h, gz.to_f32() * h))
+                            field[(gz * ny + gy) * nx + gx] = c.dist(near.view_of()[start..near.len()], p)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    from.push(near.len().to_u32())
+    // One vertex in every cell the surface crosses.
+    let slot: Vec<u32> = Vec.filled<u32>(nx * ny * nz, 0)
+    let base: u32 = out.count().to_u32()
+    let sy: u64 = nx
+    let sz: u64 = nx * ny
+    for z in 0..(nz - 1) {
+        for y in 0..(ny - 1) {
+            for x in 0..(nx - 1) {
+                let o: u64 = z * sz + y * sy + x
+                let corner = [o, o + 1, o + sy, o + sy + 1, o + sz, o + sz + 1, o + sz + sy, o + sz + sy + 1]
+                let inside: u32 = 0
+                for i: u64 in 0..8 { if field[corner[i]] < 0.0 { inside += 1 } }
+                if inside == 0 || inside == 8 { continue }
+                let sum = mesh.v(0.0, 0.0, 0.0)
+                let n: f32 = 0.0
+                for i: u64 in 0..8 {
+                    for bit: u64 in 0..3 {
+                        let j: u64 = i | (1 << bit)
+                        if j == i { continue }
+                        let a: f32 = field[corner[i]]
+                        let b: f32 = field[corner[j]]
+                        if (a < 0.0) == (b < 0.0) { continue }
+                        let t: f32 = a / (a - b)
+                        let at = mesh.v((i & 1).to_f32(), ((i >> 1) & 1).to_f32(), ((i >> 2) & 1).to_f32())
+                        sum = mesh.add(sum, mesh.add(at, mesh.v(if bit == 0 { t } else { 0.0 }, if bit == 1 { t } else { 0.0 }, if bit == 2 { t } else { 0.0 })))
+                        n += 1.0
+                    }
+                }
+                let p = mesh.add(lo, mesh.mul(mesh.add(mesh.v(x.to_f32(), y.to_f32(), z.to_f32()), mesh.mul(sum, 1.0 / n)), h))
+                let block: u64 = ((z / CELLS) * by + y / CELLS) * bx + x / CELLS
+                let f0: u64 = from[block].to_u64()
+                let f1: u64 = from[block + 1].to_u64()
+                slot[o] = base + out.count().to_u32() - base + 1
+                if f1 > f0 { c.finish(near.view_of()[f0..f1], p, h, mut out) } else { c.finish(all.view_of()[0..all.len()], p, h, mut out) }
+            }
+        }
+    }
+    let start: u64 = out.index.len()
+    // Join the vertices round every edge that crosses the surface.
+    for z in 1..(nz - 1) {
+        for y in 1..(ny - 1) {
+            for x in 1..(nx - 1) {
+                let o: u64 = z * sz + y * sy + x
+                let a: f32 = field[o]
+                if (a < 0.0) != (field[o + 1] < 0.0) { join(mut out, slot[o - sy - sz], slot[o - sz], slot[o], slot[o - sy], a < 0.0) }
+                if (a < 0.0) != (field[o + sy] < 0.0) { join(mut out, slot[o - 1 - sz], slot[o - 1], slot[o], slot[o - sz], a < 0.0) }
+                if (a < 0.0) != (field[o + sz] < 0.0) { join(mut out, slot[o - 1 - sy], slot[o - sy], slot[o], slot[o - 1], a < 0.0) }
+            }
+        }
+    }
+    sweep(mut out, start, base)
+}
+
+/// Throw away crumbs: loose pieces too small for the grid to have caught properly.
+priv fn sweep(mut out: Skin, start: u64, base: u32) {
+    let n: u64 = out.count() - base.to_u64()
+    let boss: Vec<u32> = Vec.with_capacity<u32>(n)
+    for i in 0..n { boss.push(i.to_u32()) }
+    let i: u64 = start
+    while i < out.index.len() {
+        let a: u32 = head_of(mut boss, out.index[i] - base)
+        for k: u64 in 1..3 {
+            let b: u32 = head_of(mut boss, out.index[i + k] - base)
+            if a != b { boss[b.to_u64()] = a }
+        }
+        i += 3
+    }
+    let size: Vec<u32> = Vec.filled<u32>(n, 0)
+    i = start
+    while i < out.index.len() {
+        size[head_of(mut boss, out.index[i] - base).to_u64()] += 1
+        i += 3
+    }
+    let to: u64 = start
+    i = start
+    while i < out.index.len() {
+        if size[head_of(mut boss, out.index[i] - base).to_u64()] >= 20 {
+            for k: u64 in 0..3 { out.index[to + k] = out.index[i + k] }
+            to += 3
+        }
+        i += 3
+    }
+    out.index.truncate(to)
+}
+priv fn head_of(mut boss: Vec<u32>, i: u32) -> u32 {
+    let k: u32 = i
+    while boss[k.to_u64()] != k {
+        boss[k.to_u64()] = boss[boss[k.to_u64()].to_u64()]
+        k = boss[k.to_u64()]
+    }
+    k
+}
+
+priv fn join(mut out: Skin, a: u32, b: u32, c: u32, d: u32, flip: bool) {
+    if a == 0 || b == 0 || c == 0 || d == 0 { return }
+    let q = if flip { [a, b, c, a, c, d] } else { [a, c, b, a, d, c] }
+    for i: u64 in 0..6 { out.index.push(q[i] - 1) }
+}
+
+/// Step off the surface and see how much sooner than expected something is met.
+priv fn Clay.shade(c: Clay, near: [u32], p: mesh.V3, n: mesh.V3) -> f32 {
+    let shut: f32 = 0.0
+    let fall: f32 = 1.0
+    for i: u32 in 1..5 {
+        let s: f32 = 0.012 + i.to_f32() * 0.026
+        shut += std.f32.max(s - c.dist(near, mesh.add(p, mesh.mul(n, s))), 0.0) * fall
+        fall = fall * 0.62
+    }
+    clamp01(1.0 - shut * 5.2)
+}
+
+/// Settle a vertex onto the true surface, then ask the clay about the spot.
+priv fn Clay.finish(c: Clay, near: [u32], p0: mesh.V3, h: f32, mut out: Skin) {
+    let p = p0
+    let e: f32 = h * 0.45
+    let n = mesh.v(0.0, 1.0, 0.0)
+    for turn: u32 in 0..2 {
+        let d: f32 = c.dist(near, p)
+        let a: f32 = c.dist(near, mesh.v(p.x + e, p.y - e, p.z - e))
+        let b: f32 = c.dist(near, mesh.v(p.x - e, p.y - e, p.z + e))
+        let f: f32 = c.dist(near, mesh.v(p.x - e, p.y + e, p.z - e))
+        let g: f32 = c.dist(near, mesh.v(p.x + e, p.y + e, p.z + e))
+        n = mesh.unit(mesh.v(a - b - f + g, f - a - b + g, b - a - f + g))
+        if turn == 0 { p = mesh.sub(p, mesh.mul(n, std.f32.clamp(d, -h * 0.5, h * 0.5))) }
+    }
+    let shade: f32 = c.shade(near, p, n)
+    // Blend color and bones by how close each shape is.
+    let best: f32 = 1000.0
+    let mat: u32 = 0
+    let glow: f32 = 0.0
+    for i in near {
+        let q = c.parts[i.to_u64()]
+        if q.cut { continue }
+        // A spot far inside a shape is there because something was carved out of it.
+        let d: f32 = q.dist(p).abs()
+        if d < best {
+            best = d
+            mat = q.mat
+            glow = q.glow
+        }
+    }
+    let rgb: (f32, f32, f32) = (0.0, 0.0, 0.0)
+    let all: f32 = 0.0
+    let ids: [u32; 6] = [255; 6]
+    let ws: [f32; 6] = [0.0; 6]
+    for i in near {
+        let q = c.parts[i.to_u64()]
+        if q.cut { continue }
+        let d: f32 = std.f32.max(q.dist(p).abs() - best, 0.0)
+        if d > 0.12 { continue }
+        if q.mat == mat && (q.glow == glow) {
+            let w: f32 = (-d * 90.0).exp()
+            rgb = (rgb.0 + q.r * w, rgb.1 + q.g * w, rgb.2 + q.bl * w)
+            all += w
+        }
+        let w: f32 = (-d * 34.0).exp()
+        for j: u64 in 0..6 {
+            if ids[j] == q.bone || ids[j] == 255 {
+                ids[j] = q.bone
+                ws[j] = std.f32.max(ws[j], w)
+                break
+            }
+        }
+    }
+    let i0: u64 = 0
+    for j: u64 in 1..6 { if ws[j] > ws[i0] { i0 = j } }
+    let i1: u64 = if i0 == 0 { 1 } else { 0 }
+    for j: u64 in 0..6 { if j != i0 && ws[j] > ws[i1] { i1 = j } }
+    let b1: u32 = if ids[i1] >= 200 || ids[i0] >= 200 { ids[i0] } else { ids[i1] }
+    let w1: f32 = if b1 == ids[i0] { 0.0 } else { ws[i1] / (ws[i0] + ws[i1]) }
+    out.vertex(p, n, shade, (rgb.0 / all, rgb.1 / all, rgb.2 / all), glow, mat, ids[i0], b1, w1)
+}
+
+test "a baked ball is closed, round and faces outward" {
+    let c = Clay.new()
+    c.ball(mesh.v(0.0, 0.0, 0.0), 0.4, 0.4, 0.4)
+    let s = Skin.new()
+    c.bake(0.06, mut s)
+    let v: u64 = s.count()
+    let f: u64 = s.index.len() / 3
+    // Euler: a closed ball has two more corners than half its faces.
+    assert v == f / 2 + 2
+    for i in 0..f {
+        let a = corner(s, s.index[i * 3])
+        let b = corner(s, s.index[i * 3 + 1])
+        let d = corner(s, s.index[i * 3 + 2])
+        assert (len(a) - 0.4).abs() < 0.01
+        assert mesh.dot(mesh.cross(mesh.sub(b, a), mesh.sub(d, a)), a) > 0.0
+    }
+}
+
+test "every hand-cut shape faces outward" {
+    for k: u32 in 0..5 {
+        let c = Clay.new()
+        match k {
+            0 => c.gem(mesh.v(0.1, 0.0, 0.0), mesh.v(0.2, 0.7, 0.1), 0.1),
+            1 => c.ring(mesh.v(0.0, 0.2, 0.0), mesh.v(0.3, 1.0, 0.2), 0.2, 0.01),
+            2 => c.limb(mesh.v(0.0, 0.2, 0.0), mesh.v(0.3, 0.6, 0.2), 0.02, 0.005),
+            3 => c.ball(mesh.v(0.0, 0.2, 0.0), 0.02, 0.03, 0.02),
+            _ => c.web(mesh.v(0.0, 0.2, 0.0), mesh.v(0.4, 0.2, 0.1), mesh.v(0.1, 0.5, 0.0), 0.01),
+        }
+        let s = Skin.new()
+        c.bake(0.05, mut s)
+        assert s.index.len() > 5
+        for i in 0..s.index.len() / 3 {
+            let a = corner(s, s.index[i * 3])
+            let n = mesh.cross(mesh.sub(corner(s, s.index[i * 3 + 1]), a), mesh.sub(corner(s, s.index[i * 3 + 2]), a))
+            for j: u64 in 0..3 {
+                let w: u32 = s.verts[s.index[i * 3 + j].to_u64() * 6 + 3]
+                assert mesh.dot(n, mesh.v(signed(w), signed(w >> 8), signed(w >> 16))) > -0.0000001
+            }
+        }
+    }
+}
+priv fn signed(b: u32) -> f32 {
+    let v: f32 = (b & 255).to_f32()
+    if v > 127.5 { v - 256.0 } else { v }
+}
+
+priv fn corner(s: Skin, i: u32) -> mesh.V3 {
+    let o: u64 = i.to_u64() * 6
+    mesh.v(std.f32.from_bits(s.verts[o]), std.f32.from_bits(s.verts[o + 1]), std.f32.from_bits(s.verts[o + 2]))
+}

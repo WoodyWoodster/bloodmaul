@@ -1,0 +1,64 @@
+/// Every model in the game, by number, and how finely each is cast.
+namespace atlas
+
+// Creatures come in three grades: a few up close, a crowd, and a horde.
+pub const NEAR: u64 = 0
+pub const CROWD: u64 = 9
+pub const HORDE: u64 = 18
+pub const PLINTH: u64 = 27
+pub const TRUNK: u64 = 30
+pub const HEAD: u64 = 54
+/// The same slabs, trunks and heads again, coarser, for when the whole field is in view.
+pub const FAR: u64 = 51
+pub const SPIKE: u64 = 129
+pub const SKULL: u64 = 130
+pub const HEART: u64 = 131
+pub const PROP: u64 = 132
+pub const LAND: u64 = 144
+pub const COUNT: u64 = 145
+
+pub fn build(id: u64, mut out: sculpt.Skin) {
+    if id < PLINTH {
+        let k: u32 = (id % 9).to_u32()
+        let grade: f32 = [1.25f32, 2.3, 4.0][id / 9]
+        let h: f32 = creatures.grain(k) * grade
+        creatures.sculpt_of(k).plain(if id < CROWD { 0.0 } else if id < HORDE { h * 0.3 } else { h * 0.42 }).bake(h, mut out)
+        return
+    }
+    let far: f32 = if id >= PLINTH + FAR { 1.75 } else { 1.0 }
+    let id: u64 = if id >= PLINTH + FAR && id < SPIKE { id - FAR } else { id }
+    if id < TRUNK {
+        armory.plinth((id - PLINTH).to_u32() + 1).bake(0.034 * far, mut out)
+        return
+    }
+    if id < HEAD {
+        let k: u32 = (id - TRUNK).to_u32()
+        armory.trunk(k).bake(if maul.role(k) == maul.LIGHT { 0.022 * far } else if maul.role(k) == maul.HEAVY { 0.031 * far } else { 0.027 * far }, mut out)
+        return
+    }
+    if id < SPIKE {
+        let k: u32 = (id - HEAD).to_u32()
+        if !maul.is_wall(k) { armory.head(k).bake(if maul.role(k) == maul.HEAVY { 0.025 * far } else { 0.021 * far }, mut out) }
+        return
+    }
+    if id == SPIKE {
+        let c = sculpt.Clay.new()
+        c.of(sculpt.BONE, 0.55, 0.46, 0.33)
+        c.soft(0.01, 0.002)
+        c.limb(mesh.v(0.0, 0.0, -0.34), mesh.v(0.0, 0.0, 0.2), 0.022, 0.026)
+        c.of(sculpt.IRON, 0.3, 0.28, 0.28)
+        c.gem(mesh.v(0.0, 0.0, 0.12), mesh.v(0.0, 0.0, 0.42), 0.05)
+        c.bake(0.024, mut out)
+    } else if id == SKULL {
+        let c = sculpt.Clay.new()
+        armory.skull(mut c, mesh.v(0.0, 0.0, 0.0), 1.9, 0.0, 0.0)
+        c.bake(0.028, mut out)
+    } else if id == HEART {
+        props.heart().bake(0.034, mut out)
+    } else if id < LAND {
+        let k: u32 = (id - PROP).to_u32()
+        props.clay(k).bake(props.grain(k), mut out)
+    } else {
+        land.skin(mut out)
+    }
+}

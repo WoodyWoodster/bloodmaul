@@ -1,4 +1,4 @@
-// Plays what Blood synthesises. Effects are made the first time they are needed; the score is
+// Plays what Blood synthesizes. Effects are made the first time they are needed; the score is
 // asked for a quarter of a second at a time, with how tense the field is right now.
 export function makeSound(blood) {
   let ac, out, wet, dry, score, next = 0, bufs = {}, lastAt = {}, on = true, music = true, mg;

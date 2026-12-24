@@ -47,7 +47,7 @@ pub fn step_cell(walls: Vec<u32>, extra: u64, c: u64, k: u64) -> u64 {
     n
 }
 
-/// For every cell, the neighbour that leads to the Heart soonest.
+/// For every cell, the neighbor that leads to the Heart soonest.
 pub fn point_ways(walls: Vec<u32>, extra: u64, dist: Vec<u32>, mut next: Vec<u32>) {
     next.clear()
     for c: u64 in 0..CELLS {

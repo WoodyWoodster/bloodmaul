@@ -306,7 +306,7 @@ pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32,
         lane: j * 0.46 * (if kind == COLOSSUS || kind == BRUTE { 0.3 } else { 1.0 })
         yaw: 0.0, hp, full: hp, speed: d.speed * (1.0 + j * 0.1), radius: d.radius, bounty
         slow: 0.0, slow_t: 0.0, stun: 0.0, burn: 0.0, burn_t: 0.0, bleed: 0.0, bleed_t: 0.0
-        flash: 0.0, phase: j * 6.0, rem: 99.0, mended: 0, thrown: 0
+        flash: 0.0, phase: j * 7.0 + 4.0, rem: 99.0, mended: 0, thrown: 0
     }
     b.live += 1
     if (try b.free.pop()).ok() is .Some(slot) {
@@ -362,10 +362,14 @@ fn Board.die(mut b: Board, mut fx: Fx, i: u64) {
     b.soak[at] = std.f32.min(b.soak[at] + 0.25 + c.radius, 12.0)
     let big: bool = c.kind == COLOSSUS
     let n: u32 = if big { 90 } else if c.kind == TICK || c.kind == CLOTLING { 5 } else { 13 }
-    fx.burst(b.side, c.x, c.y + c.radius, c.z, n, if big { 5.5 } else { 2.6 }, 0.045 + c.radius * 0.17, (0.62, 0.015, 0.03), 1.0, true)
+    fx.burst(b.side, c.x, c.y + c.radius, c.z, n, if big { 5.5 } else { 2.6 }, 0.045 + c.radius * 0.17, (0.34, 0.006, 0.012), 1.0, true)
     fx.splat(b.side, c.x, c.z, c.radius * (if big { 2.4 } else { 1.5 }), 0.8, 0)
     fx.cue(if big { 13 } else { 12 }, c.x, 0.35 + c.radius, b.side)
     if big { fx.shake = 0.7 }
+    fx.lay(Corpse {
+        kind: c.kind, clip: c.uid % 2, side: b.side, x: c.x, y: c.y, z: c.z, yaw: c.yaw, scale: if c.prize && b.wave == LAST_WAVE { 1.25 } else { 1.0 }
+        elem: c.elem, t: 0.0, burnt: if c.burn_t > 0.0 { 0.8 } else { 0.0 }, cold: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
+    })
     if c.kind == CLOT {
         for k: u32 in 0..3 {
             let o: f32 = (k.to_f32() - 1.0) * 0.16
@@ -543,7 +547,7 @@ priv fn Board.land(mut b: Board, mut fx: Fx, kind: u32, level: u32, tower: u32, 
     } else if d.splash > 0.0 {
         fx.burst(b.side, x, y, z, 5, 2.0, 0.1, c, 0.0, false)
     } else if hit {
-        fx.burst(b.side, x, y, z, if crit { 9 } else { 2 }, 2.0, 0.045, (0.62, 0.015, 0.03), 1.0, true)
+        fx.burst(b.side, x, y, z, if crit { 9 } else { 2 }, 2.0, 0.045, (0.34, 0.006, 0.012), 1.0, true)
     }
 }
 
@@ -689,14 +693,21 @@ priv fn Board.walk(mut b: Board, mut fx: Fx) {
             c.stun -= DT
             v = 0.0
         }
-        c.phase += v * DT * (if c.kind == COLOSSUS { 3.4 } else { 1.5 / (c.radius + 0.06) })
+        // Steps match the ground covered, so feet stay where they are put. Wings only keep time.
+        let was: f32 = c.phase.floor() * 2.0 + (if c.phase.fract() >= 0.5 { 1.0 } else { 0.0 })
+        c.phase += if c.kind == BAT { DT * (1.6 + v * 0.7) } else { v * DT / rig.stride_of(c.kind) }
+        if c.kind == COLOSSUS && c.phase.floor() * 2.0 + (if c.phase.fract() >= 0.5 { 1.0 } else { 0.0 }) > was {
+            fx.shake = std.f32.max(fx.shake, 0.16)
+            fx.cue(16, c.x, 0.5, b.side)
+            fx.burst(b.side, c.x, 0.04, c.z, 8, 1.3, 0.07, (0.7, 0.72, 0.8), 1.0, false)
+        }
         let gx: f32 = cell_x(c.next) + c.lane
         let gz: f32 = cell_z(c.next) + c.lane * 0.6
         if c.kind == BAT {
             // Bats ignore the maze.
             gx = cell_x(EXIT.to_u32()) + c.lane * std.f32.min((H.to_f32() - c.z) * 0.6, 5.0)
             gz = H.to_f32() - 0.5
-            c.y = 0.75 + 0.1 * (c.phase * 0.4).sin()
+            c.y = 0.75 + 0.1 * (c.phase * 2.1).sin()
         }
         let dx: f32 = gx - c.x
         let dz: f32 = gz - c.z
@@ -883,7 +894,7 @@ pub fn Board.step(mut b: Board, mut fx: Fx) {
     b.shoot(mut fx)
 }
 
-/// The glow colour of a tower, brighter than white where it should bloom.
+/// The glow color of a tower, brighter than white where it should bloom.
 pub fn tint_of(kind: u32) -> (f32, f32, f32) {
     let (a, b) = elems_of(kind)
     if a > 5 { return (1.0, 0.85, 0.6) }
