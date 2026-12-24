@@ -1,0 +1,7 @@
+Package {
+    name: "live"
+    entry: "live.main"
+    deps: [Dep { name: "room", source: .Path { path: "../room" }, caps: [] }]
+    // The four functions the host hands in are the only things this module imports.
+    ffi: Ffi { symbols: ["rm_*", "js_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

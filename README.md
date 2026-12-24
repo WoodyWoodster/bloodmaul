@@ -14,6 +14,28 @@ Heart, and Versus, where teams send creeps at each other.
 
     sh build.sh                            # needs blood 0.0.22, clang 16+ and wasm-ld
     python3 -m http.server -d web          # then open http://localhost:8000
+    npm install && npm run dev             # the same, with the online server
+
+## Deploy
+
+The site and its server run as one Cloudflare Worker. In the Cloudflare dashboard, open Workers &
+Pages, create a Worker from this repository, name it `bloodmaul` and keep the default deploy
+command, `npx wrangler deploy`. Leave the build command empty. From then on, a push to `main`
+deploys. What `sh build.sh` makes is committed, so the deploy needs no Blood compiler.
+
+## Services
+
+The rules never draw, make a sound or touch a socket. They say what they need, and whoever runs them
+decides what that means:
+
+| Service | Needed by | Provided as |
+|---|---|---|
+| `Show` | Every rule that has something to show | `Show.Stage` for the player; `Show.None` for replays, bots, catching up and tests |
+| `room.Wire` | The server's room | Cloudflare's sockets; `Wire.Memory` in tests |
+| `std.sys.Clock` | The server's room | The host's clock; a clock that tests move by hand |
+
+A move that isn't allowed fails with a `Refusal`, so only what really happened reaches the log. Bad
+input to the server fails with a `Fault`, which shows out that player and no one else.
 
 ## What is where
 
@@ -32,15 +54,18 @@ Heart, and Versus, where teams send creeps at each other.
 | `src/glow.blood` | The light that torches, towers and spells throw on the field |
 | `src/spring.blood` | The springs that move towers, camera and interface |
 | `src/synth.blood` | Sound effects: blows, spells, and a voice for every creature |
-| `src/fx.blood` | Droplets, lightning, bodies and the stain map |
+| `src/fx.blood` | The `Show` service, and the droplets, lightning, bodies and stain map behind it |
 | `src/view.blood`, `src/atlas.blood`, `src/exports.blood` | Camera, frame layout, the list of models and the functions the page calls |
-| `web/online.js`, `web/net.js` | The channel, game list and lobby. Off claude.ai, other tabs of the same browser stand in for other players |
+| `server/room/` | The whole server: who is in a room, what they show, and the limits on both |
+| `server/live/`, `server/worker.js` | The room wired to Cloudflare |
+| `web/online.js`, `web/net.js` | The channel, game list and lobby, and the line to the server. On `localhost` with no server, other tabs of the same browser stand in for other players |
 | `web/` | The rest of the host: WebGL drawing and shaders, buttons, touch, and the conductor that cuts the soundtrack to fit the fight |
 
 ## Check it
 
-    blood test                             # 38 tests, one of them property-based
+    blood test                             # 41 tests, some over many random cases
     blood run --release maul.tune.main     # twelve full matches by the bot, leaks per level
     blood run --release maul.duel.main     # bot against bot in War mode
     blood run --release maul.storm.main    # sixty network matches with loss, lag and dropouts
     node tools/fuzz.mjs                    # random play for a minute, then checks every replay matches
+    node tools/online.mjs                  # with `npm run dev` going: cut lines, a sleeping room, and what everyone sees

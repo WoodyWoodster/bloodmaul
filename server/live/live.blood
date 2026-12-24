@@ -1,0 +1,64 @@
+/// The room on a real host: its services wired to the functions `worker.js` hands in.
+namespace live
+
+shareable extern service Js {
+    fn send(to: u32, frame: [u8]) = "js_send";
+    fn close(to: u32, why: u32) = "js_close";
+    fn keep(to: u32, id: u64) = "js_keep";
+    fn now() -> f64 = "js_now";
+}
+
+layer Lines: room.Wire needs { Js } {
+    fn send(to: u32, frame: [u8]) { Js.send(to, frame) }
+    fn close(to: u32, why: u32) { Js.close(to, why) }
+    fn keep(to: u32, id: u64) { Js.keep(to, id) }
+}
+
+/// The host counts in milliseconds, and nothing here ever waits.
+layer HostClock: std.sys.Clock needs { Js } {
+    fn now() -> u64 { (Js.now() * 1.0e6).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: (Js.now() * 1.0e6).to_i64() } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+@export("rm_new")
+pub fn rm_new() -> u64 { std.hot.box_new<room.Room>(room.Room.new()) }
+
+@export("rm_open")
+pub fn rm_open(h: u64, line: u32) needs { Js } {
+    let .Some(r) = std.hot.try_box_take<room.Room>(h) else { return }
+    defer { std.hot.box_put<room.Room>(h, move r) }
+    provide { Lines, HostClock } { r.open(line) }
+}
+
+@export("rm_hear")
+pub fn rm_hear(h: u64, line: u32, said: [u8]) needs { Js } {
+    let .Some(r) = std.hot.try_box_take<room.Room>(h) else { return }
+    defer { std.hot.box_put<room.Room>(h, move r) }
+    provide { Lines, HostClock } { r.hear(line, said) }
+}
+
+@export("rm_left")
+pub fn rm_left(h: u64, line: u32) needs { Js } {
+    let .Some(r) = std.hot.try_box_take<room.Room>(h) else { return }
+    defer { std.hot.box_put<room.Room>(h, move r) }
+    provide { Lines } { r.left(line) }
+}
+
+@export("rm_recall")
+pub fn rm_recall(h: u64, line: u32, id: u64) needs { Js } {
+    let .Some(r) = std.hot.try_box_take<room.Room>(h) else { return }
+    defer { std.hot.box_put<room.Room>(h, move r) }
+    provide { HostClock } { r.recall(line, id) }
+}
+
+@export("rm_wake")
+pub fn rm_wake(h: u64) needs { Js } {
+    let .Some(r) = std.hot.try_box_take<room.Room>(h) else { return }
+    defer { std.hot.box_put<room.Room>(h, move r) }
+    provide { Lines } { r.wake() }
+}
+
+@export("rm_root")
+pub fn main() -> u32 { 1 }

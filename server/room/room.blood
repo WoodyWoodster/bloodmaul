@@ -1,0 +1,413 @@
+/// A room where players see each other. Everyone publishes what the rest should know about them,
+/// and the room passes it on. It is the whole server: it knows nothing of sockets, hosts or the
+/// game, and asks for the little it needs from the outside as services.
+namespace room
+
+/// The lines to the players, by number.
+pub service Wire {
+    fn send(to: u32, frame: [u8]);
+    fn close(to: u32, why: u32);
+    /// Remember who is on a line, even while the room sleeps.
+    fn keep(to: u32, id: u64);
+}
+
+/// Why someone was shown out.
+pub enum Fault {
+    Malformed
+    TooBig
+    TooFast
+    Full
+    /// They spoke before saying who they are.
+    Stranger
+    /// The same player came in on another line.
+    Moved
+}
+pub fn Fault.code(f: Fault) -> u32 {
+    match f { .Malformed => 4001, .TooBig => 4002, .TooFast => 4003, .Full => 4004, .Stranger => 4005, .Moved => 4006 }
+}
+
+/// Room for the busiest channel.
+pub const SEATS: u64 = 120
+pub const FRAME: u64 = 8192
+/// The most one player can have on show, and in how many pieces.
+pub const SHOWN: u64 = 6144
+pub const FIELDS: u64 = 16
+/// Messages a second, and how many can come at once.
+pub const PACE: f32 = 40.0
+pub const BURST: f32 = 120.0
+pub const TOKEN: u64 = 16
+
+// What players say, and what they hear. After the first byte comes a player's id where it says
+// so, then fields: a key and its length, then a value and its length, where GONE removes the key.
+/// Said: a secret of 16 bytes, then every field.
+pub const HELLO: u8 = 1
+/// Said: the fields that changed. Heard: whose, then the same.
+pub const PATCH: u8 = 2
+/// Heard: a player, and everything they show.
+pub const HERE: u8 = 3
+/// Heard: a player who left.
+pub const LEFT: u8 = 4
+/// Heard: your own id, once everyone else's HERE has been sent.
+pub const YOU: u8 = 5
+/// Heard: the room slept and forgot. Say HELLO again.
+pub const AGAIN: u8 = 6
+pub const GONE: u16 = 0xffff
+
+pub struct Field { key: Vec<u8>, value: Vec<u8> }
+
+pub struct Peer {
+    line: u32
+    /// 0 until they say hello.
+    id: u64
+    /// Whether the room holds what they show, or slept since.
+    known: bool
+    fields: Vec<Field>
+    spare: f32
+    heard: u64
+}
+
+pub struct Room { peers: Vec<Peer> }
+
+pub fn Room.new() -> Room { Room { peers: [] } }
+
+/// A player's public name comes from their secret, so it survives a lost line and a sleeping
+/// room, and no one can claim another's.
+pub fn id_of(token: [u8]) -> u64 {
+    let h = std.crypto.sha256(token)
+    std.num.max(std.bytes.load_u64_le(h, 0), 1)
+}
+
+priv fn Room.at(r: Room, line: u32) -> Option<u64> {
+    for i in 0..r.peers.len() { if r.peers[i].line == line { return .Some(i) } }
+    .None
+}
+
+/// Lay changes over what a player shows.
+pub fn merge(mut on: Vec<Field>, changes: [u8]) fails { Fault } {
+    let r = std.bytes.Reader.new(changes)
+    while !r.is_empty() {
+        let .Some(n) = r.u8() else { fail Fault.Malformed }
+        if n == 0 || n > 8 { fail Fault.Malformed }
+        let at: u64 = r.pos()
+        if r.skip(n.to_u64()) is .None { fail Fault.Malformed }
+        let key: [u8] = changes[at..at + n.to_u64()]
+        let .Some(size) = r.u16_le() else { fail Fault.Malformed }
+        let i: u64 = 0
+        while i < on.len() && on[i].key.view_of() != key { i += 1 }
+        if size == GONE {
+            if i < on.len() { let _ = try on.remove(i) }
+            continue
+        }
+        let .Some(value) = r.take(size.to_u64()) else { fail Fault.Malformed }
+        if i < on.len() { on[i].value = value.to_vec() } else { on.push(Field { key: key.to_vec(), value: value.to_vec() }) }
+        if on.len() > FIELDS { fail Fault.TooBig }
+    }
+    let total: u64 = 0
+    for f in on { total += f.key.len() + f.value.len() }
+    if total > SHOWN { fail Fault.TooBig }
+}
+
+priv fn frame(kind: u8, id: u64) -> Vec<u8> {
+    let out: Vec<u8> = [kind]
+    out.push_u64_le(id)
+    out
+}
+
+priv fn here(p: Peer) -> Vec<u8> {
+    let out = frame(HERE, p.id)
+    for f in p.fields {
+        out.push(f.key.len().to_u8())
+        out.push_bytes(f.key)
+        out.push_u16_le(f.value.len().to_u16())
+        out.push_bytes(f.value)
+    }
+    out
+}
+
+/// Tell everyone but the player at `but`.
+priv fn Room.tell(r: Room, but: u32, what: [u8]) needs { Wire } {
+    for p in r.peers { if p.line != but && p.id != 0 { Wire.send(p.line, what) } }
+}
+
+/// Someone is at the door.
+pub fn Room.open(mut r: Room, line: u32) needs { Wire, std.sys.Clock } {
+    if r.peers.len() >= SEATS {
+        Wire.close(line, Fault.Full.code())
+        return
+    }
+    r.peers.push(Peer { line, id: 0, known: false, fields: [], spare: BURST, heard: std.sys.Clock.now() })
+}
+
+/// The room was asleep, and this player was in it.
+pub fn Room.recall(mut r: Room, line: u32, id: u64) needs { std.sys.Clock } {
+    r.peers.push(Peer { line, id, known: false, fields: [], spare: BURST, heard: std.sys.Clock.now() })
+}
+pub fn Room.wake(r: Room) needs { Wire } {
+    let ask: [u8; 1] = [AGAIN]
+    r.tell(0, ask)
+}
+
+/// A line went dead.
+pub fn Room.left(mut r: Room, line: u32) needs { Wire } {
+    let .Some(i) = r.at(line) else { return }
+    let id: u64 = r.peers[i].id
+    let _ = try r.peers.swap_remove(i)
+    if id != 0 { r.tell(line, frame(LEFT, id)) }
+}
+
+/// Someone said something. Whoever breaks the rules is shown out, and no one else notices more
+/// than that they left.
+pub fn Room.hear(mut r: Room, line: u32, said: [u8]) needs { Wire, std.sys.Clock } {
+    if (try r.take(line, said)) is .Err(why) {
+        Wire.close(line, why.code())
+        r.left(line)
+    }
+}
+
+priv fn Room.take(mut r: Room, line: u32, said: [u8]) needs { Wire, std.sys.Clock } fails { Fault } {
+    let .Some(i) = r.at(line) else { fail Fault.Stranger }
+    let now: u64 = std.sys.Clock.now()
+    let rest: f32 = now.saturating_sub(r.peers[i].heard).to_f32() / 1.0e9
+    r.peers[i].heard = now
+    r.peers[i].spare = std.f32.min(r.peers[i].spare + rest * PACE, BURST) - 1.0
+    if r.peers[i].spare < 0.0 { fail Fault.TooFast }
+    if said.len() > FRAME { fail Fault.TooBig }
+    if said.len() == 0 { fail Fault.Malformed }
+    match said[0] {
+        x if x == HELLO => {
+            if said.len() < 1 + TOKEN { fail Fault.Malformed }
+            r.greet(i, id_of(said[1..1 + TOKEN]), said[1 + TOKEN..])?
+        }
+        x if x == PATCH => {
+            if r.peers[i].id == 0 { fail Fault.Stranger }
+            merge(mut r.peers[i].fields, said[1..])?
+            let out = frame(PATCH, r.peers[i].id)
+            out.push_bytes(said[1..])
+            r.tell(line, out)
+        }
+        _ => { fail Fault.Malformed }
+    }
+}
+
+priv fn Room.greet(mut r: Room, at: u64, id: u64, shown: [u8]) needs { Wire } fails { Fault } {
+    let i: u64 = at
+    let line: u32 = r.peers[i].line
+    if r.peers[i].id != 0 && r.peers[i].id != id { fail Fault.Malformed }
+    let fields: Vec<Field> = []
+    merge(mut fields, shown)?
+    for k in 0..r.peers.len() {
+        if k == i || r.peers[k].id != id { continue }
+        // Back on a new line before the old one was missed. To the others nothing happened.
+        Wire.close(r.peers[k].line, Fault.Moved.code())
+        let _ = try r.peers.swap_remove(k)
+        if i == r.peers.len() { i = k }
+        break
+    }
+    if r.peers[i].id == 0 {
+        for p in r.peers { if p.known { Wire.send(line, here(p)) } }
+        Wire.send(line, frame(YOU, id))
+        Wire.keep(line, id)
+    }
+    r.peers[i].id = id
+    r.peers[i].known = true
+    r.peers[i].fields = move fields
+    r.tell(line, here(r.peers[i]))
+}
+
+// ── Tests: whole rooms, with no network and no waiting ─────────────────────────────────────
+
+pub struct Post { to: u32, why: u32, frame: Vec<u8> }
+/// What the outside world would hold: letters in the post, and who was kept on which line.
+pub struct World { post: Vec<Post>, kept: Vec<(u32, u64)> }
+
+pub layer Wire.Memory(w: view std.sync.Mutex<World>): Wire {
+    fn send(to: u32, frame: [u8]) { w.with { mut w => w.post.push(Post { to, why: 0, frame: frame.to_vec() }) } }
+    fn close(to: u32, why: u32) { w.with { mut w => w.post.push(Post { to, why, frame: [] }) } }
+    fn keep(to: u32, id: u64) { w.with { mut w => w.kept.push((to, id)) } }
+}
+
+/// A player's side of it: what they show, and what they have been told of others.
+pub struct Client { token: [u8; 16], line: u32, in_room: bool, mine: Vec<Field>, sees: Vec<(u64, Vec<Field>)>, out: u32 }
+
+priv fn Client.new(n: u8) -> Client { Client { token: [n; 16], line: 0, in_room: false, mine: [], sees: [], out: 0 } }
+
+priv fn Client.hello(c: Client) -> Vec<u8> {
+    let out: Vec<u8> = [HELLO]
+    out.push_bytes(c.token)
+    let all = here(Peer { line: 0, id: 1, known: true, fields: c.mine.clone(), spare: 0.0, heard: 0 })
+    out.push_bytes(all[9..])
+    out
+}
+
+priv fn Client.told(mut c: Client, w: [u8]) {
+    if w[0] == YOU { c.in_room = true }
+    if w[0] == YOU || w[0] == AGAIN { return }
+    let id: u64 = std.bytes.load_u64_le(w, 1)
+    let i: u64 = 0
+    while i < c.sees.len() && c.sees[i].0 != id { i += 1 }
+    if w[0] == LEFT {
+        if i < c.sees.len() { let _ = try c.sees.remove(i) }
+        return
+    }
+    let f: Vec<Field> = if w[0] == PATCH && i < c.sees.len() { c.sees[i].1.clone() } else { [] }
+    let _ = try merge(mut f, w[9..])
+    if i < c.sees.len() { c.sees[i] = (id, move f) } else { c.sees.push((id, move f)) }
+}
+
+/// Change something on show, and say so.
+priv fn Client.change(mut c: Client, mut dice: std.rand.Rng) -> Vec<u8> {
+    let said: Vec<u8> = [PATCH, 1, 97 + dice.below(4).to_u8()]
+    if dice.below(3) == 0 { said.push_u16_le(GONE) } else {
+        let n: u64 = dice.below(9)
+        said.push_u16_le(n.to_u16())
+        for _ in 0..n { said.push(dice.below(256).to_u8()) }
+    }
+    let _ = try merge(mut c.mine, said[1..])
+    said
+}
+
+/// Deliver the post until there is none.
+priv fn deliver(w: std.sync.Mutex<World>, mut r: Room, mut all: Vec<Client>) needs { Wire, std.sys.Clock } {
+    let more: bool = true
+    while more {
+        let post = w.with { mut w => std.mem.take(mut w.post) }
+        more = post.len() > 0
+        for p in post {
+            for i in 0..all.len() {
+                if all[i].line != p.to { continue }
+                if p.why != 0 {
+                    all[i].line = 0
+                    all[i].in_room = false
+                    all[i].out = p.why
+                } else if p.frame[0] == AGAIN {
+                    r.hear(p.to, all[i].hello())
+                } else {
+                    all[i].told(p.frame)
+                }
+            }
+        }
+    }
+}
+
+priv fn same(a: Vec<Field>, b: Vec<Field>) -> bool {
+    if a.len() != b.len() { return false }
+    for x in a { if !b.any({ y => y.key == x.key && y.value == x.value }) { return false } }
+    true
+}
+
+test "everyone always sees everyone, through lost lines and a sleeping room" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let w = std.sync.Mutex.new(World { post: [], kept: [] })
+    provide { std.sys.Clock.Test, Wire.Memory(w) } {
+        let r = Room.new()
+        let all: Vec<Client> = []
+        for i: u8 in 1..6 { all.push(Client.new(i)) }
+        let next: u32 = 1
+        for _ in 0..120 {
+            std.sys.Clock.sleep(std.time.millis(200))
+            let i: u64 = dice.below(5)
+            match dice.below(6) {
+                0 => {
+                    // Come in, perhaps while the old line still looks alive.
+                    let old: u32 = all[i].line
+                    all[i].line = next
+                    all[i].in_room = false
+                    all[i].sees = []
+                    r.open(next)
+                    r.hear(next, all[i].hello())
+                    next += 1
+                    if old != 0 { assert w.with { mut w => w.post.any({ p => p.to == old && p.why == Fault.Moved.code() }) } }
+                }
+                1 => {
+                    if all[i].line != 0 { r.left(all[i].line) }
+                    all[i].line = 0
+                    all[i].in_room = false
+                }
+                2 => {
+                    // Sleep: everything but the lines and who is on them is lost.
+                    r = Room.new()
+                    let kept = w.with { mut w => w.kept.clone() }
+                    for k in kept { if all.any({ c => c.line == k.0 && c.in_room }) { r.recall(k.0, k.1) } }
+                    r.wake()
+                    // Someone may speak before they hear that it slept.
+                    if all[i].in_room { r.hear(all[i].line, all[i].change(mut dice)) }
+                }
+                _ => {
+                    if all[i].in_room { r.hear(all[i].line, all[i].change(mut dice)) }
+                }
+            }
+            deliver(w, mut r, mut all)
+            for a in 0..5u64 {
+                if !all[a].in_room { continue }
+                let there: u64 = 0
+                for b in 0..5u64 {
+                    if a == b || !all[b].in_room { continue }
+                    there += 1
+                    let id: u64 = id_of(all[b].token)
+                    assert all[a].sees.any({ s => s.0 == id && same(s.1, all[b].mine) })
+                }
+                assert all[a].sees.len() == there
+            }
+        }
+    }
+    let _ = std.sync.Mutex.into_inner(move w)
+}
+
+test "nonsense gets you shown out, and only you" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let w = std.sync.Mutex.new(World { post: [], kept: [] })
+    provide { std.sys.Clock.Test, Wire.Memory(w) } {
+        let r = Room.new()
+        let all: Vec<Client> = [Client.new(1), Client.new(2)]
+        for i: u64 in 0..2 {
+            all[i].line = i.to_u32() + 1
+            r.open(all[i].line)
+            r.hear(all[i].line, all[i].hello())
+        }
+        deliver(w, mut r, mut all)
+        for _ in 0..40 {
+            let junk: Vec<u8> = [dice.below(4).to_u8()]
+            for _ in 0..dice.below(40) { junk.push(dice.below(if dice.below(2) == 0 { 9 } else { 256 }).to_u8()) }
+            if all[1].line != 0 { r.hear(2, junk) }
+            deliver(w, mut r, mut all)
+        }
+        assert all[0].line == 1 && all[0].in_room && r.at(1) is .Some(_)
+        assert all[1].in_room == (all[0].sees.len() == 1)
+    }
+    let _ = std.sync.Mutex.into_inner(move w)
+}
+
+test "there are limits on how fast, how much and how many" {
+    let w = std.sync.Mutex.new(World { post: [], kept: [] })
+    provide { std.sys.Clock.Test, Wire.Memory(w) } {
+        let r = Room.new()
+        let all: Vec<Client> = [Client.new(1)]
+        all[0].line = 1
+        r.open(1)
+        r.hear(1, all[0].hello())
+        // A steady 30 a second is fine for as long as you like.
+        for _ in 0..600 {
+            std.sys.Clock.sleep(std.time.millis(33))
+            r.hear(1, [PATCH, 1, 97, 1, 0, 7])
+        }
+        deliver(w, mut r, mut all)
+        assert all[0].in_room
+        for _ in 0..200 { r.hear(1, [PATCH, 1, 97, 1, 0, 7]) }
+        deliver(w, mut r, mut all)
+        assert all[0].out == Fault.TooFast.code() && r.peers.len() == 0
+
+        all[0].line = 2
+        r.open(2)
+        all[0].mine.push(Field { key: [97], value: Vec.filled<u8>(SHOWN, 1) })
+        r.hear(2, all[0].hello())
+        deliver(w, mut r, mut all)
+        assert all[0].out == Fault.TooBig.code()
+
+        for n in 0..SEATS { r.open(10 + n.to_u32()) }
+        all[0].line = 9
+        r.open(9)
+        deliver(w, mut r, mut all)
+        assert all[0].out == Fault.Full.code() && r.peers.len() == SEATS
+    }
+    let _ = std.sync.Mutex.into_inner(move w)
+}
