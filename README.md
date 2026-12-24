@@ -13,12 +13,13 @@ are all Blood functions.
 
 | File | What it does |
 |---|---|
-| `src/defs.blood` | Towers, elements, creeps and the 30 levels, as pure functions |
+| `src/defs.blood` | 39 towers (four per element and fifteen duals), elements, creeps and the 30 levels, as pure functions |
 | `src/path.blood` | The maze: distances to the Heart and the way each cell leads |
 | `src/board.blood` | One field: creeps, towers, shots, money |
 | `src/brain.blood` | The rival, which also plays the title screen and the balance runs |
 | `src/game.blood` | A match, its modes, and the command log that can replay it |
-| `src/mesh.blood`, `src/models.blood` | A modelling kit and every model built with it |
+| `src/mesh.blood` | A small modelling kit |
+| `src/models.blood`, `src/armory.blood` | Every creep, tower and prop, built with it |
 | `src/synth.blood` | Sound effects and the score |
 | `src/fx.blood` | Droplets, lightning and the stain map |
 | `src/view.blood`, `src/exports.blood` | Camera, frame layout and the functions the page calls |
@@ -26,7 +27,7 @@ are all Blood functions.
 
 ## Check it
 
-    blood test                             # 21 tests, one of them property-based
+    blood test                             # 24 tests, one of them property-based
     blood run --release maul.tune.main     # twelve full matches by the bot, leaks per level
     blood run --release maul.duel.main     # bot against bot in War mode
-    node tools/fuzz.mjs                    # random play, then checks every replay matches
+    node tools/fuzz.mjs                    # random play for a minute, then checks every replay matches

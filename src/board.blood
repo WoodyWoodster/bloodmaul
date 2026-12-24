@@ -25,6 +25,7 @@ pub struct Creep {
     phase: f32
     rem: f32
     mended: u32
+    thrown: u32
 }
 
 @derive(Copy)
@@ -41,6 +42,8 @@ pub struct Tower {
     power: f32
     spent: f32
     kills: u32
+    mark: u32
+    heat: f32
 }
 
 @derive(Copy)
@@ -76,6 +79,9 @@ pub struct Board {
     heads: Vec<u32>
     order: Vec<u32>
     soak: Vec<f32>
+    /// Which elements' walls touch each cell, one bit each, and how many Pylons do.
+    touch: Vec<u32>
+    pylons: Vec<u32>
     elem: [u32; 6]
     picks: u32
     gold: f32
@@ -104,6 +110,7 @@ pub fn Board.new(seed: u64, side: u32) -> Board {
         towers: [], creeps: [], free: [], shots: [], groups: []
         heads: Vec.filled<u32>(CELLS + 1, 0), order: []
         soak: Vec.filled<f32>(CELLS, 0.0)
+        touch: Vec.filled<u32>(CELLS, 0), pylons: Vec.filled<u32>(CELLS, 0)
         elem: [0, 0, 0, 0, 0, 0]
         picks: 1, gold: 120.0, income: 0.0, lives: 20, wave: 0, clock: -1.0, live: 0, kills: 0, leaks: 0
         uid: 1, tick: 0, beat: 0.0, last_bonus: 0.0, payday: PAYDAY, war: false, done: 0, doomed: false, endless_gold: false
@@ -120,6 +127,30 @@ pub fn Board.reroute(mut b: Board) {
     }
 }
 
+/// Work out again what each wall lends to the cells around it.
+priv fn Board.survey(mut b: Board) {
+    for c in 0..CELLS {
+        b.touch[c] = 0
+        b.pylons[c] = 0
+    }
+    for i in 0..b.towers.len() {
+        let t = b.towers[i]
+        if !is_wall(t.kind) { continue }
+        let e: u32 = t.kind / 4
+        let x: u32 = t.cell % W.to_u32()
+        let z: u32 = t.cell / W.to_u32()
+        for k: u64 in 0..4 {
+            let nx: i32 = x.to_i32() + NX[k]
+            let nz: i32 = z.to_i32() + NZ[k]
+            if nx >= 0 && nz >= 0 && nx < W.to_i32() && nz < H.to_i32() {
+                let n: u64 = nz.to_u64() * W + nx.to_u64()
+                b.touch[n] = b.touch[n] | (1 << e)
+                if e == STORM { b.pylons[n] += 1 }
+            }
+        }
+    }
+}
+
 pub fn cell_x(c: u32) -> f32 { (c % W.to_u32()).to_f32() + 0.5 }
 pub fn cell_z(c: u32) -> f32 { (c / W.to_u32()).to_f32() + 0.5 }
 
@@ -131,24 +162,35 @@ pub fn cell_at(x: f32, z: f32) -> u64 {
 
 // ── Building ───────────────────────────────────────────────────────────────────────────────
 
-/// The highest level of `kind` this player's elements allow; 0 means locked.
+/// The highest level of `kind` this player's elements allow; 0 means locked. Lights rise freely
+/// once you hold their element, cores follow its level, and heavies need it at two.
 pub fn Board.cap(b: Board, kind: u32) -> u32 {
-    if kind == CAIRN { return 1 }
     let (x, y) = elems_of(kind)
-    if x == NO_ELEM { return 3 }
+    if x == NO_ELEM { return 0 }
     let a: u32 = b.elem[x.to_u64()]
-    if y == NO_ELEM { return a }
-    std.num.min(a, b.elem[y.to_u64()])
+    if y != NO_ELEM { return std.num.min(a, b.elem[y.to_u64()]) }
+    if a == 0 { return 0 }
+    match role(kind) {
+        0 => 1,
+        1 => 3,
+        3 => if a < 2 { 0 } else { a },
+        _ => a,
+    }
 }
 
-/// Whether `kind` can take the place of a standing tower: anything over a cairn, an element over
-/// a plain tower, or a dual over one of its own two parents.
+/// Whether `kind` can take the place of a standing tower: anything over a wall, anything bigger
+/// over a light, and over a core its own element's heavy or a dual it is half of.
 pub fn takes_over(old: u32, kind: u32) -> bool {
-    if old == CAIRN { return kind != CAIRN }
-    if old < 3 { return kind >= 3 }
-    if old >= 9 || kind < 9 { return false }
-    let (a, b) = elems_of(kind)
-    old - 3 == a || old - 3 == b
+    if is_wall(kind) || old >= DUALS { return false }
+    match role(old) {
+        0 => true,
+        1 => role(kind) != LIGHT,
+        3 => false,
+        _ => {
+            let (a, b) = elems_of(kind)
+            if kind < DUALS { role(kind) == HEAVY && a == old / 4 } else { old / 4 == a || old / 4 == b }
+        }
+    }
 }
 
 /// Why a tower can't go here: 0 it can, 1 taken or out of bounds, 2 gold, 3 locked,
@@ -184,17 +226,19 @@ pub fn Board.build(mut b: Board, mut fx: Fx, kind: u32, cell: u32) -> u32 {
     // The old tower's whole price counts toward the new one, up to its cost.
     let credit: f32 = if b.walls[c] != 0 { std.f32.min(b.towers[(b.walls[c] - 1).to_u64()].spent, cost) } else { 0.0 }
     b.gold -= cost - credit
-    let t = Tower { kind, level: 1, cell, cd: 0.25, aim: 0.0, kick: 0.0, age: 0.0, shots: 0, mode: 0, power: 0.0, spent: cost, kills: 0 }
+    let t = Tower { kind, level: 1, cell, cd: 0.25, aim: 0.0, kick: 0.0, age: 0.0, shots: 0, mode: 0, power: 0.0, spent: cost, kills: 0, mark: 0, heat: 0.0 }
     if b.walls[c] != 0 {
         let i: u64 = (b.walls[c] - 1).to_u64()
         t.spent = std.f32.max(cost, b.towers[i].spent)
         t.mode = b.towers[i].mode
         t.kills = b.towers[i].kills
         b.towers[i] = t
+        b.survey()
     } else {
         b.towers.push(t)
         b.walls[c] = b.towers.len().to_u32()
         b.reroute()
+        b.survey()
     }
     fx.cue(20, cell_x(cell), 0.8, b.side)
     fx.burst(b.side, cell_x(cell), 0.05, cell_z(cell), 12, 1.6, 0.09, (0.92, 0.94, 1.0), 1.0, false)
@@ -206,7 +250,7 @@ pub fn Board.upgrade(mut b: Board, mut fx: Fx, cell: u32) -> u32 {
     if c >= CELLS || b.walls[c] == 0 { return 1 }
     let i: u64 = (b.walls[c] - 1).to_u64()
     let t = b.towers[i]
-    if t.kind == CAIRN || t.level >= 3 { return 1 }
+    if is_wall(t.kind) || t.level >= 3 { return 1 }
     if b.cap(t.kind) <= t.level { return 3 }
     let cost: f32 = def(t.kind, t.level + 1).cost
     if b.gold < cost { return 2 }
@@ -236,6 +280,7 @@ pub fn Board.sell(mut b: Board, mut fx: Fx, cell: u32) -> u32 {
     b.towers.truncate(last)
     b.walls[c] = 0
     b.reroute()
+    b.survey()
     fx.cue(22, cell_x(cell), 0.8, b.side)
     fx.burst(b.side, cell_x(cell), 0.3, cell_z(cell), 14, 2.0, 0.1, (0.5, 0.5, 0.56), 1.0, false)
     0
@@ -261,7 +306,7 @@ pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32,
         lane: j * 0.46 * (if kind == COLOSSUS || kind == BRUTE { 0.3 } else { 1.0 })
         yaw: 0.0, hp, full: hp, speed: d.speed * (1.0 + j * 0.1), radius: d.radius, bounty
         slow: 0.0, slow_t: 0.0, stun: 0.0, burn: 0.0, burn_t: 0.0, bleed: 0.0, bleed_t: 0.0
-        flash: 0.0, phase: j * 6.0, rem: 99.0, mended: 0
+        flash: 0.0, phase: j * 6.0, rem: 99.0, mended: 0, thrown: 0
     }
     b.live += 1
     if (try b.free.pop()).ok() is .Some(slot) {
@@ -335,6 +380,7 @@ pub fn Board.hurt(mut b: Board, mut fx: Fx, i: u64, dmg: f32, kind: u32) -> bool
     let (ea, eb) = elems_of(kind)
     let m: f32 = versus(ea, b.creeps[i].elem)
     if eb != NO_ELEM { m = std.f32.max(m, versus(eb, b.creeps[i].elem)) }
+    if b.touch[cell_at(b.creeps[i].x, b.creeps[i].z)] & 32 != 0 { m = m * 1.08 }
     b.creeps[i].hp -= dmg * m
     b.creeps[i].flash = 1.0
     if b.creeps[i].hp <= 0.0 {
@@ -429,6 +475,30 @@ priv fn Board.afflict(mut b: Board, i: u64, d: Def, dmg: f32) {
     b.creeps[i] = c
 }
 
+/// Throw a creep back along the maze, uphill from the Heart, one open cell at a time.
+priv fn Board.banish(mut b: Board, mut fx: Fx, i: u64, steps: u32) {
+    let c = b.creeps[i]
+    if !c.alive || c.kind == COLOSSUS || c.kind == BAT || c.thrown >= 2 { return }
+    fx.burst(b.side, c.x, 0.4, c.z, 10, 2.0, 0.08, (0.6, 0.18, 1.3), 0.0, false)
+    let at: u64 = c.cell.to_u64()
+    for _ in 0..steps {
+        let to: u64 = at
+        for k: u64 in 0..8 {
+            let n = step_cell(b.walls, CELLS, at, k)
+            if n < CELLS && b.next[n].to_u64() == at { to = n }
+        }
+        if to == at { break }
+        at = to
+    }
+    c.thrown += 1
+    c.cell = at.to_u32()
+    c.next = b.next[at]
+    c.x = cell_x(c.cell)
+    c.z = cell_z(c.cell)
+    b.creeps[i] = c
+    fx.burst(b.side, c.x, 0.4, c.z, 10, 1.4, 0.08, (0.6, 0.18, 1.3), 0.0, false)
+}
+
 /// Everything one attack does when it lands on creep `i` (or the ground, if it has gone).
 priv fn Board.land(mut b: Board, mut fx: Fx, kind: u32, level: u32, tower: u32, i: u64, hit: bool, x: f32, y: f32, z: f32, dmg0: f32, crit: bool) {
     let d = def(kind, level)
@@ -441,7 +511,8 @@ priv fn Board.land(mut b: Board, mut fx: Fx, kind: u32, level: u32, tower: u32, 
             if b.creeps[i].kind != COLOSSUS { b.creeps[i].stun = 0.55 }
         }
         b.afflict(i, d, dmg)
-        if b.hurt(mut fx, i, dmg, kind) { kills += 1 }
+        if d.stun > 0.0 && b.creeps[i].kind != COLOSSUS { b.creeps[i].stun = std.f32.max(b.creeps[i].stun, d.stun) }
+        if b.hurt(mut fx, i, dmg, kind) { kills += 1 } else if d.banish > 0 { b.banish(mut fx, i, d.banish) }
         if d.drain > 0.0 { fx.burst(b.side, x, y, z, 3, 1.4, 0.06, (0.5, 0.16, 1.1), 0.0, false) }
     }
     if d.splash > 0.0 {
@@ -466,7 +537,7 @@ priv fn Board.land(mut b: Board, mut fx: Fx, kind: u32, level: u32, tower: u32, 
         b.towers[(b.walls[(tower - 1).to_u64()] - 1).to_u64()].kills += kills
     }
     let c = tint_of(kind)
-    if kind == MORTAR {
+    if kind == SKULLTHROWER {
         fx.burst(b.side, x, 0.1, z, 14, 3.0, 0.1, (0.85, 0.87, 0.95), 1.0, false)
         fx.cue(11, x, 0.55, b.side)
     } else if d.splash > 0.0 {
@@ -476,7 +547,48 @@ priv fn Board.land(mut b: Board, mut fx: Fx, kind: u32, level: u32, tower: u32, 
     }
 }
 
-pub fn Board.muzzle(t: Tower) -> f32 { (if t.kind < 3 { 0.7 } else if t.kind < 9 { 1.0 } else { 1.3 }) + t.level.to_f32() * 0.1 }
+pub fn Board.muzzle(t: Tower) -> f32 {
+    let y: f32 = match role(t.kind) {
+        1 => 0.75,
+        3 => 1.15,
+        _ => if t.kind >= DUALS { 1.3 } else { 1.0 },
+    }
+    y + t.level.to_f32() * 0.1
+}
+
+/// Strike everything in reach at once.
+priv fn Board.nova(mut b: Board, mut fx: Fx, t: Tower, d: Def, dmg: f32) {
+    let x: f32 = cell_x(t.cell)
+    let z: f32 = cell_z(t.cell)
+    let y: f32 = Board.muzzle(t)
+    let rgb = tint_of(t.kind)
+    let s = span_of(x, z, d.range)
+    let drawn: u32 = 0
+    for cz: u64 in s.z0..(s.z1 + 1) {
+        let from: u64 = b.heads[cz * W + s.x0].to_u64()
+        let to: u64 = b.heads[cz * W + s.x1 + 1].to_u64()
+        for o: u64 in from..to {
+            let k: u64 = b.order[o].to_u64()
+            let c = b.creeps[k]
+            if !c.alive || std.f32.hypot(c.x - x, c.z - z) > d.range { continue }
+            if t.kind / 4 == STORM && drawn < 9 {
+                fx.bolt(b.side, (x, y, z), (c.x, c.y + c.radius, c.z), 0.05, rgb)
+                drawn += 1
+            }
+            b.land(mut fx, t.kind, t.level, t.cell + 1, k, true, c.x, c.y + c.radius, c.z, dmg, false)
+        }
+    }
+    if t.kind / 4 == FROST {
+        // A ring of frost running outward.
+        for i: u32 in 0..26 {
+            let a: f32 = i.to_f32() * 0.24166
+            fx.beam(Beam {
+                ax: x + a.cos() * d.range * 0.35, ay: 0.12, az: z + a.sin() * d.range * 0.35, bx: x + a.cos() * d.range, by: 0.12, bz: z + a.sin() * d.range
+                life: 0.3, span: 0.3, size: 0.05, r: rgb.0, g: rgb.1, b: rgb.2, side: b.side
+            })
+        }
+    }
+}
 
 priv fn Board.fire(mut b: Board, mut fx: Fx, ti: u64, slot: u32) {
     let t = b.towers[ti]
@@ -491,9 +603,16 @@ priv fn Board.fire(mut b: Board, mut fx: Fx, ti: u64, slot: u32) {
     t.aim = std.f32.atan2(c.x - x, c.z - z)
     let crit: bool = d.crit > 0 && t.shots % d.crit == 0
     let dmg: f32 = d.dmg * (1.0 + t.power)
+    if d.feast { dmg = dmg * (1.0 + std.f32.min(t.kills.to_f32() * 0.02, 2.0)) }
+    if d.ramp {
+        t.heat = if t.mark == c.uid { std.f32.min(t.heat + 0.2, 4.0) } else { 0.0 }
+        t.mark = c.uid
+        dmg = dmg * (1.0 + t.heat)
+    }
+    t.cd = d.cd / (1.0 + b.pylons[t.cell.to_u64()].to_f32() * 0.06)
     b.towers[ti] = t
     let hy: f32 = c.y + c.radius
-    fx.cue(if t.kind < 3 { t.kind } else { 3 + elems_of(t.kind).0 }, x, 0.3 + t.level.to_f32() * 0.08, b.side)
+    fx.cue(if t.kind == SKULLTHROWER { 2 } else if t.kind == BARB { 1 } else { 3 + elems_of(t.kind).0 }, x, (if role(t.kind) == LIGHT || d.ramp { 0.16 } else { 0.3 }) + t.level.to_f32() * 0.08, b.side)
     if d.speed > 0.0 {
         let far: f32 = std.f32.hypot(c.x - x, c.z - z)
         b.shots.push(Shot {
@@ -503,9 +622,13 @@ priv fn Board.fire(mut b: Board, mut fx: Fx, ti: u64, slot: u32) {
         })
         return
     }
+    if d.nova {
+        b.nova(mut fx, t, d, dmg)
+        return
+    }
     // Instant attacks: void lances one creep, storm jumps from creep to creep.
     let rgb = tint_of(t.kind)
-    let w: f32 = 0.045 + t.level.to_f32() * 0.014
+    let w: f32 = (if role(t.kind) == LIGHT { 0.026 } else { 0.045 }) + t.level.to_f32() * 0.014 + t.heat * 0.012
     fx.bolt(b.side, (x, y, z), (c.x, hy, c.z), w, rgb)
     b.land(mut fx, t.kind, t.level, t.cell + 1, slot.to_u64(), true, c.x, hy, c.z, dmg, crit)
     let px: f32 = c.x
@@ -549,6 +672,14 @@ priv fn Board.walk(mut b: Board, mut fx: Fx) {
             continue
         }
         let v: f32 = c.speed
+        let by: u32 = if c.kind == BAT { 0 } else { b.touch[cell_at(c.x, c.z)] }
+        if by & 8 != 0 { v = v * 0.88 }
+        if by & 16 != 0 { c.hp = std.f32.max(c.hp - c.full * 0.003 * DT, 0.01) }
+        if by & 1 != 0 && (b.tick + c.uid) % 40 == 0 {
+            let at: u64 = cell_at(c.x, c.z)
+            b.soak[at] = std.f32.min(b.soak[at] + 0.04, 12.0)
+            fx.splat(b.side, c.x, c.z, 0.1, 0.4, 0)
+        }
         if c.slow_t > 0.0 {
             c.slow_t -= DT
             v = v * (1.0 - std.f32.min(c.slow, 0.7))
@@ -631,6 +762,18 @@ priv fn Board.mend(mut b: Board, mut fx: Fx) {
     }
 }
 
+priv fn Board.held(b: Board, t: Tower, range: f32) -> Option<u32> {
+    if t.mark == 0 { return .None }
+    for i in 0..b.creeps.len() {
+        if b.creeps[i].uid == t.mark {
+            let c = b.creeps[i]
+            if c.alive && std.f32.hypot(c.x - cell_x(t.cell), c.z - cell_z(t.cell)) <= range { return .Some(i.to_u32()) }
+            return .None
+        }
+    }
+    .None
+}
+
 priv fn Board.shoot(mut b: Board, mut fx: Fx) {
     for i in 0..b.towers.len() {
         let t = b.towers[i]
@@ -647,9 +790,12 @@ priv fn Board.shoot(mut b: Board, mut fx: Fx) {
             t.power = std.f32.min(wet * 0.02, 1.0)
         }
         b.towers[i] = t
-        if t.cd <= 0.0 && t.kind != CAIRN && b.live > 0 {
+        if t.cd <= 0.0 && !is_wall(t.kind) && b.live > 0 {
             let d = def(t.kind, t.level)
-            if b.seek(cell_x(t.cell), cell_z(t.cell), d.range, t.mode, d.ground, 0) is .Some(slot) {
+            // A Crucible stays on its target for as long as it can reach it.
+            let hold: Option<u32> = if d.ramp { b.held(t, d.range) } else { .None }
+            let pick: Option<u32> = if hold.is_some() { hold } else { b.seek(cell_x(t.cell), cell_z(t.cell), d.range, t.mode, d.ground, 0) }
+            if pick is .Some(slot) {
                 b.fire(mut fx, i, slot)
             } else {
                 b.towers[i].cd = 0.05
@@ -664,22 +810,22 @@ priv fn Board.fly(mut b: Board, mut fx: Fx) {
         let s = b.shots[i]
         let c = b.creeps[s.slot.to_u64()]
         let on: bool = c.alive && c.uid == s.uid
-        if on && s.kind != MORTAR {
+        if on && s.kind != SKULLTHROWER {
             s.tx = c.x
             s.ty = c.y + c.radius
             s.tz = c.z
         }
         s.t += DT
         let u: f32 = std.f32.min(s.t / s.span, 1.0)
-        let lob: f32 = if s.kind == MORTAR { 1.9 } else { 0.25 }
+        let lob: f32 = if s.kind == SKULLTHROWER { 1.9 } else { 0.25 }
         s.x = std.f32.lerp(s.sx, s.tx, u)
         s.z = std.f32.lerp(s.sz, s.tz, u)
-        s.y = std.f32.lerp(s.sy, if s.kind == MORTAR { 0.0 } else { s.ty }, u) + lob * 4.0 * u * (1.0 - u)
+        s.y = std.f32.lerp(s.sy, if s.kind == SKULLTHROWER { 0.0 } else { s.ty }, u) + lob * 4.0 * u * (1.0 - u)
         if u >= 1.0 {
             let last: u64 = b.shots.len() - 1
             b.shots[i] = b.shots[last]
             b.shots.truncate(last)
-            b.land(mut fx, s.kind, s.level, s.tower, s.slot.to_u64(), on && s.kind != MORTAR, s.x, s.y, s.z, s.dmg, s.crit)
+            b.land(mut fx, s.kind, s.level, s.tower, s.slot.to_u64(), on && s.kind != SKULLTHROWER, s.x, s.y, s.z, s.dmg, s.crit)
         } else {
             b.shots[i] = s
             i += 1
@@ -740,7 +886,7 @@ pub fn Board.step(mut b: Board, mut fx: Fx) {
 /// The glow colour of a tower, brighter than white where it should bloom.
 pub fn tint_of(kind: u32) -> (f32, f32, f32) {
     let (a, b) = elems_of(kind)
-    if a == NO_ELEM { return (1.0, 0.85, 0.6) }
+    if a > 5 { return (1.0, 0.85, 0.6) }
     let x = elem_rgb(a)
     if b == NO_ELEM { return x }
     let y = elem_rgb(b)
@@ -764,8 +910,9 @@ test "a maze can never be sealed, whatever you try to build" (seed: u64, mut ran
     fx.quiet = true
     let b = Board.new(seed, 0)
     b.gold = 100000.0
+    let _ = b.pick(BLOOD)
     for _ in 0..random.pick(160) {
-        let _ = b.build(mut fx, CAIRN, random.pick(CELLS).to_u32())
+        let _ = b.build(mut fx, own(BLOOD, WALL), random.pick(CELLS).to_u32())
         assert b.dist[ENTRY] < FAR
     }
 }
@@ -775,6 +922,7 @@ test "towers kill, creeps pay, and the books balance" {
     fx.quiet = true
     let b = Board.new(3, 0)
     b.gold = 5000.0
+    let _ = b.pick(BONE)
     for x: u32 in 2..9 { assert b.build(mut fx, BARB, 5 * 11 + x) == 0 }
     let before: f32 = b.gold
     b.call_wave(mut fx)
@@ -786,23 +934,50 @@ test "towers kill, creeps pay, and the books balance" {
     assert alive == b.live
 }
 
-test "infusing trades the old tower in at full price" {
+test "a tower built over trades in at full price" {
     let fx = Fx.new(0)
     fx.quiet = true
     let b = Board.new(3, 0)
     assert b.pick(FROST) == 0
     let start: f32 = b.gold
-    assert b.build(mut fx, BARB, 60) == 0
-    assert b.build(mut fx, 3 + FROST, 60) == 0
-    assert b.gold == start - def(3 + FROST, 1).cost
-    assert b.build(mut fx, BARB, 60) == 1
-    assert takes_over(3 + FROST, dual_kind(FROST, VOID)) && !takes_over(3 + FROST, dual_kind(BLOOD, VOID))
+    assert b.build(mut fx, own(FROST, LIGHT), 60) == 0
+    assert b.build(mut fx, own(FROST, CORE), 60) == 0
+    assert b.gold == start - def(own(FROST, CORE), 1).cost
+    assert b.build(mut fx, own(FROST, LIGHT), 60) == 1
+    assert takes_over(own(FROST, CORE), dual_kind(FROST, VOID)) && !takes_over(own(FROST, CORE), dual_kind(BLOOD, VOID))
+    assert takes_over(own(FROST, CORE), own(FROST, HEAVY)) && !takes_over(own(FROST, CORE), own(VOID, HEAVY))
+}
+
+test "an element opens only its own towers, and its heavy waits for level two" {
+    let b = Board.new(3, 0)
+    for k: u32 in 0..TOWER_KINDS { assert b.cap(k) == 0 }
+    b.picks = 2
+    assert b.pick(STORM) == 0
+    for k: u32 in 0..TOWER_KINDS { assert (b.cap(k) > 0) == (k / 4 == STORM && role(k) != HEAVY && k < DUALS) }
+    assert b.pick(STORM) == 0
+    assert b.cap(own(STORM, HEAVY)) == 2
+}
+
+test "an Unmaker throws a creep back along the way it came" {
+    let fx = Fx.new(0)
+    fx.quiet = true
+    let b = Board.new(3, 0)
+    b.add_creep(THRALL, NO_ELEM, 1.0e6, 1.0, ENTRY.to_u32(), 5.5, 0.5, false)
+    for _ in 0..400 { b.step(mut fx) }
+    let before: u32 = b.dist[b.creeps[0].cell.to_u64()]
+    b.banish(mut fx, 0, 4)
+    assert b.dist[b.creeps[0].cell.to_u64()] >= before + 40
+    b.banish(mut fx, 0, 1)
+    let there: u32 = b.creeps[0].cell
+    b.banish(mut fx, 0, 4)
+    assert b.creeps[0].cell == there
 }
 
 test "selling before the first wave gives everything back" {
     let fx = Fx.new(0)
     fx.quiet = true
     let b = Board.new(3, 0)
+    let _ = b.pick(BONE)
     let start: f32 = b.gold
     assert b.build(mut fx, BARB, 60) == 0
     assert b.sell(mut fx, 60) == 0

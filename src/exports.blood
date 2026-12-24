@@ -153,10 +153,10 @@ pub fn bm_hud(h: u64, picked: u32, mut out: [f32]) {
         out[32] = 1.0
         out[33] = t.kind.to_f32()
         out[34] = t.level.to_f32()
-        out[35] = d.dmg * (1.0 + t.power)
+        out[35] = d.dmg * (1.0 + t.power) * (if d.feast { 1.0 + std.f32.min(t.kills.to_f32() * 0.02, 2.0) } else { 1.0 })
         out[36] = d.cd
         out[37] = d.range
-        out[38] = if t.kind != maul.CAIRN && t.level < 3 { maul.def(t.kind, t.level + 1).cost } else { 0.0 }
+        out[38] = if !maul.is_wall(t.kind) && t.level < 3 { maul.def(t.kind, t.level + 1).cost } else { 0.0 }
         out[39] = (t.spent * (if a.game.boards[0].wave == 0 { 1.0 } else { 0.75 })).round()
         out[40] = t.mode.to_f32()
         out[41] = t.kills.to_f32()
@@ -177,7 +177,9 @@ pub fn bm_catalog(mut out: [u8]) -> u32 {
         let (a, b) = maul.elems_of(k)
         if k > 0 { s.push_str(",") }
         s.push_str("{\"name\":\"${maul.TOWER_NAMES[k.to_u64()]}\",\"a\":$a,\"b\":$b,\"cost\":${d.cost.to_u32()},\"dmg\":${d.dmg},\"cd\":${d.cd},\"range\":${d.range}")
-        s.push_str(",\"splash\":${d.splash},\"slow\":${d.slow},\"burn\":${d.burn},\"bleed\":${d.bleed},\"chain\":${d.chain},\"crit\":${d.crit},\"drain\":${d.drain},\"ground\":${d.ground}}")
+        s.push_str(",\"splash\":${d.splash},\"slow\":${d.slow},\"burn\":${d.burn},\"bleed\":${d.bleed},\"chain\":${d.chain},\"crit\":${d.crit},\"drain\":${d.drain},\"ground\":${d.ground},\"role\":${maul.role(k)}")
+        if k < maul.DUALS { s.push_str(",\"text\":\"${maul.TOWER_TEXT[k.to_u64()]}\"") }
+        s.push_str("}")
     }
     s.push_str("],\"elems\":[")
     for e: u64 in 0..6 {
@@ -323,7 +325,7 @@ pub fn main(flag: u32) -> u32 {
         let f: [f32; 64] = [0.0; 64]
         let g: [f32; 64] = [0.0; 64]
         let i: [f32; 16] = [0.0; 16]
-        let u: [u32; 96] = [0; 96]
+        let u: [u32; 160] = [0; 160]
         let b: [u8; 4] = [0; 4]
         let h = bm_open(0, 1, 2)
         let _ = bm_replay(0, 1, 2, 0, u[0..0])

@@ -37,10 +37,13 @@ pub fn Brain.new(seed: u64, side: u64, pace: f32) -> Brain {
 pub fn worth(d: Def) -> f32 {
     let k: f32 = 1.0 + d.splash * 1.1 + d.burn * 0.5 + d.bleed * 0.7 + d.slow * 1.4 + d.chain.to_f32() * 0.42
     if d.crit > 0 { k += 2.0 / d.crit.to_f32() }
+    if d.nova { k = k * 3.0 }
+    if d.ramp { k = k * 2.6 }
+    if d.feast { k = k * 1.7 }
+    if d.banish > 0 { k = k * 2.0 }
+    k += d.stun
     d.dmg / d.cd * k * (1.0 + d.drain * 14.0)
 }
-
-priv fn plain(kind: u32) -> f32 { if kind < 3 { 0.7 } else { 1.0 } }
 
 @derive(Copy)
 struct Buy { cell: u32, kind: u32, up: bool, cost: f32, value: f32 }
@@ -88,22 +91,22 @@ priv fn Brain.best(m: Brain, b: Board) -> Option<Buy> {
     let top: Option<Buy> = .None
     let score: f32 = 0.0
     for t in b.towers {
-        if t.kind != CAIRN && t.level < 3 && b.cap(t.kind) > t.level {
+        if !is_wall(t.kind) && t.level < 3 && b.cap(t.kind) > t.level {
             let a = def(t.kind, t.level)
             let d = def(t.kind, t.level + 1)
-            let v: f32 = (worth(d) - worth(a)) * plain(t.kind) * cover(path, t.cell, d.range) / d.cost
+            let v: f32 = (worth(d) - worth(a)) * cover(path, t.cell, d.range) / d.cost
             if v > score && d.cost <= purse {
                 score = v
                 top = .Some(Buy { cell: t.cell, kind: t.kind, up: true, cost: d.cost, value: v })
             }
         }
-        if t.kind < 9 {
-            let old: f32 = worth(def(t.kind, t.level)) * plain(t.kind)
-            for k: u32 in 1..TOWER_KINDS {
+        if t.kind < DUALS {
+            let old: f32 = worth(def(t.kind, t.level))
+            for k: u32 in 0..TOWER_KINDS {
                 if b.cap(k) > 0 && takes_over(t.kind, k) {
                     let d = def(k, 1)
                     let cost: f32 = std.f32.max(d.cost - t.spent, 0.0)
-                    let v: f32 = (worth(d) * plain(k) - old) * cover(path, t.cell, d.range) / (cost + 1.0)
+                    let v: f32 = (worth(d) - old) * cover(path, t.cell, d.range) / (cost + 1.0)
                     if v > score && cost <= purse {
                         score = v
                         top = .Some(Buy { cell: t.cell, kind: k, up: false, cost, value: v })
@@ -154,7 +157,7 @@ pub fn Brain.think(mut m: Brain, mut b: Board, mut fx: Fx, war: bool) -> Option<
     while m.at < target && b.walls[m.plan[m.at].to_u64()] != 0 { m.at += 1 }
     if m.at < target {
         let cell: u32 = m.plan[m.at]
-        if b.build(mut fx, CAIRN, cell) == 4 { m.at += 1 }
+        if b.build(mut fx, own(m.want[0], WALL), cell) == 4 { m.at += 1 }
         return .None
     }
     if m.best(b) is .Some(buy) {

@@ -199,39 +199,40 @@ priv fn Scene.mark(mut v: Scene, a: (f32, f32, f32), b: (f32, f32, f32), size: f
     v.marks.push(alpha)
 }
 
-const TOPS: [f32; 9] = [0.0, 0.62, 0.26, 0.5, 0.72, 0.8, 0.42, 0.6, 0.5]
-
-/// Draw one tower. Also used for the ghost under the finger and the shop's portraits.
+/// Draw one tower. Also used for the ghost under the finger and the shop's portraits. A dual
+/// stands on its first element's core and wears its second's.
 pub fn Scene.tower(mut v: Scene, kind: u32, level: u32, cell: u32, x: f32, z: f32, aim: f32, kick: f32, age: f32, time: f32, ghost: f32) {
     let (a, b) = maul.elems_of(kind)
     let t = maul.tint_of(kind)
     let grow: f32 = if age < 0.35 { let u: f32 = age / 0.35; 1.0 + (u * 9.0).sin() * 0.16 * (1.0 - u) - (1.0 - u) * (1.0 - u) * 0.6 } else { 1.0 }
     let phase: f32 = time + cell.to_f32() * 0.7
     let p = Put { x, y: 0.0, z, phase, chill: ghost, r: t.0, g: t.1, b: t.2, scale: grow }
-    if kind == maul.CAIRN {
-        v.put(models.BASE, Put { yaw: (cell * 37 % 64).to_f32() * 0.1, tall: 0.86 + (cell * 13 % 8).to_f32() * 0.05, ..p })
+    if maul.is_wall(kind) {
+        // Quarter turns, so no two neighbours match but Rime still reads as a wall.
+        v.put(models.BASE + kind.to_u64(), Put { yaw: (cell * 7 % 4).to_f32() * (if kind / 4 == maul.FROST { 3.14159 } else { 1.5708 }), tall: 0.9 + (cell * 13 % 8).to_f32() * 0.035, ..p })
         return
     }
-    let lv: f32 = level.to_f32()
-    let size: f32 = (0.84 + lv * 0.08) * grow
-    let trunk: u64 = if kind < 3 { kind } else { a + 3 }.to_u64()
-    let crown: u64 = if kind < 3 { kind } else if b == maul.NO_ELEM { a + 3 } else { b + 3 }.to_u64()
-    let dual: bool = kind >= 9
-    let floor: f32 = if kind < 3 { 0.0 } else { 0.17 }
+    let dual: bool = kind >= maul.DUALS
+    let trunk: u32 = if dual { maul.own(a, maul.CORE) } else { kind }
+    let top: u32 = if dual { maul.own(b, maul.CORE) } else { kind }
+    let light: bool = maul.role(kind) == maul.LIGHT
+    let size: f32 = (0.84 + level.to_f32() * 0.08) * (if maul.role(kind) == maul.HEAVY { 1.06 } else if light { 1.14 } else { 1.0 }) * grow
+    let floor: f32 = if light { 0.0 } else { 0.17 }
     let tall: f32 = if dual { 1.22 } else { 1.0 }
-    if kind >= 3 { v.put(models.PLINTH + std.num.clamp(level, 1, 3).to_u64() - 1, p) }
-    v.put(models.BASE + trunk, Put { y: floor * grow, scale: size, tall, ..p })
-    let turns: bool = crown == 1 || crown == 2 || crown == 4
+    if !light { v.put(models.PLINTH + std.num.clamp(level, 1, 3).to_u64() - 1, p) }
+    v.put(models.BASE + trunk.to_u64(), Put { y: floor * grow, scale: size, tall, ..p })
+    // Lancet, Barb, Ossuary, Skullthrower and Icicle turn to face what they shoot.
+    let turns: bool = top == 1 || top / 4 == maul.BONE || top == 13
     let back: f32 = if turns { kick * 0.08 } else { 0.0 }
-    v.put(models.HEAD + crown, Put {
+    v.put(models.HEAD + top.to_u64(), Put {
         x: x - aim.sin() * back, z: z - aim.cos() * back
-        y: floor * grow + TOPS[trunk] * size * tall
+        y: floor * grow + armory.TOPS[trunk.to_u64()] * size * tall
         yaw: if turns { aim } else { 0.0 }
         scale: size * (if dual { 1.12 } else { 1.0 }) * (if turns { 1.0 } else { 1.0 + kick * 0.14 })
         ..p
     })
     if level >= 3 {
-        v.put(models.CROWN, Put { y: floor + (if kind < 3 { 0.5 } else { 0.78 }) * tall, phase: time, ..p })
+        v.put(models.CROWN, Put { y: floor + (if light { 0.5 } else { 0.78 }) * tall, phase: time, ..p })
     }
 }
 
@@ -282,10 +283,10 @@ priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool) {
     }
     for s in b.shots {
         let t = maul.tint_of(s.kind)
-        if s.kind == maul.BARB || s.kind == 4 {
+        if s.kind == maul.BARB || s.kind == 6 {
             let yaw: f32 = std.f32.atan2(s.tx - s.sx, s.tz - s.sz)
-            v.put(models.SPIKE, Put { x: ox + s.x, y: s.y, z: s.z, yaw, scale: (if s.kind == 4 { 1.5 } else { 0.95 }) * (if s.crit { 1.7 } else { 1.0 }), ..base })
-        } else if s.kind == maul.MORTAR {
+            v.put(models.SPIKE, Put { x: ox + s.x, y: s.y, z: s.z, yaw, scale: (if s.kind == 6 { 1.5 } else { 0.95 }) * (if s.crit { 1.7 } else { 1.0 }), ..base })
+        } else if s.kind == maul.SKULLTHROWER {
             v.put(models.BOULDER, Put { x: ox + s.x, y: s.y, z: s.z, yaw: time * 9.0, scale: 0.8 + s.level.to_f32() * 0.2, ..base })
         } else {
             let k: f32 = 0.085 + s.level.to_f32() * 0.022

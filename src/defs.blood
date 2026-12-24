@@ -9,10 +9,15 @@ pub const EXIT: u64 = 181
 pub const DT: f32 = 0.016666667
 pub const FAR: u32 = 1_000_000
 
-pub const CAIRN: u32 = 0
-pub const BARB: u32 = 1
-pub const MORTAR: u32 = 2
-pub const TOWER_KINDS: u32 = 24
+/// Towers 0 to 23 are four per element, in this order. From 24 come the fifteen duals.
+pub const WALL: u32 = 0
+pub const LIGHT: u32 = 1
+pub const CORE: u32 = 2
+pub const HEAVY: u32 = 3
+pub const DUALS: u32 = 24
+pub const TOWER_KINDS: u32 = 39
+pub const BARB: u32 = 5
+pub const SKULLTHROWER: u32 = 7
 pub const NO_ELEM: u32 = 9
 
 // Elements, in ring order: each one beats the next.
@@ -48,13 +53,26 @@ pub struct Def {
     drain: f32 = 0.0
     speed: f32 = 9.0
     ground: bool = false
+    /// Hits everything in reach at once.
+    nova: bool = false
+    /// Builds up while it stays on one target.
+    ramp: bool = false
+    /// Gains strength with every kill, for good.
+    feast: bool = false
+    /// Steps thrown back along the maze.
+    banish: u32 = 0
+    stun: f32 = 0.0
 }
 
-/// Plain towers do 70% against anything with an element.
+/// The tower of element `e` in role `r`.
+pub fn own(e: u32, r: u32) -> u32 { e * 4 + r }
+/// WALL, LIGHT, CORE or HEAVY; duals count as CORE.
+pub fn role(kind: u32) -> u32 { if kind >= DUALS { CORE } else { kind % 4 } }
+pub fn is_wall(kind: u32) -> bool { role(kind) == WALL }
+
 /// How hard an attack of element `a` hits a creep of element `d`.
 pub fn versus(a: u32, d: u32) -> f32 {
-    if d > 5 { return 1.0 }
-    if a > 5 { return 0.7 }
+    if a > 5 || d > 5 { return 1.0 }
     if (a + 1) % 6 == d { return 1.75 }
     if (d + 1) % 6 == a { return 0.6 }
     1.0
@@ -62,9 +80,8 @@ pub fn versus(a: u32, d: u32) -> f32 {
 
 /// The two elements of a tower kind; `NO_ELEM` where it has none.
 pub fn elems_of(kind: u32) -> (u32, u32) {
-    if kind < 3 { return (NO_ELEM, NO_ELEM) }
-    if kind < 9 { return (kind - 3, NO_ELEM) }
-    let k: u32 = 9
+    if kind < DUALS { return (kind / 4, NO_ELEM) }
+    let k: u32 = DUALS
     for a: u32 in 0..6 {
         for b: u32 in (a + 1)..6 {
             if k == kind { return (a, b) }
@@ -76,24 +93,46 @@ pub fn elems_of(kind: u32) -> (u32, u32) {
 
 /// The dual tower that joins elements `a` and `b`.
 pub fn dual_kind(a: u32, b: u32) -> u32 {
-    for k: u32 in 9..TOWER_KINDS {
+    for k: u32 in DUALS..TOWER_KINDS {
         let (x, y) = elems_of(k)
         if (x == a && y == b) || (x == b && y == a) { return k }
     }
-    CAIRN
+    TOWER_KINDS
 }
 
+/// The twenty-four towers that belong to one element.
 pub fn single_def(kind: u32) -> Def {
     match kind {
+        // Blood: bleeds, and grows on what it kills.
         0 => Def { cost: 4.0, dmg: 0.0, cd: 1.0, range: 0.0 },
-        1 => Def { cost: 12.0, dmg: 7.0, cd: 0.7, range: 2.6, speed: 13.0 },
-        2 => Def { cost: 30.0, dmg: 15.0, cd: 1.7, range: 3.4, splash: 1.0, speed: 5.0, ground: true },
-        3 => Def { cost: 45.0, dmg: 13.0, cd: 0.6, range: 2.6, bleed: 0.9 },
-        4 => Def { cost: 45.0, dmg: 34.0, cd: 1.15, range: 3.3, crit: 4, speed: 14.0 },
-        5 => Def { cost: 55.0, dmg: 18.0, cd: 1.0, range: 2.8, chain: 4, speed: 0.0 },
-        6 => Def { cost: 45.0, dmg: 14.0, cd: 0.9, range: 2.7, slow: 0.38, splash: 0.7, speed: 8.0 },
-        7 => Def { cost: 50.0, dmg: 9.0, cd: 0.45, range: 2.2, burn: 0.8, splash: 0.65, speed: 7.0 },
-        8 => Def { cost: 60.0, dmg: 21.0, cd: 1.1, range: 3.0, drain: 0.045, speed: 0.0 },
+        1 => Def { cost: 13.0, dmg: 4.0, cd: 0.45, range: 2.4, bleed: 0.55, speed: 12.0 },
+        2 => Def { cost: 45.0, dmg: 13.0, cd: 0.6, range: 2.6, bleed: 0.9 },
+        3 => Def { cost: 135.0, dmg: 40.0, cd: 0.8, range: 2.9, bleed: 0.6, feast: true, speed: 10.0 },
+        // Bone: slow and heavy, with the longest reach.
+        4 => Def { cost: 3.0, dmg: 0.0, cd: 1.0, range: 0.0 },
+        5 => Def { cost: 12.0, dmg: 9.0, cd: 0.85, range: 2.9, speed: 13.0 },
+        6 => Def { cost: 45.0, dmg: 34.0, cd: 1.15, range: 3.3, crit: 4, speed: 14.0 },
+        7 => Def { cost: 130.0, dmg: 82.0, cd: 1.8, range: 4.0, splash: 1.2, speed: 5.0, ground: true },
+        // Storm: instant, and never only one target.
+        8 => Def { cost: 5.0, dmg: 0.0, cd: 1.0, range: 0.0 },
+        9 => Def { cost: 15.0, dmg: 7.5, cd: 0.8, range: 2.4, chain: 2, speed: 0.0 },
+        10 => Def { cost: 55.0, dmg: 21.0, cd: 1.0, range: 2.8, chain: 4, speed: 0.0 },
+        11 => Def { cost: 140.0, dmg: 27.0, cd: 1.2, range: 2.3, nova: true, speed: 0.0 },
+        // Frost: little damage, much delay.
+        12 => Def { cost: 5.0, dmg: 0.0, cd: 1.0, range: 0.0 },
+        13 => Def { cost: 13.0, dmg: 6.5, cd: 0.8, range: 2.5, slow: 0.2, speed: 11.0 },
+        14 => Def { cost: 45.0, dmg: 14.0, cd: 0.9, range: 2.7, slow: 0.38, splash: 0.7, speed: 8.0 },
+        15 => Def { cost: 130.0, dmg: 25.0, cd: 1.9, range: 2.3, slow: 0.55, nova: true, stun: 0.45, speed: 0.0 },
+        // Flame: short reach, fast, everything burns.
+        16 => Def { cost: 5.0, dmg: 0.0, cd: 1.0, range: 0.0 },
+        17 => Def { cost: 12.0, dmg: 3.6, cd: 0.4, range: 2.0, splash: 0.4, burn: 0.3, speed: 9.0 },
+        18 => Def { cost: 50.0, dmg: 9.0, cd: 0.45, range: 2.2, burn: 0.8, splash: 0.65, speed: 7.0 },
+        19 => Def { cost: 140.0, dmg: 13.0, cd: 0.25, range: 2.6, burn: 0.3, ramp: true, speed: 0.0 },
+        // Void: takes a share, and takes back the ground they gained.
+        20 => Def { cost: 5.0, dmg: 0.0, cd: 1.0, range: 0.0 },
+        21 => Def { cost: 14.0, dmg: 11.0, cd: 0.9, range: 2.8, drain: 0.03, speed: 0.0 },
+        22 => Def { cost: 55.0, dmg: 24.0, cd: 0.95, range: 3.0, drain: 0.045, speed: 0.0 },
+        23 => Def { cost: 135.0, dmg: 80.0, cd: 2.0, range: 3.2, drain: 0.05, banish: 4, speed: 0.0 },
         _ => Def { cost: 0.0, dmg: 0.0, cd: 1.0, range: 0.0 },
     }
 }
@@ -102,10 +141,10 @@ priv fn hi(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
 
 /// A dual tower is worked out from its two parents, so all fifteen follow one rule.
 pub fn base_def(kind: u32) -> Def {
-    if kind < 9 { return single_def(kind) }
+    if kind < DUALS { return single_def(kind) }
     let (ea, eb) = elems_of(kind)
-    let a = single_def(ea + 3)
-    let b = single_def(eb + 3)
+    let a = single_def(own(ea, CORE))
+    let b = single_def(own(eb, CORE))
     let cd: f32 = (a.cd + b.cd) * 0.5
     let dps: f32 = a.dmg / a.cd + b.dmg / b.cd
     Def {
@@ -127,14 +166,15 @@ pub fn base_def(kind: u32) -> Def {
 /// Stats at `level` (1 to 3); `cost` is the price of reaching that level from the one below.
 pub fn def(kind: u32, level: u32) -> Def {
     let d = base_def(kind)
+    let light: bool = role(kind) == LIGHT
     if level == 2 {
-        d.cost = d.cost * (if kind < 3 { 2.6 } else { 1.9 })
+        d.cost = d.cost * (if light { 2.6 } else { 1.9 })
         d.dmg = d.dmg * 2.8
         d.range += 0.2
     }
     if level >= 3 {
-        d.cost = d.cost * (if kind < 3 { 8.0 } else { 4.6 })
-        d.dmg = d.dmg * (if kind < 3 { 7.0 } else { 9.0 })
+        d.cost = d.cost * (if light { 8.0 } else { 4.6 })
+        d.dmg = d.dmg * (if light { 7.0 } else { 9.0 })
         d.range += 0.45
         if d.chain > 0 { d.chain += 2 }
         d.splash = d.splash * 1.25
@@ -144,24 +184,56 @@ pub fn def(kind: u32, level: u32) -> Def {
     d
 }
 
-pub const TOWER_NAMES: [str; 24] = [
-    "Cairn", "Barb", "Maw",
-    "Bloodfont", "Ossuary", "Stormcoil", "Frostspire", "Brazier", "Voidstone",
+pub const TOWER_NAMES: [str; 39] = [
+    "Scab", "Lancet", "Bloodfont", "Red Altar",
+    "Barrow", "Barb", "Ossuary", "Skullthrower",
+    "Pylon", "Spark", "Stormcoil", "Thunderhead",
+    "Rime", "Icicle", "Frostspire", "Glacier",
+    "Cinders", "Torch", "Brazier", "Crucible",
+    "Hollow", "Wisp", "Voidstone", "Unmaker",
     "Marrow Press", "Arrhythmia", "Red Winter", "Bloodboiler", "The Thirst",
     "Thunder Idol", "Glacial Tusk", "Pyre", "Grave Eye",
     "Blizzard", "Cinderstorm", "Null Coil",
     "Thermal Shock", "Absolute Zero", "Black Sun",
 ]
 
+/// What makes each element's own towers different, in a line.
+pub const TOWER_TEXT: [str; 24] = [
+    "Wall. Creeps that brush it leave blood on the snow.",
+    "Quick needles that open bleeding wounds.",
+    "Bleeds hard, and hits harder over bloody snow.",
+    "Grows 2% stronger with every kill, up to triple.",
+    "Wall. The cheapest one there is.",
+    "A plain bone bow with a long reach.",
+    "Every fourth bolt impales for triple damage and stuns.",
+    "Lobs a skull that bursts on the ground. Can't hit bats.",
+    "Wall. Towers touching it fire 6% faster, up to four Pylons.",
+    "A small arc that jumps once.",
+    "Lightning that jumps between four creeps.",
+    "Strikes everything in reach at once.",
+    "Wall. Creeps beside it walk 12% slower.",
+    "Chips away and chills.",
+    "Chills everything near the hit to a crawl.",
+    "Freezes everything around it, then holds it slow.",
+    "Wall. Creeps beside it smoulder.",
+    "Short reach, but it never stops spitting fire.",
+    "Splashes fire that keeps burning.",
+    "Its beam climbs to five times the damage on one target.",
+    "Wall. Creeps beside it take 8% more damage.",
+    "Takes a sliver of the health a creep has left.",
+    "Tears away a share of the health a creep has left.",
+    "Throws a creep back four steps, twice at most. Not bosses.",
+]
+
 pub const ELEM_NAMES: [str; 6] = ["Blood", "Bone", "Storm", "Frost", "Flame", "Void"]
 
 pub const ELEM_TEXT: [str; 6] = [
-    "Bleeds what it hits. Hits harder where the snow is already red.",
-    "Slow, heavy bolts. Every fourth one impales and stuns.",
-    "Lightning that jumps between creeps.",
-    "Chills everything near the hit to a crawl.",
-    "Fast bursts that splash and keep burning.",
-    "Tears away a share of the health a creep has left.",
+    "Opens wounds and grows on every kill.",
+    "Slow, heavy and long of reach.",
+    "Never hits only one of them.",
+    "Little damage, a great deal of delay.",
+    "Up close, fast, and everything burns.",
+    "Takes their health, then their progress.",
 ]
 
 @derive(Copy)
@@ -218,10 +290,10 @@ pub fn wave(seed: u64, n: u32) -> Wave {
     let grow: f32 = std.f32.pow(1.172, x) * (1.0 + x * 0.21)
     let boss: bool = k == COLOSSUS
     let pay: f32 = (if boss { 60.0 } else { 32.0 }) + x * 9.0
-    let hard: f32 = if n == 17 { 1.25 } else if n == LAST_WAVE { 0.8 } else { 1.0 }
+    let hard: f32 = if n == 17 { 1.25 } else if n == LAST_WAVE { 0.58 } else { 1.0 }
     Wave {
         kind: k
-        elem: if n < 3 { NO_ELEM } else { e }
+        elem: if n < 5 { NO_ELEM } else { e }
         count: c.count.to_u32()
         hp: 21.0 * grow * c.hp * hard
         bounty: pay / c.count
@@ -253,7 +325,7 @@ test "every pair of elements has exactly one dual tower" {
         for b: u32 in 0..6 {
             if a != b {
                 let k = dual_kind(a, b)
-                assert k >= 9 && k < TOWER_KINDS
+                assert k >= DUALS && k < TOWER_KINDS
                 assert k == dual_kind(b, a)
             }
         }
@@ -264,7 +336,7 @@ test "every price and every income is whole gold" {
     for k: u32 in 0..TOWER_KINDS {
         for l: u32 in 1..4 {
             let c: f32 = def(k, l).cost
-            assert c == c.floor() && c >= 4.0
+            assert c == c.floor() && c >= 3.0
         }
     }
     for i: u32 in 0..SENDS {
@@ -299,5 +371,19 @@ test "waves only get harder over a full cycle" {
         let b = wave(9, n + 20)
         assert a.kind == b.kind || n > 30 || n + 20 > 30
         assert b.hp * b.count.to_f32() > a.hp * a.count.to_f32()
+    }
+}
+
+test "no two of the thirty-nine towers are alike" {
+    for a: u32 in 0..TOWER_KINDS {
+        assert TOWER_NAMES[a.to_u64()].len() > 2
+        for b: u32 in (a + 1)..TOWER_KINDS {
+            assert TOWER_NAMES[a.to_u64()] != TOWER_NAMES[b.to_u64()]
+            if !is_wall(a) && !is_wall(b) {
+                let x = def(a, 1)
+                let y = def(b, 1)
+                assert x.dmg != y.dmg || x.cd != y.cd || x.range != y.range
+            }
+        }
     }
 }

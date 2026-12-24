@@ -17,7 +17,7 @@ const boot = async saved => {
   const blood = await wake(raw), e = blood.e, cat = blood.catalog(), canvas = $('c');
   const gfx = makeRenderer(canvas, blood); if (!gfx) { text($('waitS'), 'This browser has WebGL 2 turned off, and the game needs it.'); return; }
   const sound = makeSound(blood); sound.on = store.get('sound') ?? true; sound.music = store.get('music') ?? true;
-  const pics = {}, pic = (k, l = 1) => pics[k + '.' + l] ??= (() => { const p = blood.portrait(k, l); return gfx.portrait(p.inst, p.runs, k >= 100 ? [1, 0.75, 0.42, 1.1, 1.05, 0.75, 0.5, 0.85, 2.1][k - 100] : k < 1 ? 0.85 : k < 3 ? 1.15 : k < 9 ? 1.5 : 1.85, 168); })();
+  const pics = {}, pic = (k, l = 1) => pics[k + '.' + l] ??= (() => { const p = blood.portrait(k, l); return gfx.portrait(p.inst, p.runs, k >= 100 ? [1, 0.75, 0.42, 1.1, 1.05, 0.75, 0.5, 0.85, 2.1][k - 100] : [0.8, 1.15, 1.5, 1.62][cat.towers[k].role] + (k > 23 ? 0.35 : 0), 168); })();
 
   let h = 0n, mode = DEMO, seed = 1, hard = store.get('hard') ?? 2, hud = new Float32Array(64), speed = 1, paused = false, sheet = null, tab = 'build';
   let stainAt = -9, ghost = NONE, picked = OUT, cell = -1, why = 0, zoom = 1, panX = 0, panZ = 0, side = 0, wantSide = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, scale = 1;
@@ -31,7 +31,7 @@ const boot = async saved => {
   };
   const command = (op, a = 0, c = 0) => e.bm_command(h, op, a, c);
   const toast = s => { const t = $('toast'); t.style.marginTop = mode === WAR ? '52px' : 0; text(t, s); t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 1900); };
-  const save = () => { if (mode !== MAUL || hud[1] === 2 || hud[3] < 1) return; store.set('run', { seed, hard, tick: hud[2], level: hud[3], lives: hud[4], log: blood.log(h) }); };
+  const save = () => { if (mode !== MAUL || hud[1] === 2 || hud[3] < 1) return; store.set('run', { v: 2, seed, hard, tick: hud[2], level: hud[3], lives: hud[4], log: blood.log(h) }); };
 
   // ── Layout ──
   const layout = () => {
@@ -43,7 +43,7 @@ const boot = async saved => {
   // ── Title ──
   const titleScreen = () => {
     const box = $('hard'); box.replaceChildren(...HARD.map(([n, l], i) => { const b = make('button', { class: i === hard ? 'on' : '', onclick() { hard = i; store.set('hard', i); titleScreen(); sound.start(); sound.play(40); } }, make('b', { textContent: l }), n); b.setAttribute('aria-pressed', i === hard); return b; }));
-    const run = store.get('run'), b = $('resume'); show(b, !!run); if (run) { b.replaceChildren(make('b', { textContent: 'Continue at level ' + run.level }), make('small', { textContent: `${HARD[run.hard][0]}, ${run.lives} ${run.lives === 1 ? 'life' : 'lives'} left` })); document.querySelector('[data-mode="0"]').classList.toggle('main', false); } else document.querySelector('[data-mode="0"]').classList.add('main');
+    let run = store.get('run'); if (run && run.v !== 2) { store.set('run', null); run = null; } const b = $('resume'); show(b, !!run); if (run) { b.replaceChildren(make('b', { textContent: 'Continue at level ' + run.level }), make('small', { textContent: `${HARD[run.hard][0]}, ${run.lives} ${run.lives === 1 ? 'life' : 'lives'} left` })); document.querySelector('[data-mode="0"]').classList.toggle('main', false); } else document.querySelector('[data-mode="0"]').classList.add('main');
   };
   const fresh = () => (Math.random() * 1e9) >>> 0;
   $('resume').onclick = () => { sound.start(); const run = store.get('run'); if (!run) return; text($('waitS'), 'Replaying your run'); show($('wait'), true); setTimeout(() => { open(MAUL, run.seed, run.hard, run); show($('wait'), false); pause(); }, 60); };
@@ -56,13 +56,13 @@ const boot = async saved => {
   const choose = () => {
     const have = i => hud[11 + i], first = !hud.slice(11, 17).some(Boolean);
     const rows = cat.elems.map((el, i) => {
-      const lv = have(i), duo = lv ? [] : cat.towers.map((t, k) => [t, k]).filter(([t, k]) => k > 8 && (t.a === i && have(t.b) || t.b === i && have(t.a))).map(([t]) => t.name);
+      const lv = have(i), duo = lv ? [] : cat.towers.map((t, k) => [t, k]).filter(([t, k]) => k > 23 && (t.a === i && have(t.b) || t.b === i && have(t.a))).map(([t]) => t.name);
       const p = make('span', { class: 'pips' }, ...[1, 2, 3].map(j => make('i', { class: j <= lv ? 'on' : '' }))); p.style.setProperty('--c', TINT[i]);
-      return make('button', { class: 'el', disabled: lv >= 3, onclick() { sound.start(); if (command(6, i) === 0) { sound.play(21); closeSheet(); if (hud[3] > 0 && !store.get('infuse')) { store.set('infuse', 1); toast('Build over an old tower to infuse it. Its cost counts toward the new one.'); } shopKey = ''; refresh(); if (hud[10] > 0) choose(); } } },
-        make('img', { src: pic(3 + i, Math.min(3, lv + 1)), alt: '' }),
-        make('span', {}, make('b', { textContent: el.name }), make('small', { textContent: lv ? `Raises every ${el.name} tower's limit to level ${lv + 1}.` : el.text }), make('small', { textContent: `Beats ${cat.elems[BEATS(i)].name}, fears ${cat.elems[FEARS(i)].name}` }), duo.length ? make('small', { class: 'duo', textContent: 'Unlocks ' + duo.join(', ') }) : ''), first ? '' : p);
+      return make('button', { class: 'el', disabled: lv >= 3, onclick() { sound.start(); if (command(6, i) === 0) { sound.play(21); closeSheet(); if (hud[3] > 0 && !store.get('infuse')) { store.set('infuse', 1); toast('Build a bigger tower over an old one. The old price counts toward it.'); } shopKey = ''; refresh(); if (hud[10] > 0) choose(); } } },
+        make('span', { class: 'quad' }, ...[0, 1, 2, 3].map(r => make('img', { src: pic(i * 4 + r), alt: '' }))),
+        make('span', {}, make('b', { textContent: el.name }), make('small', { textContent: lv === 1 ? `Unlocks ${cat.towers[i * 4 + 3].name}, and level 2.` : lv ? 'Raises its towers to level 3.' : el.text }), make('small', { textContent: `Beats ${cat.elems[BEATS(i)].name}, fears ${cat.elems[FEARS(i)].name}` }), duo.length ? make('small', { class: 'duo', textContent: 'Unlocks ' + duo.join(', ') }) : ''), first ? '' : p);
     });
-    card('pick', make('h2', { textContent: first ? 'Choose your element' : 'Choose an element' }), make('p', { textContent: first ? 'You get another choice every five levels. Two different elements join into a dual tower.' : 'Take a new one to unlock dual towers, or raise one you have.' }), make('div', { class: 'els' }, ...rows));
+    card('pick', make('h2', { textContent: first ? 'Choose your element' : 'Choose an element' }), make('p', { textContent: first ? 'Each has four towers of its own. You choose again every five levels, and two elements join into a dual tower.' : 'Take a new one to unlock dual towers, or raise one you have.' }), make('div', { class: 'els' }, ...rows));
   };
   const hood = () => { const d = make('dl', { id: 'hood' }); return d; };
   const fillHood = () => { const d = $('hood'); if (!d) return; const rows = [['Simulation tick', meter.sim < 1 ? Math.round(meter.sim * 1000) + ' µs' : meter.sim.toFixed(1) + ' ms'], ['Laying out a frame', meter.frame < 1 ? Math.round(meter.frame * 1000) + ' µs' : meter.frame.toFixed(1) + ' ms'], ['Creeps alive', Math.round(hud[8]).toLocaleString()], ['Whole game, compiled', Math.round(raw.length / 1024) + ' KB'], ['Asset files', '0']]; d.replaceChildren(...rows.flatMap(([a, b]) => [make('dt', { textContent: a }), make('dd', { textContent: b })])); };
@@ -83,21 +83,23 @@ const boot = async saved => {
   };
 
   // ── Dock ──
-  const cap = k => { if (k === 0) return 1; const t = cat.towers[k]; if (t.a > 5) return 3; return t.b > 5 ? hud[11 + t.a] : Math.min(hud[11 + t.a], hud[11 + t.b]); };
+  const cap = k => { const t = cat.towers[k], a = hud[11 + t.a]; if (t.b < 6) return Math.min(a, hud[11 + t.b]); return !a ? 0 : t.role === 0 ? 1 : t.role === 1 ? 3 : t.role === 3 && a < 2 ? 0 : a; };
+  const inShop = k => cap(k) > 0 || cat.towers[k].role === 3 && hud[11 + cat.towers[k].a] > 0;
   const dots = t => make('em', {}, ...[t.a, t.b].filter(x => x < 6).map(x => { const s = make('span', { class: 'dot' }); s.style.background = TINT[x]; return s; }));
   const traits = t => [t.chain && 'chains', t.slow && 'slows', t.splash && 'splashes', t.burn && 'burns', t.bleed && 'bleeds', t.crit && 'impales', t.drain && 'drains', t.ground && 'ground only'].filter(Boolean).join(', ');
+  const told = {}, cap1 = s => s.replace(/^./, c => c.toUpperCase());
   const drawShop = () => {
-    const list = cat.towers.map((t, k) => k).filter(k => cap(k) > 0), key = list.join() + '|' + list.map(k => +(hud[5] >= cat.towers[k].cost)).join('') + '|' + ghost;
+    const list = cat.towers.map((t, k) => k).filter(inShop), key = list.join() + '|' + list.map(k => +(hud[5] >= cat.towers[k].cost)).join('') + '|' + ghost;
     if (key === shopKey) return; const grew = shopKey.split('|')[0] !== list.join(), row = $('shop'), x = row.scrollLeft; shopKey = key;
-    row.replaceChildren(...list.map(k => { const t = cat.towers[k]; const b = make('button', { class: 'tile' + (hud[5] < t.cost ? ' poor' : '') + (k === ghost ? ' on' : ''), onclick() { sound.start(); sound.play(40); arm(ghost === k ? NONE : k); } }, make('img', { src: pic(k), alt: '', draggable: false }), dots(t), make('b', { textContent: t.name }), make('span', { textContent: t.cost })); b.setAttribute('aria-label', `${t.name}, ${t.cost} gold${traits(t) ? ', ' + traits(t) : ''}`); return b; }));
+    row.replaceChildren(...list.map(k => { const t = cat.towers[k], shut = cap(k) === 0; const b = make('button', { class: 'tile' + (shut || hud[5] < t.cost ? ' poor' : '') + (k === ghost ? ' on' : ''), onclick() { sound.start(); sound.play(40); if (shut) { toast(`${t.name} needs ${cat.elems[t.a].name} at level 2`); return; } arm(ghost === k ? NONE : k); if (ghost === k && !told[k]) { told[k] = 1; toast(t.text ?? cap1(traits(t)) + '.'); } } }, make('img', { src: pic(k), alt: '', draggable: false }), dots(t), make('b', { textContent: t.name }), make('span', { textContent: shut ? cat.elems[t.a].name + ' 2' : t.cost })); b.setAttribute('aria-label', `${t.name}, ${shut ? 'locked' : t.cost + ' gold'}. ${t.text ?? traits(t)}`); return b; }));
     row.scrollLeft = grew && list.length > 5 && x > 0 ? x : x;
   };
   const drawSends = () => { const key = cat.sends.map(s => +(hud[5] >= s.cost)).join(''); if (drawSends.k === key && $('sends').childElementCount) return; drawSends.k = key; const x = $('sends').scrollLeft;
     $('sends').replaceChildren(...cat.sends.map((s, i) => make('button', { class: 'tile' + (hud[5] < s.cost ? ' poor' : ''), onclick() { const r = command(7, i); r ? toast(WHY[2]) : (sound.play(40), toast(`${s.count} ${cat.creeps[s.kind]} sent. Income up ${+s.income.toFixed(1)}.`)); } }, make('img', { src: pic(100 + s.kind), alt: '', draggable: false }), make('b', { textContent: `${s.count} ${cat.creeps[s.kind]}` }), make('span', { textContent: s.cost })))); $('sends').scrollLeft = x; };
   const drawSel = () => {
     const k = hud[33], t = cat.towers[k], lv = hud[34], up = hud[38], key = [picked, k, lv, hud[5] >= up, hud[39], hud[40], hud[41], hud[42].toFixed(1), hud[43]].join(); if (key === selKey) return; selKey = key;
-    const el = $('sel'), wall = k === 0, locked = up && hud[43] <= lv, stat = wall ? 'A wall and nothing more. Build any tower on top and its cost counts toward it.' : `Level ${lv} of 3. ${Math.round(hud[35])} damage every ${hud[36].toFixed(1)} s, reach ${hud[37].toFixed(1)}`;
-    el.replaceChildren(make('img', { src: pic(k, lv), alt: '' }), make('div', {}, make('h2', { textContent: t.name }), make('p', { textContent: stat }), wall ? '' : make('p', { textContent: [traits(t).replace(/^./, c => c.toUpperCase()), hud[42] > 0.02 && `+${Math.round(hud[42] * 100)}% from bloody snow`, `${hud[41]} kills`].filter(Boolean).join('. ') })),
+    const el = $('sel'), wall = t.role === 0, locked = up && hud[43] <= lv, stat = wall ? t.text + ' Build on top of it any time; its price counts.' : `Level ${lv} of 3. ${Math.round(hud[35])} damage every ${hud[36].toFixed(1)} s, reach ${hud[37].toFixed(1)}`;
+    el.replaceChildren(make('img', { src: pic(k, lv), alt: '' }), make('div', {}, make('h2', { textContent: t.name }), make('p', { textContent: stat }), wall ? '' : make('p', { textContent: [t.text?.replace(/\.$/, '') ?? cap1(traits(t)), hud[42] > 0.02 && `+${Math.round(hud[42] * 100)}% from bloody snow`, `${hud[41]} kills`].filter(Boolean).join('. ') })),
       make('div', { class: 'acts' }, wall ? '' : make('button', { class: 'act main', disabled: !up || locked, onclick() { const r = command(2, 0, picked); if (r) { toast(WHY[r]); } } , textContent: !up ? 'Fully raised' : locked ? (t.b < 6 ? 'Raise both elements' : `Needs more ${cat.elems[t.a].name}`) : `Upgrade for ${Math.round(up)}` }), wall ? '' : make('button', { class: 'act', onclick() { command(4, (hud[40] + 1) % 3, picked); }, textContent: ['First', 'Toughest', 'Closest'][hud[40]] }), make('button', { class: 'act', onclick() { if (command(3, 0, picked) === 0) { picked = OUT; } }, textContent: `Sell for ${Math.round(hud[39])}` })));
   };
   const drawBath = () => { if ($('sends').dataset.bath) return; $('sends').dataset.bath = 1; };
@@ -184,8 +186,8 @@ const boot = async saved => {
     // Give up a little sharpness before giving up speed.
     if (dt > 0.03 && dt < 0.1) slow++; else slow = Math.max(0, slow - 0.5); if (slow > 45 && scale > 0.55) { scale -= 0.15; slow = 0; layout(); }
   };
-  const hot = window.claude?.hot; hot?.snapshot(() => { save(); return mode === MAUL && hud[3] > 0 ? { seed, hard, tick: hud[2], log: blood.log(h) } : {}; });
-  if (saved?.log) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);
+  const hot = window.claude?.hot; hot?.snapshot(() => { save(); return mode === MAUL && hud[3] > 0 ? { v: 2, seed, hard, tick: hud[2], log: blood.log(h) } : {}; });
+  if (saved?.log && saved.v === 2) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);
   show($('wait'), false); requestAnimationFrame(t => { last = t; frame(t); }); window.bloodmaul = { step, open, blood, command, get h() { return h; }, get hud() { return hud; }, arm, refresh, stop() { window.requestAnimationFrame = () => 0; }, pick: c => { picked = c; }, choose, closeSheet, set side(v) { wantSide = side = v; } };
 };
 const go = d => boot(d).catch(err => { console.error(err); text($('waitS'), 'The game could not start: ' + err.message); show($('wait'), true); });

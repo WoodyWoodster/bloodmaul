@@ -5,7 +5,7 @@ namespace maul.tune
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let line: str = "seed  won wave lives  kills towers  leaks per wave\n"
-        for s: u64 in 1..13 {
+        for s: u64 in 1..19 {
             let g = maul.Game.new(maul.MAUL, s * 7919, 2)
             g.fx.quiet = true
             g.minds.push(maul.Brain.new(s * 31, 0, 0.5))
@@ -23,9 +23,11 @@ pub fn main() fails { std.sys.IoError } {
                     leaks = g.boards[0].leaks
                 }
             }
-            let n: [u32; 3] = [0, 0, 0]
-            for t in g.boards[0].towers { if t.kind > 8 { n[2] += 1 } else if t.kind > 2 { n[1] += 1 } else { n[0] += 1 } }
-            line.push("mix=${n[0]}/${n[1]}/${n[2]} $s  ${g.over}  ${g.boards[0].wave}  ${g.boards[0].lives}  ${g.boards[0].kills}  ${g.boards[0].towers.len()} $marks  min=${g.tick / 3600}\n")
+            let n: [u32; 4] = [0, 0, 0, 0]
+            for t in g.boards[0].towers { if t.kind >= maul.DUALS { n[2] += 1 } else if maul.role(t.kind) == maul.HEAVY { n[3] += 1 } else if maul.role(t.kind) == maul.CORE { n[1] += 1 } else { n[0] += 1 } }
+            let el: str = ""
+            for e in g.minds[0].want { el.push("${maul.ELEM_NAMES[e.to_u64()][0..2]}") }
+            line.push("$el light ${n[0]} core ${n[1]} heavy ${n[3]} dual ${n[2]} | $s  ${g.over}  ${g.boards[0].wave}  ${g.boards[0].lives}  ${g.boards[0].kills}  ${g.boards[0].towers.len()} $marks  min=${g.tick / 3600}\n")
         }
         std.sys.Stdio.write_out(line)?
     }

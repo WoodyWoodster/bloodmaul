@@ -1,0 +1,264 @@
+/// The towers each element owns outright: its wall, its light and its heavy. The six cores live
+/// in `models.blood`, because duals borrow their parts. Every trunk stands on y = 0, and every
+/// head has its own floor at y = 0 for the game to lift into place.
+namespace armory
+
+const DARK: mesh.Ink = mesh.Ink { r: 0.10, g: 0.105, b: 0.13 }
+const ROCK: mesh.Ink = mesh.Ink { r: 0.19, g: 0.195, b: 0.24 }
+const BONE: mesh.Ink = mesh.Ink { r: 0.66, g: 0.58, b: 0.44 }
+const GORE: mesh.Ink = mesh.Ink { r: 0.42, g: 0.012, b: 0.022 }
+const WOOD: mesh.Ink = mesh.Ink { r: 0.19, g: 0.11, b: 0.07 }
+const BRASS: mesh.Ink = mesh.Ink { r: 0.62, g: 0.30, b: 0.10 }
+const RIME: mesh.Ink = mesh.Ink { r: 0.30, g: 0.62, b: 0.85, glow: 0.35 }
+const NIGHT: mesh.Ink = mesh.Ink { r: 0.055, g: 0.035, b: 0.095 }
+const RED: mesh.Ink = mesh.Ink { r: 0.85, g: 0.01, b: 0.035, glow: 1.1 }
+const GOLD: mesh.Ink = mesh.Ink { r: 1.0, g: 0.8, b: 0.2, glow: 1.8 }
+const FIRE: mesh.Ink = mesh.Ink { r: 1.0, g: 0.20, b: 0.015, glow: 0.95 }
+const VIOLET: mesh.Ink = mesh.Ink { r: 0.5, g: 0.12, b: 1.0, glow: 1.9 }
+
+fn turn(i: u32, n: u32, r: f32, y: f32) -> mesh.V3 {
+    let a: f32 = i.to_f32() / n.to_f32() * 6.283185 + 0.4
+    mesh.v(a.cos() * r, y, a.sin() * r)
+}
+
+fn skull(mut m: mesh.Mesh, c: mesh.V3, k: f32, side: f32) {
+    m.ball(c, 0.12 * k, 0.115 * k, 0.13 * k, 7, 0.0, BONE)
+    m.limb(mesh.add(c, mesh.v(0.0, -0.05 * k, 0.06 * k)), mesh.add(c, mesh.v(side * 0.02, -0.1 * k, 0.16 * k)), 0.075 * k, 0.05 * k, 5, BONE.dim(0.9))
+    for i: u32 in 0..2 {
+        let s: f32 = if i == 0 { 1.0 } else { -1.0 }
+        m.ball(mesh.add(c, mesh.v(0.047 * k * s, 0.005, 0.105 * k)), 0.03 * k, 0.03 * k, 0.022 * k, 5, 0.0, NIGHT)
+    }
+}
+
+/// How high each trunk lifts its head.
+pub const TOPS: [f32; 24] = [
+    0.0, 0.5, 0.5, 0.46, 0.0, 0.62, 0.72, 0.26, 0.0, 0.62, 0.8, 0.62,
+    0.0, 0.42, 0.42, 0.1, 0.0, 0.66, 0.6, 0.5, 0.0, 0.3, 0.5, 0.2,
+]
+
+pub fn trunk(mut m: mesh.Mesh, kind: u32) {
+    match kind {
+        0 => {
+            // Scab: a clotted mound with splinters in it.
+            m.ball(mesh.v(-0.13, 0.13, 0.08), 0.29, 0.2, 0.27, 8, 0.24, GORE.dim(0.62))
+            m.ball(mesh.v(0.17, 0.12, -0.08), 0.26, 0.19, 0.28, 8, 0.24, GORE.dim(0.85))
+            m.ball(mesh.v(0.06, 0.29, 0.05), 0.24, 0.18, 0.22, 8, 0.24, GORE.dim(1.1))
+            m.ball(mesh.v(-0.04, 0.45, 0.0), 0.12, 0.1, 0.12, 7, 0.2, GORE.dim(1.5))
+            for i: u32 in 0..5 { m.limb(turn(i, 5, 0.2, 0.15), turn(i, 5, 0.4, 0.42), 0.035, 0.0, 4, BONE.dim(0.8)) }
+        }
+        1 => {
+            // Lancet: a bone tripod.
+            for i: u32 in 0..3 {
+                m.limb(turn(i, 3, 0.3, 0.0), turn(i, 3, 0.05, 0.5), 0.045, 0.035, 5, BONE.dim(0.85))
+                m.ball(turn(i, 3, 0.3, 0.03), 0.06, 0.05, 0.06, 5, 0.0, BONE)
+            }
+            m.limb(mesh.v(0.0, 0.42, 0.0), mesh.v(0.0, 0.53, 0.0), 0.1, 0.08, 7, GORE)
+        }
+        3 => {
+            // Red Altar: steps running with blood, four hooks over them.
+            for i: u32 in 0..3 {
+                let r: f32 = 0.4 - i.to_f32() * 0.08
+                m.limb(mesh.v(0.0, i.to_f32() * 0.13, 0.0), mesh.v(0.0, i.to_f32() * 0.13 + 0.14, 0.0), r, r * 0.94, 8, ROCK.dim(0.7 + i.to_f32() * 0.2))
+            }
+            m.limb(mesh.v(0.0, 0.39, 0.0), mesh.v(0.0, 0.415, 0.0), 0.2, 0.2, 8, RED)
+            for i: u32 in 0..4 {
+                m.tube([turn(i, 4, 0.36, 0.0), turn(i, 4, 0.47, 0.42), turn(i, 4, 0.4, 0.86), turn(i, 4, 0.2, 1.02)], 0.055, 0.01, 6, DARK.dim(1.7))
+                m.limb(turn(i, 4, 0.25, 0.41), turn(i, 4, 0.4, 0.12), 0.035, 0.01, 4, RED)
+            }
+        }
+        4 => {
+            // Barrow: a heap of skulls.
+            for i: u32 in 0..5 { skull(mut m, turn(i, 5, 0.24, 0.11), 1.05 + mesh.hash(i) * 0.25, 0.5) }
+            for i: u32 in 0..3 { skull(mut m, turn(i, 3, 0.11, 0.29), 1.05, -0.4) }
+            skull(mut m, mesh.v(0.0, 0.46, 0.03), 1.1, 0.0)
+            m.limb(mesh.v(-0.36, 0.05, 0.2), mesh.v(0.12, 0.09, 0.38), 0.03, 0.03, 5, BONE.dim(0.8))
+        }
+        5 => models.base(mut m, 1),
+        7 => {
+            models.base(mut m, 2)
+            for i: u32 in 0..3 { skull(mut m, turn(i, 3, 0.36, 0.09), 0.75, 0.2) }
+        }
+        8 => {
+            // Pylon: an iron stake wound in brass.
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.13, 0.0), 0.36, 0.28, 6, ROCK)
+            m.limb(mesh.v(0.0, 0.1, 0.0), mesh.v(0.0, 0.62, 0.0), 0.13, 0.05, 6, DARK.dim(1.5))
+            for i: u32 in 0..3 { m.hoop(mesh.v(0.0, 0.2 + i.to_f32() * 0.12, 0.0), 0.19 - i.to_f32() * 0.032, 0.03, 9, BRASS) }
+            m.ball(mesh.v(0.0, 0.67, 0.0), 0.06, 0.06, 0.06, 7, 0.0, GOLD.dim(0.8))
+        }
+        9 => {
+            // Spark: a lightning rod.
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.1, 0.0), 0.26, 0.2, 6, ROCK.dim(1.2))
+            m.limb(mesh.v(0.0, 0.08, 0.0), mesh.v(0.0, 0.64, 0.0), 0.06, 0.04, 6, WOOD)
+            m.hoop(mesh.v(0.0, 0.42, 0.0), 0.12, 0.022, 9, BRASS)
+            m.hoop(mesh.v(0.0, 0.54, 0.0), 0.1, 0.022, 9, BRASS)
+        }
+        11 => {
+            // Thunderhead: three leaning masts.
+            for i: u32 in 0..3 {
+                m.limb(turn(i, 3, 0.4, 0.0), turn(i, 3, 0.26, 0.78), 0.085, 0.05, 6, DARK.dim(1.5))
+                for k: u32 in 0..3 {
+                    let t: f32 = 0.25 + k.to_f32() * 0.22
+                    let p = mesh.mix(turn(i, 3, 0.4, 0.0), turn(i, 3, 0.26, 0.78), t)
+                    m.hoop(p, 0.12 - k.to_f32() * 0.015, 0.024, 8, BRASS)
+                }
+                m.ball(turn(i, 3, 0.26, 0.82), 0.065, 0.065, 0.065, 7, 0.0, GOLD)
+            }
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.2, 0.0), 0.26, 0.17, 8, ROCK)
+        }
+        12 => {
+            // Rime: a jagged run of ice.
+            for i: u32 in 0..5 {
+                let x: f32 = -0.36 + i.to_f32() * 0.18
+                let h: f32 = 0.38 + mesh.hash(i + 21) * 0.26
+                m.limb(mesh.v(x, 0.0, mesh.hash(i + 4) * 0.12 - 0.06), mesh.v(x * 1.05, h * 0.75, 0.0), 0.17, 0.12, 5, RIME.dim(0.65 + mesh.hash(i + 9) * 0.5))
+                m.limb(mesh.v(x * 1.05, h * 0.75, 0.0), mesh.v(x * 1.1, h, 0.02), 0.12, 0.0, 5, RIME.dim(1.1))
+            }
+            m.gem(mesh.v(0.1, 0.0, 0.2), mesh.v(0.16, 0.3, 0.36), 0.09, 5, RIME)
+            m.gem(mesh.v(-0.15, 0.0, -0.2), mesh.v(-0.2, 0.32, -0.36), 0.09, 5, RIME.dim(0.8))
+        }
+        13 => {
+            // Icicle: a frozen stump.
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.16, 0.0), 0.28, 0.2, 7, ROCK.dim(1.1))
+            m.limb(mesh.v(0.0, 0.12, 0.0), mesh.v(0.0, 0.42, 0.0), 0.15, 0.09, 6, RIME.dim(0.8))
+            for i: u32 in 0..4 { m.gem(turn(i, 4, 0.18, 0.05), turn(i, 4, 0.33, 0.28), 0.055, 5, RIME) }
+        }
+        15 => {
+            // Glacier: a berg that has swallowed its plinth.
+            for i: u32 in 0..8 {
+                let h: f32 = 0.42 + mesh.hash(i + 60) * 0.42
+                m.limb(turn(i, 8, 0.3, 0.0), turn(i, 8, 0.27, h * 0.7), 0.19, 0.13, 5, RIME.dim(0.55 + mesh.hash(i + 30) * 0.45))
+                m.limb(turn(i, 8, 0.27, h * 0.7), turn(i, 8, 0.31, h), 0.13, 0.0, 5, RIME.dim(0.95))
+            }
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.82, 0.0), 0.28, 0.17, 6, RIME.dim(0.85))
+            m.limb(mesh.v(0.0, 0.82, 0.0), mesh.v(0.04, 1.18, 0.0), 0.17, 0.0, 6, RIME.dim(1.2))
+        }
+        16 => {
+            // Cinders: black slag, still hot in the cracks.
+            let slag = mesh.ink(0.055, 0.045, 0.05)
+            m.ball(mesh.v(-0.15, 0.13, 0.1), 0.27, 0.19, 0.25, 7, 0.36, slag)
+            m.ball(mesh.v(0.18, 0.12, -0.1), 0.25, 0.18, 0.27, 7, 0.36, slag.dim(1.5))
+            m.ball(mesh.v(0.02, 0.31, 0.0), 0.22, 0.16, 0.2, 7, 0.36, slag.dim(1.25))
+            for i: u32 in 0..7 { m.ball(turn(i, 7, 0.2 + mesh.hash(i) * 0.09, 0.17 + mesh.hash(i + 5) * 0.12), 0.065, 0.055, 0.065, 5, 0.3, FIRE.lit(0.9)) }
+            m.limb(mesh.v(0.02, 0.4, 0.0), mesh.v(0.02, 0.62, 0.0), 0.07, 0.0, 5, FIRE.anim(mesh.FLICKER, 0.7))
+        }
+        17 => {
+            // Torch: a bound post.
+            for i: u32 in 0..3 { m.limb(turn(i, 3, 0.24, 0.0), turn(i, 3, 0.03, 0.34), 0.045, 0.035, 5, WOOD.dim(0.8)) }
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.62, 0.0), 0.055, 0.05, 6, WOOD.dim(1.2))
+            m.limb(mesh.v(0.0, 0.54, 0.0), mesh.v(0.0, 0.7, 0.0), 0.07, 0.15, 7, DARK.dim(1.6))
+        }
+        19 => {
+            // Crucible: a cauldron of molten iron on clawed feet.
+            for i: u32 in 0..4 { m.tube([turn(i, 4, 0.42, 0.0), turn(i, 4, 0.3, 0.12), turn(i, 4, 0.36, 0.34)], 0.06, 0.05, 5, DARK.dim(1.4)) }
+            m.limb(mesh.v(0.0, 0.1, 0.0), mesh.v(0.0, 0.34, 0.0), 0.2, 0.4, 10, DARK.dim(1.2))
+            m.limb(mesh.v(0.0, 0.34, 0.0), mesh.v(0.0, 0.54, 0.0), 0.4, 0.36, 10, DARK.dim(1.5))
+            m.hoop(mesh.v(0.0, 0.54, 0.0), 0.37, 0.035, 12, DARK.dim(2.2))
+            m.limb(mesh.v(0.0, 0.52, 0.0), mesh.v(0.0, 0.55, 0.0), 0.33, 0.33, 10, FIRE)
+            for i: u32 in 0..5 { m.limb(turn(i, 5, 0.39, 0.5), turn(i, 5, 0.37, 0.22), 0.035, 0.0, 4, FIRE.lit(1.0)) }
+        }
+        20 => {
+            // Hollow: a ring of standing shards round nothing at all.
+            for i: u32 in 0..6 {
+                let h: f32 = 0.34 + mesh.hash(i + 14) * 0.26
+                m.limb(turn(i, 6, 0.3, 0.0), turn(i, 6, 0.25, h * 0.8), 0.13, 0.085, 4, NIGHT)
+                m.limb(turn(i, 6, 0.25, h * 0.8), turn(i, 6, 0.21, h), 0.085, 0.0, 4, NIGHT.dim(1.5))
+            }
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.16, 0.0), 0.2, 0.17, 8, VIOLET.lit(0.7))
+        }
+        21 => {
+            // Wisp: a broken ring of low stones.
+            for i: u32 in 0..4 { m.limb(turn(i, 4, 0.25, 0.0), turn(i, 4, 0.17, 0.3), 0.07, 0.0, 4, NIGHT.dim(1.4)) }
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.07, 0.0), 0.21, 0.16, 7, NIGHT)
+        }
+        _ => {
+            // Unmaker: two black horns holding a hole open.
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.16, 0.0), 0.36, 0.26, 6, NIGHT.dim(1.3))
+            for i: u32 in 0..2 {
+                let s: f32 = if i == 0 { 1.0 } else { -1.0 }
+                m.tube([mesh.v(0.24 * s, 0.05, 0.0), mesh.v(0.46 * s, 0.42, 0.0), mesh.v(0.42 * s, 0.9, 0.0), mesh.v(0.14 * s, 1.2, 0.0)], 0.12, 0.012, 6, NIGHT)
+                m.tube([mesh.v(0.3 * s, 0.2, 0.09), mesh.v(0.47 * s, 0.45, 0.075), mesh.v(0.43 * s, 0.8, 0.06)], 0.018, 0.01, 4, VIOLET)
+            }
+        }
+    }
+}
+
+pub fn head(mut m: mesh.Mesh, kind: u32) {
+    match kind {
+        1 => {
+            // A glass vial of blood behind a long needle.
+            m.limb(mesh.v(0.0, 0.1, -0.24), mesh.v(0.0, 0.1, 0.1), 0.085, 0.085, 8, RED.lit(0.6))
+            m.limb(mesh.v(0.0, 0.1, -0.3), mesh.v(0.0, 0.1, -0.23), 0.1, 0.1, 8, BRASS)
+            m.limb(mesh.v(0.0, 0.1, 0.09), mesh.v(0.0, 0.1, 0.2), 0.1, 0.035, 8, BRASS)
+            m.limb(mesh.v(0.0, 0.1, 0.18), mesh.v(0.0, 0.1, 0.55), 0.02, 0.0, 5, DARK.dim(5.0))
+        }
+        3 => {
+            // The great drop that never falls.
+            m.ball(mesh.v(0.0, 0.26, 0.0), 0.2, 0.2, 0.2, 11, 0.0, RED.anim(mesh.HOVER, 1.0))
+            m.limb(mesh.v(0.0, 0.36, 0.0), mesh.v(0.0, 0.72, 0.0), 0.165, 0.0, 9, RED.anim(mesh.HOVER, 1.0))
+            for i: u32 in 0..5 { m.ball(turn(i, 5, 0.33, 0.12 + mesh.hash(i) * 0.3), 0.035, 0.045, 0.035, 6, 0.0, RED.anim(mesh.SPIN, 0.8)) }
+        }
+        5 => models.head(mut m, 1),
+        7 => {
+            models.head(mut m, 2)
+            skull(mut m, mesh.v(0.0, 0.52, 0.22), 1.25, 0.0)
+        }
+        9 => {
+            m.ball(mesh.v(0.0, 0.1, 0.0), 0.075, 0.075, 0.075, 8, 0.0, GOLD)
+            for i: u32 in 0..2 {
+                let s: f32 = if i == 0 { 1.0 } else { -1.0 }
+                m.tube([mesh.v(0.0, -0.02, 0.0), mesh.v(0.12 * s, 0.05, 0.0), mesh.v(0.1 * s, 0.26, 0.0)], 0.026, 0.008, 5, BRASS)
+            }
+        }
+        11 => {
+            // A little storm cloud, with a storm in it.
+            let cloud = mesh.ink(0.16, 0.16, 0.24).anim(mesh.HOVER, 1.0)
+            m.ball(mesh.v(0.0, 0.36, 0.0), 0.24, 0.15, 0.22, 9, 0.0, cloud)
+            m.ball(mesh.v(0.2, 0.32, 0.05), 0.17, 0.11, 0.16, 8, 0.0, cloud.dim(1.3))
+            m.ball(mesh.v(-0.2, 0.33, -0.03), 0.18, 0.12, 0.17, 8, 0.0, cloud.dim(1.15))
+            m.ball(mesh.v(0.03, 0.46, -0.05), 0.16, 0.12, 0.15, 8, 0.0, cloud.dim(1.6))
+            for i: u32 in 0..3 {
+                let p = turn(i, 3, 0.13, 0.26)
+                let q = mesh.add(p, mesh.v(0.05, -0.14, 0.02))
+                m.limb(p, q, 0.028, 0.018, 4, GOLD.anim(mesh.HOVER, 1.0))
+                m.limb(q, mesh.add(q, mesh.v(-0.07, -0.13, 0.0)), 0.022, 0.0, 4, GOLD.anim(mesh.HOVER, 1.0))
+            }
+        }
+        13 => {
+            m.limb(mesh.v(0.0, 0.14, -0.2), mesh.v(0.0, 0.14, 0.0), 0.02, 0.09, 6, RIME.lit(0.6))
+            m.limb(mesh.v(0.0, 0.14, 0.0), mesh.v(0.0, 0.14, 0.5), 0.09, 0.0, 6, RIME.lit(0.8))
+            m.hoop(mesh.v(0.0, 0.14, 0.0), 0.17, 0.018, 9, RIME.lit(0.5))
+        }
+        15 => {
+            for i: u32 in 0..7 {
+                let y: f32 = 0.55 + mesh.hash(i + 2) * 0.4
+                m.gem(turn(i, 7, 0.44, y), turn(i, 7, 0.44, y + 0.28), 0.055, 5, RIME.lit(0.9).anim(mesh.SPIN, 0.6))
+            }
+        }
+        17 => {
+            m.limb(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.14, 0.0), 0.1, 0.13, 6, FIRE.lit(0.8).anim(mesh.FLICKER, 0.6))
+            m.limb(mesh.v(0.0, 0.14, 0.0), mesh.v(0.0, 0.46, 0.0), 0.13, 0.0, 6, FIRE.anim(mesh.FLICKER, 1.0))
+        }
+        19 => {
+            // A white-hot eye over the melt.
+            m.ball(mesh.v(0.0, 0.42, 0.0), 0.13, 0.13, 0.13, 10, 0.0, mesh.ink(1.0, 0.55, 0.2).lit(1.5).anim(mesh.HOVER, 1.0))
+            for i: u32 in 0..6 {
+                m.limb(turn(i, 6, 0.2, 0.0), turn(i, 6, 0.12, 0.3 + mesh.hash(i) * 0.12), 0.075, 0.0, 5, FIRE.anim(mesh.FLICKER, 0.9))
+            }
+            m.hoop(mesh.v(0.0, 0.42, 0.0), 0.24, 0.022, 12, DARK.dim(2.4).anim(mesh.SPIN, 1.2))
+        }
+        21 => {
+            m.ball(mesh.v(0.0, 0.2, 0.0), 0.095, 0.095, 0.095, 9, 0.0, VIOLET.anim(mesh.HOVER, 1.0))
+            m.limb(mesh.v(0.0, 0.14, 0.0), mesh.v(0.0, -0.06, 0.0), 0.06, 0.0, 6, VIOLET.lit(1.1).anim(mesh.HOVER, 1.0))
+            for i: u32 in 0..3 { m.gem(turn(i, 3, 0.2, 0.1), turn(i, 3, 0.2, 0.24), 0.026, 4, VIOLET.anim(mesh.SPIN, -1.3)) }
+        }
+        23 => {
+            // The hole itself, rimmed with light.
+            m.ball(mesh.v(0.0, 0.42, 0.0), 0.2, 0.2, 0.2, 11, 0.0, NIGHT.dim(0.1).anim(mesh.HOVER, 1.0))
+            m.hoop(mesh.v(0.0, 0.42, 0.0), 0.29, 0.028, 18, VIOLET.anim(mesh.HOVER, 1.0))
+            m.hoop(mesh.v(0.0, 0.42, 0.0), 0.36, 0.012, 18, VIOLET.dim(0.7).anim(mesh.HOVER, 1.0))
+            for i: u32 in 0..6 { m.gem(turn(i, 6, 0.4, 0.25 + mesh.hash(i + 8) * 0.35), turn(i, 6, 0.36, 0.42 + mesh.hash(i + 8) * 0.35), 0.035, 4, NIGHT.dim(2.0).anim(mesh.SPIN, 1.5)) }
+        }
+        // Walls have nothing on top.
+        _ => m.tri(mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.0, 0.0), mesh.v(0.0, 0.0, 0.0), DARK),
+    }
+}
