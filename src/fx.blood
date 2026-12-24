@@ -1,0 +1,199 @@
+/// Everything you see but the rules never read: droplets, sparks, beams, sound cues and the
+/// stain map that remembers where blood fell.
+namespace maul
+
+pub const SX: u64 = 260
+pub const SZ: u64 = 380
+pub const STAIN_PER: f32 = 20.0
+
+@derive(Copy)
+pub struct Bit {
+    x: f32, y: f32, z: f32
+    vx: f32, vy: f32, vz: f32
+    life: f32, span: f32, size: f32
+    r: f32, g: f32, b: f32
+    solid: f32
+    grav: f32
+    wet: bool
+    side: u32
+}
+
+@derive(Copy)
+pub struct Beam {
+    ax: f32, ay: f32, az: f32
+    bx: f32, by: f32, bz: f32
+    life: f32, span: f32, size: f32
+    r: f32, g: f32, b: f32
+    side: u32
+}
+
+@derive(Copy)
+pub struct Cue { id: u32, x: f32, gain: f32, side: u32 }
+
+pub struct Fx {
+    rng: std.rand.Rng
+    bits: Vec<Bit>
+    beams: Vec<Beam>
+    cues: Vec<Cue>
+    stain: Vec<Vec<u8>>
+    row: u64
+    shake: f32
+    quiet: bool
+}
+
+pub fn Fx.new(sides: u64) -> Fx {
+    let stain: Vec<Vec<u8>> = []
+    for _ in 0..sides { stain.push(Vec.filled<u8>(SX * SZ * 2, 0)) }
+    Fx { rng: std.rand.seeded(5), bits: [], beams: [], cues: [], stain: move stain, row: 0, shake: 0.0, quiet: false }
+}
+
+pub fn Fx.cue(mut fx: Fx, id: u32, x: f32, gain: f32, side: u32) {
+    if fx.quiet || fx.cues.len() > 40 { return }
+    fx.cues.push(Cue { id, x, gain, side })
+}
+
+pub fn Fx.beam(mut fx: Fx, move m: Beam) {
+    if fx.quiet || fx.beams.len() > 500 { return }
+    fx.beams.push(m)
+}
+
+/// A soft, ragged splash on the stain map. `ch` 0 is blood and 1 is trodden snow.
+pub fn Fx.splat(mut fx: Fx, side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u64) {
+    if fx.quiet || r <= 0.0 { return }
+    let cx: f32 = (x + 1.0) * STAIN_PER
+    let cz: f32 = (z + 1.0) * STAIN_PER
+    let pr: f32 = r * STAIN_PER
+    let x0: i32 = std.num.max((cx - pr).to_i32(), 0)
+    let x1: i32 = std.num.min((cx + pr).to_i32() + 1, SX.to_i32() - 1)
+    let z0: i32 = std.num.max((cz - pr).to_i32(), 0)
+    let z1: i32 = std.num.min((cz + pr).to_i32() + 1, SZ.to_i32() - 1)
+    let s: u64 = side.to_u64()
+    let pz: i32 = z0
+    while pz <= z1 {
+        let px: i32 = x0
+        while px <= x1 {
+            let dx: f32 = px.to_f32() - cx
+            let dz: f32 = pz.to_f32() - cz
+            let d: f32 = (dx * dx + dz * dz) / (pr * pr)
+            if d < 1.0 {
+                let i: u64 = (pz.to_u64() * SX + px.to_u64()) * 2 + ch
+                let v: f32 = fx.stain[s][i].to_f32() + amount * (1.0 - d) * 255.0
+                fx.stain[s][i] = std.f32.min(v, 255.0).to_u8()
+            }
+            px += 1
+        }
+        pz += 1
+    }
+}
+
+/// Throw `n` bits outward from a point.
+pub fn Fx.burst(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, n: u32, power: f32, size: f32, rgb: (f32, f32, f32), solid: f32, wet: bool) {
+    if fx.quiet { return }
+    for _ in 0..n {
+        if fx.bits.len() > 2600 { return }
+        let a: f32 = fx.rng.unit_f32() * 6.2832
+        let u: f32 = fx.rng.unit_f32()
+        let p: f32 = power * (0.35 + 0.65 * fx.rng.unit_f32())
+        let span: f32 = 0.35 + 0.55 * fx.rng.unit_f32()
+        let k: f32 = 0.6 + 0.8 * fx.rng.unit_f32()
+        fx.bits.push(Bit {
+            x, y, z
+            vx: a.cos() * p * (0.4 + 0.6 * u), vy: p * (0.5 + 0.9 * fx.rng.unit_f32()), vz: a.sin() * p * (0.4 + 0.6 * u)
+            life: span, span: span, size: size * k
+            r: rgb.0, g: rgb.1, b: rgb.2
+            solid: solid
+            grav: if solid > 0.5 { 9.0 } else { 1.5 }
+            wet: wet
+            side: side
+        })
+    }
+}
+
+/// One rising ember or mote.
+pub fn Fx.mote(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, up: f32, span: f32, size: f32, rgb: (f32, f32, f32)) {
+    if fx.quiet || fx.bits.len() > 2200 { return }
+    let jx: f32 = fx.rng.unit_f32() - 0.5
+    let jz: f32 = fx.rng.unit_f32() - 0.5
+    fx.bits.push(Bit {
+        x: x + jx * 0.25, y, z: z + jz * 0.25, vx: jx * 0.4, vy: up, vz: jz * 0.4
+        life: span, span: span, size, r: rgb.0, g: rgb.1, b: rgb.2, solid: 0.0, grav: -0.3, wet: false, side
+    })
+}
+
+/// A lightning bolt: a jagged chain of beams between two points.
+pub fn Fx.bolt(mut fx: Fx, side: u32, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, rgb: (f32, f32, f32)) {
+    if fx.quiet { return }
+    let n: u32 = 5
+    let px: f32 = a.0
+    let py: f32 = a.1
+    let pz: f32 = a.2
+    for i: u32 in 1..(n + 1) {
+        let t: f32 = i.to_f32() / n.to_f32()
+        let j: f32 = if i == n { 0.0 } else { 0.32 }
+        let qx: f32 = std.f32.lerp(a.0, b.0, t) + (fx.rng.unit_f32() - 0.5) * j
+        let qy: f32 = std.f32.lerp(a.1, b.1, t) + (fx.rng.unit_f32() - 0.5) * j
+        let qz: f32 = std.f32.lerp(a.2, b.2, t) + (fx.rng.unit_f32() - 0.5) * j
+        fx.beam(Beam { ax: px, ay: py, az: pz, bx: qx, by: qy, bz: qz, life: 0.16, span: 0.16, size, r: rgb.0, g: rgb.1, b: rgb.2, side })
+        px = qx
+        py = qy
+        pz = qz
+    }
+}
+
+pub fn Fx.step(mut fx: Fx, dt: f32) {
+    fx.shake = std.f32.max(0.0, fx.shake - dt * 1.6)
+    let i: u64 = 0
+    while i < fx.bits.len() {
+        let p = fx.bits[i]
+        p.life -= dt
+        p.vy -= p.grav * dt
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+        p.z += p.vz * dt
+        let landed: bool = p.y < 0.02 && p.vy < 0.0
+        if landed && p.wet { fx.splat(p.side, p.x, p.z, 0.05 + p.size * 1.1, 0.55, 0) }
+        if p.life <= 0.0 || landed {
+            let last: u64 = fx.bits.len() - 1
+            fx.bits[i] = fx.bits[last]
+            fx.bits.truncate(last)
+        } else {
+            fx.bits[i] = p
+            i += 1
+        }
+    }
+    let k: u64 = 0
+    while k < fx.beams.len() {
+        let m = fx.beams[k]
+        m.life -= dt
+        if m.life <= 0.0 {
+            let last: u64 = fx.beams.len() - 1
+            fx.beams[k] = fx.beams[last]
+            fx.beams.truncate(last)
+        } else {
+            fx.beams[k] = m
+            k += 1
+        }
+    }
+    // Fresh snow settles one row at a time: tracks fill in, old blood dulls but never quite goes.
+    fx.row = (fx.row + 1) % SZ
+    let base: u64 = fx.row * SX * 2
+    for s in 0..fx.stain.len() {
+        for x in 0..SX {
+            let j: u64 = base + x * 2
+            let v: u8 = fx.stain[s][j]
+            if v > 96 { fx.stain[s][j] = v - 1 }
+            let t: u8 = fx.stain[s][j + 1]
+            if t > 2 { fx.stain[s][j + 1] = t - 3 }
+        }
+    }
+}
+
+test "blood that lands leaves a stain" {
+    let fx = Fx.new(1)
+    fx.burst(0, 5.5, 0.3, 5.5, 20, 2.0, 0.1, (0.6, 0.0, 0.0), 1.0, true)
+    for _ in 0..120 { fx.step(DT) }
+    let total: u64 = 0
+    for v in fx.stain[0] { total += v.to_u64() }
+    assert total > 500
+    assert fx.bits.len() == 0
+}

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Bloodmaul</title>
+<meta name="claude:search" content="Bloodmaul is a 3D maze tower defense game played in the browser, set on a snowfield at dusk that stains red as creeps die. The player builds a maze of towers, picks from six elements that combine into fifteen dual towers, and holds a beating heart for thirty levels. It has a solo mode, a war mode against a computer rival with sending and income, and a stress test with thousands of creeps. Other names for it: mazing tower defense, maul, tower wars. The game is written in the Blood programming language and runs as WebAssembly.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@500;700;800&family=Grenze+Gotisch:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--night:#17111c;--slate:#251b2b;--edge:#3b2b40;--snow:#f1edf4;--ash:#b9adc0;--blood:#c8152f;--gold:#f0c266;--t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#4a3a52;color:var(--snow);font:500 16px/1.35 "Alegreya Sans",system-ui,sans-serif;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+[hidden]{display:none!important}
+h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;line-height:.95;margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+</style></head><body>
+<canvas id="c" aria-label="The battlefield"></canvas>
+
+<style>
+#top{position:fixed;inset:0 0 auto;padding:calc(var(--t) + 8px) 10px 8px;display:flex;align-items:center;gap:8px;pointer-events:none;max-width:860px;margin:auto}
+#top>*{pointer-events:auto}
+.stat{display:flex;align-items:center;gap:6px;height:44px;padding:0 12px 0 9px;background:var(--night);border-radius:10px;font-weight:800;font-size:20px;font-variant-numeric:tabular-nums}
+.stat svg{width:20px;height:20px;flex:none}
+#lvl{flex:1;height:44px;display:flex;flex-direction:column;justify-content:center;align-items:center;background:var(--night);border-radius:10px;line-height:1.1;overflow:hidden;white-space:nowrap}
+#lvl b{font-size:17px;font-weight:800}#lvl small{font-size:13px;color:var(--ash)}
+.ico{width:44px;height:44px;flex:none;display:grid;place-items:center;background:var(--night);border-radius:10px;font-weight:800;font-size:17px}
+.ico svg{width:20px;height:20px}
+#lives.hit{animation:hit .5s}@keyframes hit{30%{background:var(--blood);transform:scale(1.12)}}
+#rival{position:fixed;top:calc(var(--t) + 60px);right:10px;height:44px;padding:0 14px;background:var(--night);border-radius:10px;font-weight:700;display:flex;gap:8px;align-items:center}
+#rival b{color:#ff6a7c;font-weight:800}
+#toast{position:fixed;left:50%;top:calc(var(--t) + 66px);transform:translate(-50%,-8px);background:var(--snow);color:#231528;font-weight:700;padding:9px 16px;border-radius:10px;opacity:0;transition:.18s;pointer-events:none;max-width:88vw;text-align:center;text-wrap:balance}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+<div id="top" hidden>
+  <div class="stat" id="lives" title="Lives"><svg viewBox="0 0 24 24" fill="#e02443"><path d="M12 21C5 15.500 2 12 2 8a5.200 5.200 0 0 1 10-2.200A5.200 5.200 0 0 1 22 8c0 4-3 7.500-10 13z"/></svg><span id="livesN">20</span></div>
+  <div id="lvl"><b id="lvlN">Level 1</b><small id="lvlS"></small></div>
+  <div class="stat" title="Gold"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#f0c266"/><circle cx="12" cy="12" r="6.500" fill="none" stroke="#a8741f" stroke-width="2"/></svg><span id="gold">0</span></div>
+  <button class="ico" id="speed" aria-label="Game speed">1x</button>
+  <button class="ico" id="menu" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+</div>
+<button id="rival" hidden></button>
+<div id="toast" role="status"></div>
+
+<style>
+#call{position:fixed;right:10px;bottom:calc(var(--b) + 158px);min-height:50px;padding:7px 16px;background:var(--blood);border-radius:10px;text-align:left;line-height:1.15;box-shadow:0 4px 0 #7a0a1c;max-width:calc(100vw - 20px)}
+#call:active{transform:translateY(3px);box-shadow:0 1px 0 #7a0a1c}#call b{display:block;font-size:18px;font-weight:800}#call small{font-size:14px;color:#ffd3d9}
+#call:disabled{background:var(--night);box-shadow:none;cursor:default;transform:none}#call:disabled small{color:var(--ash)}
+#dock{position:fixed;inset:auto 0 0;height:calc(var(--b) + 148px);background:var(--night);border-top:3px solid var(--edge)}
+#dock>div{max-width:860px;margin:auto;height:148px}
+.row{display:flex;gap:7px;overflow-x:auto;padding:9px 10px;height:145px;scrollbar-width:none;touch-action:pan-x}.row::-webkit-scrollbar{display:none}
+.tile{flex:0 0 88px;height:126px;background:var(--slate);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:0 4px 8px;position:relative;line-height:1.1;touch-action:pan-x}
+.tile img{position:absolute;top:0;width:78px;height:78px}.tile b{font-size:14px;font-weight:700;text-align:center;white-space:nowrap}.tile span{color:var(--gold);font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}
+.tile.poor img{opacity:.42;filter:saturate(.4)}.tile.poor span{color:#8d7f92}.tile.on{background:var(--blood)}.tile.on span{color:#fff}
+.tile em{position:absolute;top:6px;left:7px;font-style:normal;display:flex;gap:3px}.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.tabs{position:absolute;left:10px;top:-47px;display:flex;background:var(--night);border-radius:10px 10px 0 0;overflow:hidden}.tabs button{height:44px;padding:0 17px;font-weight:700;color:var(--ash)}.tabs button.on{color:#fff;background:var(--blood)}
+#sel{display:grid;grid-template-columns:84px minmax(0,1fr);gap:0 10px;padding:8px 10px}
+#sel img{width:84px;height:76px;object-fit:cover;background:var(--slate);border-radius:10px}#sel h2{font-size:25px}#sel p{margin:3px 0 0;font-size:14.500px;color:var(--ash);line-height:1.2}
+#sel .acts{grid-column:1/-1;display:flex;gap:7px;margin-top:8px}.act{flex:1;height:46px;border-radius:10px;background:var(--slate);font-weight:700;white-space:nowrap}.act.main{background:var(--blood);flex:1.500}.act:disabled{opacity:.5}
+</style>
+<button id="call" hidden></button>
+<div id="dock" hidden><div>
+  <div class="tabs" id="tabs" hidden><button data-t="build" class="on">Build</button><button data-t="send">Send</button></div>
+  <div class="row" id="shop"></div>
+  <div class="row" id="sends" hidden></div>
+  <div id="sel" hidden></div>
+</div></div>
+
+<style>
+.veil{position:fixed;inset:0;display:grid;overflow:auto;padding:calc(var(--t) + 16px) 16px calc(var(--b) + 16px)}
+#title{align-content:space-between;justify-items:center;background:linear-gradient(#17111cd9,#17111c00 42%,#17111c00 50%,#17111cf2 86%)}
+#title header{text-align:center;padding-top:2vh}#title h1{font-size:clamp(68px,21vw,150px);color:var(--snow);text-shadow:0 5px 0 var(--blood),0 9px 0 #5b0817}
+#title header p{margin:16px 0 0;font-size:18px;font-weight:700;text-shadow:0 1px 6px #17111c}
+.modes{width:100%;max-width:470px;display:grid;gap:8px}
+.mode{min-height:60px;padding:9px 16px;border-radius:12px;background:var(--slate);text-align:left;line-height:1.15}.mode b{display:block;font-size:20px;font-weight:800}.mode small{font-size:15px;color:var(--ash)}
+.mode.main{background:var(--blood);box-shadow:0 4px 0 #7a0a1c}.mode.main small{color:#ffd3d9}
+.pick{display:flex;gap:5px}.pick button{flex:1;min-height:50px;border-radius:10px;background:var(--slate);line-height:1.1;font-weight:700;font-size:14px;color:var(--ash)}.pick button b{display:block;font-size:19px;color:var(--snow)}.pick button.on{background:var(--snow);color:#4a3350}.pick button.on b{color:var(--blood)}
+.sheet{place-items:center;background:#17111cc7}
+.card{width:100%;max-width:560px;background:var(--night);border:3px solid var(--edge);border-radius:16px;padding:18px 16px}
+.card h2{font-size:36px}.card>p{margin:6px 0 11px;line-height:1.25;color:var(--ash)}.card .modes{max-width:none}
+.els{display:grid;gap:6px}.el{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;background:var(--slate);border-radius:12px;padding:5px 12px 5px 5px;line-height:1.15;min-height:72px}
+.el img{width:62px;height:62px}.el b{font-size:19px;font-weight:800}.el small{display:block;font-size:14.500px;color:var(--ash)}.el small.duo{color:var(--gold)}.pips{display:flex;gap:4px}.pips i{width:11px;height:11px;border-radius:50%;border:2px solid var(--ash)}.pips i.on{background:var(--c);border-color:var(--c)}.el:disabled{opacity:.45}
+dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:0 0 14px;font-size:16px}dt{color:var(--ash)}dd{margin:0;font-weight:800;font-variant-numeric:tabular-nums;text-align:right}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#wait{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:var(--night);font-weight:700;text-align:center;padding:24px}
+</style>
+<div id="title" class="veil" hidden>
+  <header><h1>Bloodmaul</h1><p>Maze tower defense, written in Blood</p></header>
+  <div class="modes">
+    <button class="mode main" id="resume" hidden></button>
+    <div class="pick" id="hard" role="group" aria-label="Difficulty, by lives"></div>
+    <button class="mode main" data-mode="0"><b>Maul</b><small>Hold the Heart for 30 levels</small></button>
+    <div class="two"><button class="mode" data-mode="1"><b>War</b><small>Out-send a rival mazer</small></button>
+    <button class="mode" data-mode="2"><b>Bloodbath</b><small>Pour in thousands of creeps</small></button></div>
+  </div>
+</div>
+<div id="sheet" class="veil sheet" hidden><div class="card" id="card"></div></div>
+<div id="wait"><h2 class="big" style="font-size:54px">Bloodmaul</h2><span id="waitS">Building the models, the snow and the music</span></div>
+<script type="module" src="main.js"></script>
+</body></html>

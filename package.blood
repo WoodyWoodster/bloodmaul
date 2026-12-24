@@ -1,0 +1,8 @@
+Package {
+    name: "bloodmaul"
+    src: "src"
+    entry: "maul.web.main"
+    caps: [.Stdio]
+    test_caps: [.Stdio]
+    ffi: Ffi { symbols: ["bm_*"] }
+}

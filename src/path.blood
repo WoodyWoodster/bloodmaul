@@ -1,0 +1,85 @@
+/// The maze: distances to the Heart, and which way every cell leads.
+namespace maul
+
+const NX: [i32; 8] = [0, 1, 0, -1, 1, 1, -1, -1]
+const NZ: [i32; 8] = [1, 0, -1, 0, 1, -1, -1, 1]
+
+/// Fill `dist` with walking distance to the exit (10 a step, 14 a diagonal). `extra` is one more
+/// cell to treat as blocked, so a placement can be tried before it is made; `CELLS` means none.
+pub fn flood(walls: Vec<u32>, extra: u64, mut dist: Vec<u32>, mut queue: Vec<u32>) {
+    dist.clear()
+    for _ in 0..CELLS { dist.push(FAR) }
+    queue.clear()
+    if extra == EXIT { return }
+    dist[EXIT] = 0
+    queue.push(EXIT.to_u32())
+    let at: u64 = 0
+    while at < queue.len() {
+        let c: u64 = queue[at].to_u64()
+        at += 1
+        let d: u32 = dist[c]
+        for k: u64 in 0..8 {
+            let n = step_cell(walls, extra, c, k)
+            if n < CELLS {
+                let nd: u32 = d + (if k < 4 { 10 } else { 14 })
+                if nd < dist[n] {
+                    dist[n] = nd
+                    queue.push(n.to_u32())
+                }
+            }
+        }
+    }
+}
+
+/// The open cell one step from `c` in direction `k`, or `CELLS` when the way is shut. A diagonal
+/// needs both its corners open, so nothing squeezes between two towers.
+pub fn step_cell(walls: Vec<u32>, extra: u64, c: u64, k: u64) -> u64 {
+    let x: i32 = (c % W).to_i32() + NX[k]
+    let z: i32 = (c / W).to_i32() + NZ[k]
+    if x < 0 || z < 0 || x >= W.to_i32() || z >= H.to_i32() { return CELLS }
+    let n: u64 = z.to_u64() * W + x.to_u64()
+    if walls[n] != 0 || n == extra { return CELLS }
+    if k >= 4 {
+        let a: u64 = (c / W) * W + x.to_u64()
+        let b: u64 = z.to_u64() * W + c % W
+        if walls[a] != 0 || walls[b] != 0 || a == extra || b == extra { return CELLS }
+    }
+    n
+}
+
+/// For every cell, the neighbour that leads to the Heart soonest.
+pub fn point_ways(walls: Vec<u32>, extra: u64, dist: Vec<u32>, mut next: Vec<u32>) {
+    next.clear()
+    for c: u64 in 0..CELLS {
+        let best: u64 = c
+        let score: u32 = FAR
+        for k: u64 in 0..8 {
+            let n = step_cell(walls, extra, c, k)
+            if n < CELLS && dist[n] < FAR {
+                let s: u32 = dist[n] + (if k < 4 { 10 } else { 14 })
+                if s < score {
+                    score = s
+                    best = n
+                }
+            }
+        }
+        next.push(best.to_u32())
+    }
+}
+
+test "an open field is a straight walk" {
+    let walls: Vec<u32> = Vec.filled<u32>(CELLS, 0)
+    let dist: Vec<u32> = []
+    let queue: Vec<u32> = []
+    flood(walls, CELLS, mut dist, mut queue)
+    assert dist[ENTRY] == 160
+}
+
+test "a full wall leaves no way through" {
+    let walls: Vec<u32> = Vec.filled<u32>(CELLS, 0)
+    for x in 0..W { walls[8 * W + x] = 1 }
+    let dist: Vec<u32> = []
+    let queue: Vec<u32> = []
+    flood(walls, CELLS, mut dist, mut queue)
+    assert dist[ENTRY] == FAR
+}

@@ -1,0 +1,32 @@
+# Bloodmaul
+
+A maze tower defense written in [Blood](https://github.com/anomalyco/blood) (0.0.22). It runs in a browser as one
+WebAssembly module with no imports. There are no asset files: models, textures, effects and music
+are all Blood functions.
+
+## Build and play
+
+    sh build.sh                            # needs blood 0.0.22, clang 16+ and wasm-ld
+    python3 -m http.server -d web          # then open http://localhost:8000
+
+## What is where
+
+| File | What it does |
+|---|---|
+| `src/defs.blood` | Towers, elements, creeps and the 30 levels, as pure functions |
+| `src/path.blood` | The maze: distances to the Heart and the way each cell leads |
+| `src/board.blood` | One field: creeps, towers, shots, money |
+| `src/brain.blood` | The rival, which also plays the title screen and the balance runs |
+| `src/game.blood` | A match, its modes, and the command log that can replay it |
+| `src/mesh.blood`, `src/models.blood` | A modelling kit and every model built with it |
+| `src/synth.blood` | Sound effects and the score |
+| `src/fx.blood` | Droplets, lightning and the stain map |
+| `src/view.blood`, `src/exports.blood` | Camera, frame layout and the functions the page calls |
+| `web/` | The host: WebGL drawing and shaders, buttons, touch, audio playback |
+
+## Check it
+
+    blood test                             # 21 tests, one of them property-based
+    blood run --release maul.tune.main     # twelve full matches by the bot, leaks per level
+    blood run --release maul.duel.main     # bot against bot in War mode
+    node tools/fuzz.mjs                    # random play, then checks every replay matches

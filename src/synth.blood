@@ -1,0 +1,427 @@
+/// Sound with no samples. Effects are a few layered oscillators; the score is written as it
+/// plays, bar by bar, and thickens as the field fills up.
+namespace synth
+
+const TAU: f32 = 6.2831855
+
+pub const SINE: u32 = 0
+pub const TRI: u32 = 1
+pub const SAW: u32 = 2
+pub const NOISE: u32 = 3
+pub const SQUARE: u32 = 4
+
+@derive(Copy)
+pub struct Layer {
+    wave: u32
+    f0: f32
+    f1: f32
+    glide: f32 = 0.1
+    at: f32 = 0.0
+    attack: f32 = 0.002
+    decay: f32 = 0.2
+    cut0: f32 = 12000.0
+    cut1: f32 = 12000.0
+    gain: f32 = 0.5
+    drive: f32 = 1.0
+    wobble: f32 = 0.0
+}
+
+@overflow(wrap)
+priv fn grain(mut s: u32) -> f32 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    (s & 65535).to_f32() / 32768.0 - 1.0
+}
+
+priv fn osc(wave: u32, p: f32) -> f32 {
+    match wave {
+        0 => (p * TAU).sin(),
+        1 => 4.0 * (p - 0.5).abs() - 1.0,
+        2 => 2.0 * p - 1.0,
+        4 => if p < 0.5 { 0.8 } else { -0.8 },
+        _ => 0.0,
+    }
+}
+
+priv fn soft(x: f32) -> f32 { x / (1.0 + x.abs()) * 1.5 }
+
+/// Mix one layer into `out`.
+pub fn play(mut out: [f32], sr: f32, l: Layer, seed: u32) {
+    let s: u32 = seed * 7919 + 1
+    let p: f32 = 0.0
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let from: u64 = (l.at * sr).to_u64()
+    let n: u64 = out.len()
+    let ratio: f32 = (l.f1 / l.f0).ln()
+    for i in from..n {
+        let t: f32 = (i - from).to_f32() / sr
+        let env: f32 = if t < l.attack { t / l.attack } else { (-(t - l.attack) / l.decay * 4.0).exp() }
+        if t > l.attack && env < 0.0004 { break }
+        let g: f32 = std.f32.min(t / l.glide, 1.0)
+        let f: f32 = l.f0 * (ratio * g).exp() * (1.0 + l.wobble * (t * 38.0).sin())
+        p += f / sr
+        p = p - p.floor()
+        let x: f32 = if l.wave == NOISE { grain(mut s) } else { osc(l.wave, p) }
+        let cut: f32 = std.f32.lerp(l.cut0, l.cut1, g)
+        let k: f32 = 1.0 - (-TAU * cut / sr).exp()
+        a += (x - a) * k
+        b += (a - b) * k
+        out[i] = out[i] + soft(b * l.drive) * env * l.gain
+    }
+}
+
+/// Seconds of audio in effect `id`.
+pub fn length(id: u32) -> f32 {
+    match id {
+        13 => 2.6,
+        30 => 2.4,
+        31 => 3.4,
+        32 => 1.3,
+        33 => 4.0,
+        34 => 4.0,
+        14 => 1.0,
+        21 => 0.9,
+        _ => 0.5,
+    }
+}
+
+pub fn effect(id: u32, sr: f32, mut out: [f32]) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    match id {
+        1 => {
+            play(mut out, sr, Layer { wave: TRI, f0: 520.0, f1: 130.0, glide: 0.05, decay: 0.09, gain: 0.5 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.05, cut0: 5200.0, cut1: 1500.0, gain: 0.5 }, 2)
+        }
+        2 => {
+            play(mut out, sr, Layer { wave: SINE, f0: 150.0, f1: 42.0, glide: 0.12, decay: 0.3, gain: 0.95, drive: 1.6 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.16, cut0: 1800.0, cut1: 260.0, gain: 0.8 }, 3)
+        }
+        3 => {
+            play(mut out, sr, Layer { wave: SINE, f0: 190.0, f1: 430.0, glide: 0.07, decay: 0.09, gain: 0.4, wobble: 0.1 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.08, cut0: 900.0, cut1: 2400.0, gain: 0.55 }, 4)
+        }
+        4 => {
+            play(mut out, sr, Layer { wave: SQUARE, f0: 240.0, f1: 90.0, glide: 0.04, decay: 0.08, cut0: 2600.0, cut1: 600.0, gain: 0.45 }, 1)
+            play(mut out, sr, Layer { wave: TRI, f0: 1250.0, f1: 860.0, glide: 0.03, decay: 0.05, gain: 0.35 }, 2)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.05, cut0: 3400.0, cut1: 900.0, gain: 0.5 }, 5)
+        }
+        5 => {
+            play(mut out, sr, Layer { wave: SAW, f0: 1900.0, f1: 120.0, glide: 0.09, decay: 0.1, cut0: 9000.0, cut1: 1800.0, gain: 0.34, wobble: 0.35 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.16, cut0: 11000.0, cut1: 2400.0, gain: 0.55 }, 6)
+        }
+        6 => {
+            play(mut out, sr, Layer { wave: SINE, f0: 2400.0, f1: 2100.0, decay: 0.22, gain: 0.2 }, 1)
+            play(mut out, sr, Layer { wave: SINE, f0: 3580.0, f1: 3300.0, at: 0.018, decay: 0.16, gain: 0.15 }, 2)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.1, cut0: 9000.0, cut1: 5000.0, gain: 0.3 }, 7)
+        }
+        7 => {
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, attack: 0.02, decay: 0.17, cut0: 700.0, cut1: 2300.0, glide: 0.12, gain: 0.85, drive: 1.5 }, 8)
+            play(mut out, sr, Layer { wave: SINE, f0: 120.0, f1: 70.0, decay: 0.12, gain: 0.35 }, 1)
+        }
+        8 => {
+            play(mut out, sr, Layer { wave: SAW, f0: 58.0, f1: 230.0, glide: 0.16, attack: 0.04, decay: 0.2, cut0: 400.0, cut1: 1700.0, gain: 0.55, wobble: 0.06 }, 1)
+            play(mut out, sr, Layer { wave: SINE, f0: 640.0, f1: 80.0, glide: 0.2, decay: 0.2, gain: 0.3 }, 2)
+        }
+        11 => {
+            play(mut out, sr, Layer { wave: SINE, f0: 110.0, f1: 34.0, glide: 0.1, decay: 0.3, gain: 1.0, drive: 2.0 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.22, cut0: 2600.0, cut1: 240.0, glide: 0.2, gain: 0.9 }, 9)
+        }
+        12 => {
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.12, cut0: 2300.0, cut1: 380.0, glide: 0.09, gain: 0.85, drive: 1.6 }, 10)
+            play(mut out, sr, Layer { wave: SINE, f0: 300.0, f1: 85.0, glide: 0.09, decay: 0.11, gain: 0.45, wobble: 0.22 }, 3)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: 0.07, decay: 0.09, cut0: 1100.0, cut1: 300.0, gain: 0.5 }, 11)
+        }
+        13 => {
+            play(mut out, sr, Layer { wave: SAW, f0: 105.0, f1: 38.0, glide: 1.5, attack: 0.05, decay: 1.9, cut0: 900.0, cut1: 180.0, gain: 0.8, drive: 2.4, wobble: 0.1 }, 1)
+            play(mut out, sr, Layer { wave: SINE, f0: 70.0, f1: 26.0, glide: 0.7, decay: 1.7, gain: 1.0, drive: 1.8 }, 2)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, glide: 1.4, decay: 1.8, cut0: 3200.0, cut1: 140.0, gain: 0.8 }, 12)
+        }
+        14 => {
+            play(mut out, sr, Layer { wave: SINE, f0: 92.0, f1: 38.0, glide: 0.1, decay: 0.35, gain: 1.0, drive: 2.4 }, 1)
+            play(mut out, sr, Layer { wave: SINE, f0: 80.0, f1: 34.0, at: 0.2, glide: 0.1, decay: 0.4, gain: 0.8, drive: 2.0 }, 1)
+            play(mut out, sr, Layer { wave: SAW, f0: 311.0, f1: 293.0, attack: 0.02, decay: 0.55, cut0: 1500.0, cut1: 420.0, glide: 0.4, gain: 0.35 }, 2)
+            play(mut out, sr, Layer { wave: SAW, f0: 220.0, f1: 207.0, attack: 0.02, decay: 0.55, cut0: 1500.0, cut1: 420.0, glide: 0.4, gain: 0.35 }, 3)
+        }
+        20 => {
+            play(mut out, sr, Layer { wave: SINE, f0: 165.0, f1: 62.0, glide: 0.05, decay: 0.14, gain: 0.9, drive: 1.6 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.09, cut0: 1500.0, cut1: 420.0, gain: 0.7 }, 13)
+        }
+        21 => {
+            for i: u32 in 0..4 {
+                let f: f32 = [293.7f32, 349.2, 440.0, 587.3][i.to_u64()]
+                play(mut out, sr, Layer { wave: TRI, f0: f, f1: f, at: i.to_f32() * 0.055, decay: 0.4, gain: 0.3 }, i)
+                play(mut out, sr, Layer { wave: SINE, f0: f * 2.76, f1: f * 2.76, at: i.to_f32() * 0.055, decay: 0.14, gain: 0.12 }, i)
+            }
+        }
+        22 => {
+            for i: u32 in 0..3 {
+                let f: f32 = [1760.0f32, 2217.0, 2637.0][i.to_u64()]
+                play(mut out, sr, Layer { wave: SINE, f0: f, f1: f * 0.99, at: i.to_f32() * 0.045, decay: 0.16, gain: 0.2 }, i)
+            }
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.14, cut0: 900.0, cut1: 300.0, gain: 0.5 }, 14)
+        }
+        23 => {
+            for i: u32 in 0..3 {
+                let f: f32 = [587.3f32, 880.0, 1174.7][i.to_u64()]
+                play(mut out, sr, Layer { wave: SINE, f0: f, f1: f, at: i.to_f32() * 0.07, decay: 0.3, gain: 0.17 }, i)
+            }
+        }
+        30 => horn(mut out, sr, 73.4, 110.0),
+        31 => {
+            horn(mut out, sr, 58.3, 77.8)
+            play(mut out, sr, Layer { wave: SINE, f0: 52.0, f1: 30.0, glide: 0.4, decay: 1.8, gain: 1.0, drive: 2.0 }, 1)
+        }
+        32 => {
+            play(mut out, sr, Layer { wave: SAW, f0: 146.8, f1: 155.6, glide: 0.5, attack: 0.03, decay: 0.8, cut0: 700.0, cut1: 1900.0, gain: 0.5, drive: 1.6 }, 1)
+            play(mut out, sr, Layer { wave: SAW, f0: 207.6, f1: 220.0, glide: 0.5, attack: 0.03, decay: 0.8, cut0: 700.0, cut1: 1900.0, gain: 0.4, drive: 1.6 }, 2)
+        }
+        33 => chord(mut out, sr, [146.8, 220.0, 293.7, 370.0], 0.16, 2.6),
+        34 => chord(mut out, sr, [73.4, 87.3, 110.0, 103.8], 0.3, 2.8),
+        _ => play(mut out, sr, Layer { wave: TRI, f0: 880.0, f1: 660.0, glide: 0.03, decay: 0.05, gain: 0.3 }, 1),
+    }
+}
+
+priv fn horn(mut out: [f32], sr: f32, f: f32, g: f32) {
+    for i: u32 in 0..3 {
+        let d: f32 = 1.0 + (i.to_f32() - 1.0) * 0.006
+        play(mut out, sr, Layer { wave: SAW, f0: f * d, f1: f * d * 1.004, attack: 0.14, decay: 1.5, cut0: 300.0, cut1: 1100.0, glide: 0.5, gain: 0.34, drive: 1.8 }, i)
+        play(mut out, sr, Layer { wave: SAW, f0: g * d, f1: g * d, at: 0.42, attack: 0.12, decay: 1.4, cut0: 300.0, cut1: 1200.0, glide: 0.5, gain: 0.28, drive: 1.8 }, i + 4)
+    }
+}
+
+priv fn chord(mut out: [f32], sr: f32, f: [f32; 4], gap: f32, ring: f32) {
+    for i: u64 in 0..4 {
+        for k: u32 in 0..2 {
+            let d: f32 = 1.0 + k.to_f32() * 0.005
+            play(mut out, sr, Layer { wave: SAW, f0: f[i] * d, f1: f[i] * d, at: i.to_f32() * gap, attack: 0.05, decay: ring, cut0: 1900.0, cut1: 500.0, glide: 1.2, gain: 0.2, drive: 1.4 }, k)
+        }
+        play(mut out, sr, Layer { wave: SINE, f0: f[i] * 2.0, f1: f[i] * 2.0, at: i.to_f32() * gap, decay: ring * 0.7, gain: 0.13 }, 1)
+    }
+}
+
+/// The room every sound sits in: two seconds of decaying noise, left then right.
+pub fn room(sr: f32, mut out: [f32]) {
+    let half: u64 = out.len() / 2
+    let s: u32 = 4242
+    let a: f32 = 0.0
+    for i in 0..(half * 2) {
+        let t: f32 = (i % half).to_f32() / sr
+        if i % half == 0 { a = 0.0 }
+        let k: f32 = std.f32.max(0.55 - t * 0.24, 0.08)
+        a += (grain(mut s) - a) * k
+        out[i] = a * (-t * 2.6).exp() * std.f32.min(t * 90.0, 1.0)
+    }
+}
+
+// ── The score ──────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+struct Note { wave: u32, f: f32, f1: f32, t: f32, attack: f32, decay: f32, cut: f32, gain: f32, pan: f32, p: f32, q: f32, a: f32, b: f32, s: u32 }
+
+pub struct Score {
+    sr: f32
+    notes: Vec<Note>
+    rng: std.rand.Rng
+    step: u32
+    left: f32
+    heat: f32
+    last: u32
+    drone: [f32; 4]
+    lfo: f32
+    da: f32
+    db: f32
+}
+
+pub fn Score.new(sr: f32) -> Score {
+    Score { sr, notes: [], rng: std.rand.seeded(99), step: 0, left: 0.0, heat: 0.0, last: 4, drone: [0.0, 0.3, 0.6, 0.1], lfo: 0.0, da: 0.0, db: 0.0 }
+}
+
+priv fn Score.note(mut m: Score, wave: u32, f: f32, f1: f32, attack: f32, decay: f32, cut: f32, gain: f32, pan: f32) {
+    if m.notes.len() > 26 { return }
+    m.notes.push(Note { wave, f, f1, t: 0.0, attack, decay, cut, gain, pan, p: 0.0, q: 0.25, a: 0.0, b: 0.0, s: m.step * 31 + 7 })
+}
+
+// D minor with a raised seventh.
+const SCALE: [f32; 8] = [293.66, 329.63, 349.23, 392.0, 440.0, 466.16, 554.37, 587.33]
+const ROOTS: [f32; 4] = [73.42, 58.27, 49.0, 55.0]
+const CHORDS: [[f32; 3]; 4] = [[146.83, 220.0, 174.61], [146.83, 233.08, 174.61], [146.83, 196.0, 233.08], [138.59, 220.0, 164.81]]
+
+/// One sixteenth note's worth of decisions.
+priv fn Score.compose(mut m: Score) {
+    let s: u32 = m.step % 16
+    let bar: u32 = m.step / 16
+    let c: u64 = ((bar / 2) % 4).to_u64()
+    let h: f32 = m.heat
+    let root: f32 = ROOTS[c]
+    // The Heart itself keeps time.
+    if s == 0 || s == 8 { m.note(SINE, 92.0, 38.0, 0.003, 0.32, 900.0, 0.5 + h * 0.2, 0.0) }
+    if s == 2 || s == 10 { m.note(SINE, 74.0, 34.0, 0.003, 0.24, 700.0, 0.3 + h * 0.1, 0.0) }
+    if s == 0 && bar % 2 == 0 {
+        for i: u64 in 0..3 {
+            m.note(SAW, CHORDS[c][i], CHORDS[c][i] * 1.003, 1.3, 7.0, 520.0 + h * 700.0, 0.1, (i.to_f32() - 1.0) * 0.6)
+        }
+        m.note(TRI, root, root, 0.4, 7.0, 400.0, 0.24, 0.0)
+    }
+    // A lonely bell line that wanders by step.
+    let chance: f32 = if s % 4 == 0 { 0.42 } else if s % 2 == 0 { 0.16 } else { 0.0 }
+    if bar % 8 > 1 && m.rng.unit_f32() < chance * (1.0 - h * 0.4) {
+        // Wander up or down by at most two steps, and stay on the scale.
+        let to: i32 = m.last.to_i32() + m.rng.below(5).to_i32() - 2
+        m.last = std.num.clamp(to, 0, 7).to_u32()
+        let f: f32 = SCALE[m.last.to_u64()]
+        let pan: f32 = m.rng.unit_f32() * 1.4 - 0.7
+        m.note(SINE, f * 2.0, f * 2.0, 0.003, 1.5, 9000.0, 0.075, pan)
+        m.note(SINE, f * 5.52, f * 5.5, 0.002, 0.4, 9000.0, 0.02, pan)
+    }
+    // Low strings start to saw once there is something on the field.
+    if h > 0.22 && s % 2 == 0 {
+        let up: f32 = [1.0f32, 1.0, 1.189, 1.0, 1.0, 1.335, 1.189, 1.0][(s / 2).to_u64()]
+        m.note(SAW, root * 2.0 * up, root * 2.0 * up, 0.008, 0.2, 620.0 + h * 1500.0, 0.13 * std.f32.min(h * 1.8, 1.0), 0.25)
+        if h > 0.6 { m.note(SAW, root * 4.02 * up, root * 4.02 * up, 0.008, 0.15, 1900.0, 0.055, -0.35) }
+    }
+    // Drums.
+    if h > 0.38 {
+        let hit: bool = s == 0 || s == 3 || s == 6 || s == 10 || (s == 12 && h > 0.55) || (s == 14 && bar % 2 == 1)
+        if hit {
+            m.note(SINE, 128.0, 46.0, 0.002, 0.28, 1400.0, 0.42 * h, if s % 4 == 0 { -0.15 } else { 0.2 })
+            m.note(NOISE, 1.0, 1.0, 0.001, 0.07, 800.0, 0.26 * h, 0.1)
+        }
+    }
+    if h > 0.55 && (s % 4 == 2 || (h > 0.75 && s % 2 == 1)) {
+        m.note(NOISE, 1.0, 1.0, 0.001, 0.045, 9000.0, 0.05 * h, if s % 8 < 4 { 0.5 } else { -0.5 })
+    }
+    if h > 0.8 && s == 0 && bar % 4 == 0 {
+        m.note(SAW, root * 2.0, root * 2.0, 0.2, 2.6, 900.0, 0.2, -0.2)
+        m.note(SAW, root * 3.0, root * 3.0, 0.24, 2.6, 900.0, 0.16, 0.2)
+    }
+    m.step += 1
+}
+
+/// Write the next step without playing it.
+pub fn Score.compose_only(mut m: Score) {
+    m.notes.clear()
+    m.compose()
+}
+
+/// Fill `out` (all of the left channel, then all of the right) with the next stretch of music.
+pub fn Score.render(mut m: Score, mut out: [f32], heat: f32) {
+    let n: u64 = out.len() / 2
+    let at: u64 = 0
+    for i in 0..(n * 2) { out[i] = 0.0 }
+    while at < n {
+        if m.left < 1.0 {
+            m.heat += (heat - m.heat) * 0.12
+            m.compose()
+            m.left += m.sr * 60.0 / (74.0 + m.heat * 14.0) / 4.0
+        }
+        let run: u64 = std.num.min(std.num.max(m.left.to_u64(), 1), n - at)
+        m.stretch(mut out, at, at + run, n)
+        m.left -= run.to_f32()
+        at += run
+    }
+}
+
+priv fn Score.stretch(mut m: Score, mut out: [f32], from: u64, to: u64, n: u64) {
+    // Wind and drone under everything.
+    let sr: f32 = m.sr
+    let k0: f32 = 1.0 - (-TAU * 190.0 / sr).exp()
+    for i in from..to {
+        m.lfo += 0.07 / sr
+        if m.lfo > 1.0 { m.lfo -= 1.0 }
+        m.drone[0] = (m.drone[0] + 36.71 / sr).fract()
+        m.drone[1] = (m.drone[1] + 36.93 / sr).fract()
+        m.drone[2] = (m.drone[2] + 55.06 / sr).fract()
+        let swell: f32 = 0.75 + 0.25 * (m.lfo * TAU).sin()
+        let x: f32 = 2.0 * (m.drone[0] + m.drone[1]) + m.drone[2] - 2.5
+        m.da += (x - m.da) * k0
+        m.db += (m.da - m.db) * k0
+        let y: f32 = m.db * 0.085 * swell
+        out[i] = out[i] + y
+        out[n + i] = out[n + i] + y
+    }
+    let j: u64 = 0
+    while j < m.notes.len() {
+        let e = m.notes[j]
+        let k: f32 = 1.0 - (-TAU * e.cut / sr).exp()
+        let gl: f32 = e.gain * std.f32.min(1.0 - e.pan, 1.0)
+        let gr: f32 = e.gain * std.f32.min(1.0 + e.pan, 1.0)
+        let dt: f32 = 1.0 / sr
+        // The envelope falls by a fixed ratio each sample, which saves an exp per sample.
+        let fall: f32 = (-4.0 * dt / e.decay).exp()
+        let env: f32 = if e.t > e.attack { (-(e.t - e.attack) / e.decay * 4.0).exp() } else { 1.0 }
+        let bend: f32 = if e.f == e.f1 { 1.0 } else { ((e.f1 / e.f).ln() * dt / 0.12).exp() }
+        let slow: bool = e.attack > 1.0
+        for i in from..to {
+            e.t += dt
+            let g: f32 = 1.0
+            if e.t < e.attack {
+                g = e.t / e.attack
+            } else {
+                env = env * fall
+                g = env
+            }
+            if !slow && e.t < 0.12 { e.f = e.f * bend }
+            e.p += e.f * dt
+            if e.p >= 1.0 { e.p -= 1.0 }
+            let x: f32 = if e.wave == NOISE { grain(mut e.s) } else { osc(e.wave, e.p) }
+            if e.wave == SAW {
+                // A second, slightly sharp voice for width.
+                e.q += e.f * 1.006 * dt
+                if e.q >= 1.0 { e.q -= 1.0 }
+                x = (x + 2.0 * e.q - 1.0) * 0.6
+            }
+            e.a += (x - e.a) * k
+            e.b += (e.a - e.b) * k
+            out[i] = out[i] + e.b * g * gl
+            out[n + i] = out[n + i] + e.b * g * gr
+        }
+        if e.t > e.attack && env < 0.0008 {
+            let last: u64 = m.notes.len() - 1
+            m.notes[j] = m.notes[last]
+            m.notes.truncate(last)
+        } else {
+            m.notes[j] = e
+            j += 1
+        }
+    }
+}
+
+test "every effect makes sound, stays finite and ends quietly" {
+    let ids: [u32; 22] = [1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 20, 21, 22, 30, 31, 32, 33, 34, 40, 41]
+    for id in ids {
+        let buf: Vec<f32> = Vec.filled<f32>((length(id) * 24000.0).to_u64(), 0.0)
+        effect(id, 24000.0, mut buf)
+        let peak: f32 = 0.0
+        for x in buf { peak = std.f32.max(peak, x.abs()) }
+        assert peak > 0.05 && peak < 4.0
+        assert buf[buf.len() - 1].abs() < 0.06
+    }
+}
+
+test "the score is louder when the field is full" {
+    let quiet: f32 = 0.0
+    let loud: f32 = 0.0
+    for pass: u32 in 0..2 {
+        let m = Score.new(24000.0)
+        let buf: Vec<f32> = Vec.filled<f32>(48000, 0.0)
+        let sum: f32 = 0.0
+        for _ in 0..12 {
+            m.render(mut buf, pass.to_f32())
+            for x in buf { sum += x * x }
+        }
+        if pass == 0 { quiet = sum } else { loud = sum }
+    }
+    assert quiet > 1.0
+    assert loud > quiet
+}
+
+test "the score can play for an hour without a wrong note" {
+    for h: u32 in 0..4 {
+        let m = Score.new(8000.0)
+        m.heat = h.to_f32() * 0.33
+        for _ in 0..18000 { m.compose_only() }
+        assert m.step == 18000 && m.last < 8
+    }
+}

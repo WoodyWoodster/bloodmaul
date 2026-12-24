@@ -1,0 +1,303 @@
+/// The numbers: towers, creeps, elements and waves. Everything here is a pure function.
+namespace maul
+
+pub const W: u64 = 11
+pub const H: u64 = 17
+pub const CELLS: u64 = 187
+pub const ENTRY: u64 = 5
+pub const EXIT: u64 = 181
+pub const DT: f32 = 0.016666667
+pub const FAR: u32 = 1_000_000
+
+pub const CAIRN: u32 = 0
+pub const BARB: u32 = 1
+pub const MORTAR: u32 = 2
+pub const TOWER_KINDS: u32 = 24
+pub const NO_ELEM: u32 = 9
+
+// Elements, in ring order: each one beats the next.
+pub const BLOOD: u32 = 0
+pub const BONE: u32 = 1
+pub const STORM: u32 = 2
+pub const FROST: u32 = 3
+pub const FLAME: u32 = 4
+pub const VOID: u32 = 5
+
+pub const THRALL: u32 = 0
+pub const RUNNER: u32 = 1
+pub const TICK: u32 = 2
+pub const BRUTE: u32 = 3
+pub const BAT: u32 = 4
+pub const CLOT: u32 = 5
+pub const CLOTLING: u32 = 6
+pub const LEECH: u32 = 7
+pub const COLOSSUS: u32 = 8
+
+@derive(Copy)
+pub struct Def {
+    cost: f32
+    dmg: f32
+    cd: f32
+    range: f32
+    splash: f32 = 0.0
+    slow: f32 = 0.0
+    burn: f32 = 0.0
+    bleed: f32 = 0.0
+    chain: u32 = 0
+    crit: u32 = 0
+    drain: f32 = 0.0
+    speed: f32 = 9.0
+    ground: bool = false
+}
+
+/// Plain towers do 70% against anything with an element.
+/// How hard an attack of element `a` hits a creep of element `d`.
+pub fn versus(a: u32, d: u32) -> f32 {
+    if d > 5 { return 1.0 }
+    if a > 5 { return 0.7 }
+    if (a + 1) % 6 == d { return 1.75 }
+    if (d + 1) % 6 == a { return 0.6 }
+    1.0
+}
+
+/// The two elements of a tower kind; `NO_ELEM` where it has none.
+pub fn elems_of(kind: u32) -> (u32, u32) {
+    if kind < 3 { return (NO_ELEM, NO_ELEM) }
+    if kind < 9 { return (kind - 3, NO_ELEM) }
+    let k: u32 = 9
+    for a: u32 in 0..6 {
+        for b: u32 in (a + 1)..6 {
+            if k == kind { return (a, b) }
+            k += 1
+        }
+    }
+    (NO_ELEM, NO_ELEM)
+}
+
+/// The dual tower that joins elements `a` and `b`.
+pub fn dual_kind(a: u32, b: u32) -> u32 {
+    for k: u32 in 9..TOWER_KINDS {
+        let (x, y) = elems_of(k)
+        if (x == a && y == b) || (x == b && y == a) { return k }
+    }
+    CAIRN
+}
+
+pub fn single_def(kind: u32) -> Def {
+    match kind {
+        0 => Def { cost: 4.0, dmg: 0.0, cd: 1.0, range: 0.0 },
+        1 => Def { cost: 12.0, dmg: 7.0, cd: 0.7, range: 2.6, speed: 13.0 },
+        2 => Def { cost: 30.0, dmg: 15.0, cd: 1.7, range: 3.4, splash: 1.0, speed: 5.0, ground: true },
+        3 => Def { cost: 45.0, dmg: 13.0, cd: 0.6, range: 2.6, bleed: 0.9 },
+        4 => Def { cost: 45.0, dmg: 34.0, cd: 1.15, range: 3.3, crit: 4, speed: 14.0 },
+        5 => Def { cost: 55.0, dmg: 18.0, cd: 1.0, range: 2.8, chain: 4, speed: 0.0 },
+        6 => Def { cost: 45.0, dmg: 14.0, cd: 0.9, range: 2.7, slow: 0.38, splash: 0.7, speed: 8.0 },
+        7 => Def { cost: 50.0, dmg: 9.0, cd: 0.45, range: 2.2, burn: 0.8, splash: 0.65, speed: 7.0 },
+        8 => Def { cost: 60.0, dmg: 21.0, cd: 1.1, range: 3.0, drain: 0.045, speed: 0.0 },
+        _ => Def { cost: 0.0, dmg: 0.0, cd: 1.0, range: 0.0 },
+    }
+}
+
+priv fn hi(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+/// A dual tower is worked out from its two parents, so all fifteen follow one rule.
+pub fn base_def(kind: u32) -> Def {
+    if kind < 9 { return single_def(kind) }
+    let (ea, eb) = elems_of(kind)
+    let a = single_def(ea + 3)
+    let b = single_def(eb + 3)
+    let cd: f32 = (a.cd + b.cd) * 0.5
+    let dps: f32 = a.dmg / a.cd + b.dmg / b.cd
+    Def {
+        cost: 170.0
+        dmg: dps * cd * 2.1
+        cd: cd
+        range: hi(a.range, b.range) + 0.2
+        splash: hi(a.splash, b.splash) * 1.2
+        slow: hi(a.slow, b.slow) * 1.15
+        burn: hi(a.burn, b.burn)
+        bleed: hi(a.bleed, b.bleed)
+        chain: a.chain + b.chain
+        crit: a.crit + b.crit
+        drain: hi(a.drain, b.drain) * 1.2
+        speed: if a.speed == 0.0 || b.speed == 0.0 { 0.0 } else { (a.speed + b.speed) * 0.5 }
+    }
+}
+
+/// Stats at `level` (1 to 3); `cost` is the price of reaching that level from the one below.
+pub fn def(kind: u32, level: u32) -> Def {
+    let d = base_def(kind)
+    if level == 2 {
+        d.cost = d.cost * (if kind < 3 { 2.6 } else { 1.9 })
+        d.dmg = d.dmg * 2.8
+        d.range += 0.2
+    }
+    if level >= 3 {
+        d.cost = d.cost * (if kind < 3 { 8.0 } else { 4.6 })
+        d.dmg = d.dmg * (if kind < 3 { 7.0 } else { 9.0 })
+        d.range += 0.45
+        if d.chain > 0 { d.chain += 2 }
+        d.splash = d.splash * 1.25
+    }
+    // Prices are whole gold. Rounding down keeps every purchase in an older saved run affordable.
+    d.cost = (d.cost + 0.01).floor()
+    d
+}
+
+pub const TOWER_NAMES: [str; 24] = [
+    "Cairn", "Barb", "Maw",
+    "Bloodfont", "Ossuary", "Stormcoil", "Frostspire", "Brazier", "Voidstone",
+    "Marrow Press", "Arrhythmia", "Red Winter", "Bloodboiler", "The Thirst",
+    "Thunder Idol", "Glacial Tusk", "Pyre", "Grave Eye",
+    "Blizzard", "Cinderstorm", "Null Coil",
+    "Thermal Shock", "Absolute Zero", "Black Sun",
+]
+
+pub const ELEM_NAMES: [str; 6] = ["Blood", "Bone", "Storm", "Frost", "Flame", "Void"]
+
+pub const ELEM_TEXT: [str; 6] = [
+    "Bleeds what it hits. Hits harder where the snow is already red.",
+    "Slow, heavy bolts. Every fourth one impales and stuns.",
+    "Lightning that jumps between creeps.",
+    "Chills everything near the hit to a crawl.",
+    "Fast bursts that splash and keep burning.",
+    "Tears away a share of the health a creep has left.",
+]
+
+@derive(Copy)
+pub struct CreepDef {
+    hp: f32
+    speed: f32
+    count: f32
+    lives: i32
+    radius: f32
+    gap: f32
+}
+
+pub fn creep_def(kind: u32) -> CreepDef {
+    match kind {
+        0 => CreepDef { hp: 0.8, speed: 1.15, count: 20.0, lives: 1, radius: 0.24, gap: 0.5 },
+        1 => CreepDef { hp: 0.5, speed: 2.0, count: 20.0, lives: 1, radius: 0.22, gap: 0.34 },
+        2 => CreepDef { hp: 0.17, speed: 1.25, count: 32.0, lives: 1, radius: 0.16, gap: 0.16 },
+        3 => CreepDef { hp: 1.3, speed: 0.78, count: 15.0, lives: 1, radius: 0.34, gap: 0.75 },
+        4 => CreepDef { hp: 0.37, speed: 1.2, count: 15.0, lives: 1, radius: 0.24, gap: 0.5 },
+        5 => CreepDef { hp: 0.42, speed: 1.0, count: 15.0, lives: 1, radius: 0.28, gap: 0.62 },
+        6 => CreepDef { hp: 0.4, speed: 1.35, count: 1.0, lives: 1, radius: 0.19, gap: 0.3 },
+        7 => CreepDef { hp: 0.78, speed: 1.05, count: 18.0, lives: 1, radius: 0.27, gap: 0.5 },
+        _ => CreepDef { hp: 12.5, speed: 0.72, count: 1.0, lives: 5, radius: 0.6, gap: 1.0 },
+    }
+}
+
+pub const CREEP_NAMES: [str; 9] = [
+    "Thralls", "Hounds", "Ticks", "Brutes", "Bats", "Clots", "Clotlings", "Leeches", "Colossus",
+]
+
+@derive(Copy)
+pub struct Wave { kind: u32, elem: u32, count: u32, hp: f32, bounty: f32 }
+
+/// Thirty levels: air at 5, 14, 23 and 27, the wall at 17, and a
+/// boss at 30 who ends the run if he gets through. Guardians hold 10 and 20.
+const ORDER: [u32; 30] = [
+    0, 1, 2, 0, 4, 1, 5, 3, 0, 8,
+    1, 7, 2, 4, 3, 0, 3, 5, 1, 8,
+    2, 7, 4, 3, 5, 1, 4, 2, 3, 8,
+]
+
+pub const LAST_WAVE: u32 = 30
+
+/// Level `n` (from 1). The element comes from the run's seed, so every run differs. Past 30 the
+/// last twenty levels come round again, still growing.
+@overflow(wrap)
+pub fn wave(seed: u64, n: u32) -> Wave {
+    let at: u32 = if n <= LAST_WAVE { n - 1 } else { 10 + (n - 11) % 20 }
+    let k: u32 = ORDER[at.to_u64()]
+    let mix: u64 = std.rand.splitmix_word(seed, n.to_u64() + 77)
+    let e: u32 = (mix % 6).to_u32()
+    let c = creep_def(k)
+    let x: f32 = (n - 1).to_f32()
+    let grow: f32 = std.f32.pow(1.172, x) * (1.0 + x * 0.21)
+    let boss: bool = k == COLOSSUS
+    let pay: f32 = (if boss { 60.0 } else { 32.0 }) + x * 9.0
+    let hard: f32 = if n == 17 { 1.25 } else if n == LAST_WAVE { 0.8 } else { 1.0 }
+    Wave {
+        kind: k
+        elem: if n < 3 { NO_ELEM } else { e }
+        count: c.count.to_u32()
+        hp: 21.0 * grow * c.hp * hard
+        bounty: pay / c.count
+    }
+}
+
+/// What War mode sells: a pack of creeps for the rival, and the income it adds for good.
+@derive(Copy)
+pub struct Send { kind: u32, count: u32, cost: f32, income: f32 }
+
+pub const SENDS: u32 = 6
+
+/// Seconds between income payments in War mode.
+pub const PAYDAY: f32 = 25.0
+
+pub fn send_def(i: u32) -> Send {
+    match i {
+        0 => Send { kind: 0, count: 4, cost: 20.0, income: 2.0 },
+        1 => Send { kind: 1, count: 4, cost: 35.0, income: 3.0 },
+        2 => Send { kind: 2, count: 14, cost: 60.0, income: 6.0 },
+        3 => Send { kind: 4, count: 5, cost: 90.0, income: 8.0 },
+        4 => Send { kind: 3, count: 3, cost: 150.0, income: 12.0 },
+        _ => Send { kind: 8, count: 1, cost: 420.0, income: 30.0 },
+    }
+}
+
+test "every pair of elements has exactly one dual tower" {
+    for a: u32 in 0..6 {
+        for b: u32 in 0..6 {
+            if a != b {
+                let k = dual_kind(a, b)
+                assert k >= 9 && k < TOWER_KINDS
+                assert k == dual_kind(b, a)
+            }
+        }
+    }
+}
+
+test "every price and every income is whole gold" {
+    for k: u32 in 0..TOWER_KINDS {
+        for l: u32 in 1..4 {
+            let c: f32 = def(k, l).cost
+            assert c == c.floor() && c >= 4.0
+        }
+    }
+    for i: u32 in 0..SENDS {
+        let s = send_def(i)
+        assert s.cost == s.cost.floor() && s.income == s.income.floor()
+    }
+}
+
+test "the element ring is fair: each beats one and fears one" {
+    for a: u32 in 0..6 {
+        let strong: u32 = 0
+        let weak: u32 = 0
+        for d: u32 in 0..6 {
+            if versus(a, d) > 1.0 { strong += 1 }
+            if versus(a, d) < 1.0 { weak += 1 }
+        }
+        assert strong == 1 && weak == 1
+    }
+}
+
+test "air comes at 5, 14, 23 and 27" {
+    for n: u32 in 1..31 {
+        let air: bool = n == 5 || n == 14 || n == 23 || n == 27
+        assert (wave(1, n).kind == BAT) == air
+    }
+    assert wave(1, 30).kind == COLOSSUS && wave(1, 30).count == 1
+}
+
+test "waves only get harder over a full cycle" {
+    for n: u32 in 11..60 {
+        let a = wave(9, n)
+        let b = wave(9, n + 20)
+        assert a.kind == b.kind || n > 30 || n + 20 > 30
+        assert b.hp * b.count.to_f32() > a.hp * a.count.to_f32()
+    }
+}

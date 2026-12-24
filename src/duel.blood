@@ -1,0 +1,14 @@
+/// `blood run maul.duel.main`: two bots play War mode against each other.
+namespace maul.duel
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        for s: u64 in 1..9 {
+            let g = maul.Game.new(maul.WAR, s * 101, 2)
+            g.fx.quiet = true
+            g.minds.push(maul.Brain.new(s * 17, 0, 0.42))
+            while g.over == 0 && g.tick < 60 * 60 * 40 { g.step() }
+            std.sys.Stdio.write_out("$s over ${g.over} wave ${g.boards[0].wave} lives ${g.boards[0].lives}/${g.boards[1].lives} income ${g.boards[0].income}/${g.boards[1].income} min ${g.tick / 3600}\n")?
+        }
+    }
+}

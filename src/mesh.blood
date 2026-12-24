@@ -1,0 +1,246 @@
+/// A small modelling kit. Every shape in the game is built from these few functions; there are
+/// no model files. A vertex is 12 floats: position, normal, colour, glow, motion, motion amount.
+namespace mesh
+
+@derive(Copy)
+pub struct V3 { x: f32, y: f32, z: f32 }
+
+pub fn v(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+pub fn add(a: V3, b: V3) -> V3 { v(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn sub(a: V3, b: V3) -> V3 { v(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn mul(a: V3, k: f32) -> V3 { v(a.x * k, a.y * k, a.z * k) }
+pub fn dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn cross(a: V3, b: V3) -> V3 { v(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+pub fn mix(a: V3, b: V3, t: f32) -> V3 { add(mul(a, 1.0 - t), mul(b, t)) }
+pub fn unit(a: V3) -> V3 {
+    let l: f32 = dot(a, a).sqrt()
+    if l < 0.000001 { return v(0.0, 1.0, 0.0) }
+    mul(a, 1.0 / l)
+}
+
+// How the vertex shader moves a vertex.
+pub const STILL: f32 = 0.0
+pub const SWING: f32 = 1.0
+pub const FLAP: f32 = 2.0
+pub const FLICKER: f32 = 3.0
+pub const SPIN: f32 = 4.0
+pub const HOVER: f32 = 5.0
+pub const JELLY: f32 = 6.0
+pub const PULSE: f32 = 7.0
+pub const SWAY: f32 = 8.0
+pub const SWIRL: f32 = 9.0
+
+/// Colour and motion. A `glow` below zero means "glow in the instance's own tint".
+@derive(Copy)
+pub struct Ink {
+    r: f32, g: f32, b: f32
+    glow: f32 = 0.0
+    move_kind: f32 = 0.0
+    amount: f32 = 0.0
+}
+
+pub fn ink(r: f32, g: f32, b: f32) -> Ink { Ink { r, g, b } }
+pub fn Ink.lit(c: Ink, glow: f32) -> Ink { Ink { glow, ..c } }
+pub fn Ink.anim(c: Ink, kind: f32, amount: f32) -> Ink { Ink { move_kind: kind, amount, ..c } }
+pub fn Ink.dim(c: Ink, k: f32) -> Ink { Ink { r: c.r * k, g: c.g * k, b: c.b * k, ..c } }
+
+pub struct Mesh { out: Vec<f32> }
+
+pub fn Mesh.new() -> Mesh { Mesh { out: [] } }
+pub fn Mesh.count(m: Mesh) -> u64 { m.out.len() / 12 }
+
+pub fn Mesh.point(mut m: Mesh, p: V3, n: V3, c: Ink) {
+    m.out.push(p.x)
+    m.out.push(p.y)
+    m.out.push(p.z)
+    m.out.push(n.x)
+    m.out.push(n.y)
+    m.out.push(n.z)
+    m.out.push(c.r)
+    m.out.push(c.g)
+    m.out.push(c.b)
+    m.out.push(c.glow)
+    m.out.push(c.move_kind)
+    m.out.push(c.amount)
+}
+
+pub fn Mesh.tri(mut m: Mesh, a: V3, b: V3, c: V3, k: Ink) {
+    let n = unit(cross(sub(b, a), sub(c, a)))
+    m.point(a, n, k)
+    m.point(b, n, k)
+    m.point(c, n, k)
+}
+
+pub fn Mesh.quad(mut m: Mesh, a: V3, b: V3, c: V3, d: V3, k: Ink) {
+    m.tri(a, b, c, k)
+    m.tri(a, c, d, k)
+}
+
+/// A thin blade seen from both sides.
+pub fn Mesh.leaf(mut m: Mesh, a: V3, b: V3, c: V3, k: Ink) {
+    m.tri(a, b, c, k)
+    m.tri(a, c, b, k)
+}
+
+/// A tapered prism of `n` sides from `p` to `q`: posts, limbs, spikes, slabs and cones alike.
+pub fn Mesh.limb(mut m: Mesh, p: V3, q: V3, r0: f32, r1: f32, n: u32, k: Ink) {
+    let axis = unit(sub(q, p))
+    let side = if axis.y.abs() > 0.92 { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }
+    let u = unit(cross(side, axis))
+    let w = cross(axis, u)
+    // Four sides sit square to the axes; others start on a corner.
+    let turn: f32 = if n == 4 { 0.785398 } else { 0.0 }
+    for i: u32 in 0..n {
+        let a0: f32 = turn + i.to_f32() / n.to_f32() * 6.283185
+        let a1: f32 = turn + (i + 1).to_f32() / n.to_f32() * 6.283185
+        let d0 = add(mul(u, a0.cos()), mul(w, a0.sin()))
+        let d1 = add(mul(u, a1.cos()), mul(w, a1.sin()))
+        let a = add(p, mul(d0, r0))
+        let b = add(p, mul(d1, r0))
+        let c = add(q, mul(d1, r1))
+        let d = add(q, mul(d0, r1))
+        if r0 > 0.0005 { m.tri(a, b, c, k) }
+        if r1 > 0.0005 { m.tri(a, c, d, k) }
+        if r1 > 0.0005 { m.tri(q, d, c, k) }
+        if r0 > 0.0005 { m.tri(p, b, a, k) }
+    }
+}
+
+/// An upright box: centre of its floor, then its size.
+pub fn Mesh.slab(mut m: Mesh, c: V3, sx: f32, sy: f32, sz: f32, k: Ink) {
+    let a: f32 = sx * 0.5
+    let b: f32 = sz * 0.5
+    let p = [v(c.x - a, c.y, c.z - b), v(c.x + a, c.y, c.z - b), v(c.x + a, c.y, c.z + b), v(c.x - a, c.y, c.z + b)]
+    for i: u64 in 0..4 {
+        let j: u64 = (i + 1) % 4
+        let up = v(0.0, sy, 0.0)
+        m.quad(p[j], p[i], add(p[i], up), add(p[j], up), k)
+    }
+    let t = v(0.0, sy, 0.0)
+    m.quad(add(p[3], t), add(p[2], t), add(p[1], t), add(p[0], t), k)
+}
+
+/// A gem: a prism that tapers to a point at both ends.
+pub fn Mesh.gem(mut m: Mesh, p: V3, q: V3, r: f32, n: u32, k: Ink) {
+    let mid = mix(p, q, 0.32)
+    m.limb(p, mid, r * 0.55, r, n, k)
+    m.limb(mid, q, r, 0.0, n, k)
+}
+
+@overflow(wrap)
+pub fn hash(i: u32) -> f32 {
+    let h: u32 = i * 374761393 + 668265263
+    h = (h ^ (h >> 13)) * 1274126177
+    ((h ^ (h >> 16)) & 65535).to_f32() / 65535.0
+}
+
+/// A ball. `rough` pushes its points in and out; smooth balls get smooth shading.
+pub fn Mesh.ball(mut m: Mesh, c: V3, rx: f32, ry: f32, rz: f32, n: u32, rough: f32, k: Ink) {
+    let rows: u32 = n / 2 + 1
+    for j: u32 in 0..rows {
+        for i: u32 in 0..n {
+            let a = ball_at(i, j, n, rows, rough)
+            let b = ball_at(i + 1, j, n, rows, rough)
+            let d = ball_at(i, j + 1, n, rows, rough)
+            let e = ball_at(i + 1, j + 1, n, rows, rough)
+            let s = v(rx, ry, rz)
+            let pa = add(c, scale3(a, s))
+            let pb = add(c, scale3(b, s))
+            let pd = add(c, scale3(d, s))
+            let pe = add(c, scale3(e, s))
+            if rough > 0.0 {
+                if j > 0 { m.tri(pa, pb, pe, k) }
+                if j + 1 < rows { m.tri(pa, pe, pd, k) }
+            } else {
+                let t = v(1.0 / rx, 1.0 / ry, 1.0 / rz)
+                if j > 0 {
+                    m.point(pa, unit(scale3(a, t)), k)
+                    m.point(pb, unit(scale3(b, t)), k)
+                    m.point(pe, unit(scale3(e, t)), k)
+                }
+                if j + 1 < rows {
+                    m.point(pa, unit(scale3(a, t)), k)
+                    m.point(pe, unit(scale3(e, t)), k)
+                    m.point(pd, unit(scale3(d, t)), k)
+                }
+            }
+        }
+    }
+}
+
+pub fn scale3(a: V3, s: V3) -> V3 { v(a.x * s.x, a.y * s.y, a.z * s.z) }
+
+priv fn ball_at(i: u32, j: u32, n: u32, rows: u32, rough: f32) -> V3 {
+    let a: f32 = (i % n).to_f32() / n.to_f32() * 6.283185
+    let t: f32 = j.to_f32() / rows.to_f32() * 3.141593
+    let k: f32 = 1.0 + (hash((i % n) * 31 + j * 977) - 0.5) * rough
+    v(t.sin() * a.cos() * k, t.cos() * k, t.sin() * a.sin() * k)
+}
+
+/// A bent tube through a run of points, thinning from `r0` to `r1`: horns, ribs and claws.
+pub fn Mesh.tube(mut m: Mesh, pts: [V3], r0: f32, r1: f32, n: u32, k: Ink) {
+    let last: u64 = pts.len() - 1
+    for i: u64 in 0..last {
+        let a: f32 = std.f32.lerp(r0, r1, i.to_f32() / last.to_f32())
+        let b: f32 = std.f32.lerp(r0, r1, (i + 1).to_f32() / last.to_f32())
+        m.limb(pts[i], pts[i + 1], a, b, n, k)
+    }
+}
+
+/// A flat ring lying level, `n` segments round.
+pub fn Mesh.hoop(mut m: Mesh, c: V3, r: f32, thick: f32, n: u32, k: Ink) {
+    for i: u32 in 0..n {
+        let a: f32 = i.to_f32() / n.to_f32() * 6.283185
+        let b: f32 = (i + 1).to_f32() / n.to_f32() * 6.283185
+        m.limb(add(c, v(a.cos() * r, 0.0, a.sin() * r)), add(c, v(b.cos() * r, 0.0, b.sin() * r)), thick, thick, 4, k)
+    }
+}
+
+/// Darken everything near the floor, the way real corners gather shade.
+pub fn Mesh.ground_shade(mut m: Mesh, height: f32, floor: f32) {
+    let n: u64 = m.count()
+    for i in 0..n {
+        let y: f32 = m.out[i * 12 + 1]
+        let k: f32 = floor + (1.0 - floor) * std.f32.clamp(y / height, 0.0, 1.0)
+        for c: u64 in 6..9 { m.out[i * 12 + c] = m.out[i * 12 + c] * k }
+    }
+}
+
+/// Give every upward face a cap of snow above `from`.
+pub fn Mesh.snow(mut m: Mesh, from: f32, steep: f32) {
+    let n: u64 = m.count()
+    for i in 0..n {
+        if m.out[i * 12 + 4] > steep && m.out[i * 12 + 1] > from && m.out[i * 12 + 9] == 0.0 {
+            m.out[i * 12 + 6] = 0.80
+            m.out[i * 12 + 7] = 0.84
+            m.out[i * 12 + 8] = 0.93
+        }
+    }
+}
+
+test "a prism is closed and faces outward" {
+    let m = Mesh.new()
+    m.limb(v(0.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 0.5, 0.5, 6, ink(1.0, 1.0, 1.0))
+    assert m.count() == 6 * 12
+    for i in 0..m.count() / 3 {
+        // Any face of a convex shape points away from its middle.
+        let o: u64 = i * 36
+        let c = v((m.out[o] + m.out[o + 12] + m.out[o + 24]) / 3.0, (m.out[o + 1] + m.out[o + 13] + m.out[o + 25]) / 3.0 - 0.5, (m.out[o + 2] + m.out[o + 14] + m.out[o + 26]) / 3.0)
+        assert dot(c, v(m.out[o + 3], m.out[o + 4], m.out[o + 5])) > 0.0
+    }
+}
+
+test "slabs and balls face outward too" {
+    let m = Mesh.new()
+    m.slab(v(0.0, -0.5, 0.0), 1.0, 1.0, 1.0, ink(1.0, 1.0, 1.0))
+    m.ball(v(0.0, 0.0, 0.0), 1.0, 1.0, 1.0, 8, 0.1, ink(1.0, 1.0, 1.0))
+    m.ball(v(0.0, 0.0, 0.0), 1.0, 1.0, 1.0, 8, 0.0, ink(1.0, 1.0, 1.0))
+    for i in 0..m.count() / 3 {
+        let o: u64 = i * 36
+        let a = v(m.out[o], m.out[o + 1], m.out[o + 2])
+        let b = v(m.out[o + 12], m.out[o + 13], m.out[o + 14])
+        let c = v(m.out[o + 24], m.out[o + 25], m.out[o + 26])
+        assert dot(cross(sub(b, a), sub(c, a)), add(a, add(b, c))) > 0.0
+        assert dot(a, v(m.out[o + 3], m.out[o + 4], m.out[o + 5])) > 0.0
+    }
+}

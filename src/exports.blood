@@ -1,0 +1,353 @@
+/// The whole surface the browser sees. Everything crosses as plain numbers, the module imports
+/// nothing, and the host only ever holds an opaque handle.
+namespace maul.web
+
+struct App {
+    game: maul.Game
+    scene: view.Scene
+}
+
+@export("bm_open")
+pub fn bm_open(mode: u32, seed: u32, hard: u32) -> u64 {
+    std.hot.box_new<App>(App { game: maul.Game.new(mode, seed.to_u64(), hard), scene: view.Scene.new() })
+}
+
+/// Rebuild a match from its saved log.
+@export("bm_replay")
+pub fn bm_replay(mode: u32, seed: u32, hard: u32, tick: u32, log: [u32]) -> u64 {
+    std.hot.box_new<App>(App { game: maul.Game.replay(mode, seed.to_u64(), hard, log, tick), scene: view.Scene.new() })
+}
+
+@export("bm_close")
+pub fn bm_close(h: u64) -> bool { std.hot.try_box_drop<App>(h) }
+
+@export("bm_step")
+pub fn bm_step(h: u64, n: u32) {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return }
+    defer { std.hot.box_put<App>(h, move a) }
+    for _ in 0..n { a.game.step() }
+}
+
+@export("bm_command")
+pub fn bm_command(h: u64, op: u32, x: u32, cell: u32) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 9u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.game.command(op, x, cell)
+}
+
+@export("bm_view")
+pub fn bm_view(h: u64, w: f32, high: f32, top: f32, bottom: f32, zoom: f32, px: f32, pz: f32, side: f32) {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.scene.zoom = zoom
+    a.scene.pan_x = px
+    a.scene.pan_z = pz
+    a.scene.side = side
+    a.scene.fit(w, high, top, bottom)
+}
+
+@export("bm_pick")
+pub fn bm_pick(h: u64, x: f32, y: f32) -> i32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return -1 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.scene.pick(x, y)
+}
+
+/// Show a tower under the finger; returns why it can't be built there, or 0.
+@export("bm_ghost")
+pub fn bm_ghost(h: u64, kind: u32, cell: u32) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 9u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.scene.ghost = kind
+    a.scene.ghost_cell = cell
+    a.scene.ghost_why = if kind < maul.TOWER_KINDS { a.game.boards[0].refuse(kind, cell) } else { 0 }
+    a.scene.ghost_why
+}
+
+@export("bm_frame")
+pub fn bm_frame(h: u64, time: f32, mut inst: [f32], mut runs: [u32], mut marks: [f32], mut mats: [f32]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.scene.matrices(a.game.fx.shake, time, mut mats)
+    a.scene.compose(a.game, time, mut inst, mut runs, mut marks)
+}
+
+/// Copy a board's stain map: blood in the first byte of each pair, tracks in the second.
+@export("bm_stain")
+pub fn bm_stain(h: u64, side: u32, mut out: [u8]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    if side.to_u64() >= a.game.fx.stain.len() { return 0 }
+    let n: u64 = std.num.min(out.len(), a.game.fx.stain[side.to_u64()].len())
+    for i in 0..n { out[i] = a.game.fx.stain[side.to_u64()][i] }
+    n.to_u32()
+}
+
+/// Sounds since the last call: id, left-to-right place, loudness, board.
+@export("bm_cues")
+pub fn bm_cues(h: u64, mut out: [f32]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    let n: u64 = std.num.min(a.game.fx.cues.len(), out.len() / 4)
+    for i in 0..n {
+        let c = a.game.fx.cues[i]
+        out[i * 4] = c.id.to_f32()
+        out[i * 4 + 1] = c.x
+        out[i * 4 + 2] = c.gain
+        out[i * 4 + 3] = c.side.to_f32()
+    }
+    a.game.fx.cues.clear()
+    n.to_u32()
+}
+
+/// Everything the interface prints, as 64 numbers. The host knows them by position.
+@export("bm_hud")
+pub fn bm_hud(h: u64, picked: u32, mut out: [f32]) {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return }
+    defer { std.hot.box_put<App>(h, move a) }
+    if out.len() < 64 { return }
+    for i in 0..out.len() { out[i] = 0.0 }
+    a.scene.picked = picked
+    out[0] = a.game.mode.to_f32()
+    out[1] = a.game.over.to_f32()
+    out[2] = a.game.tick.to_f32()
+    out[3] = a.game.boards[0].wave.to_f32()
+    out[4] = a.game.boards[0].lives.to_f32()
+    out[5] = a.game.boards[0].gold
+    out[6] = a.game.boards[0].income
+    out[7] = a.game.boards[0].clock
+    out[8] = a.game.boards[0].live.to_f32()
+    out[9] = a.game.boards[0].kills.to_f32()
+    out[10] = a.game.boards[0].picks.to_f32()
+    for e: u64 in 0..6 { out[11 + e] = a.game.boards[0].elem[e].to_f32() }
+    out[17] = a.game.boards[0].groups.len().to_f32()
+    out[18] = a.game.boards[0].payday
+    out[19] = a.game.boards[0].last_bonus
+    out[20] = a.game.boards[0].done.to_f32()
+    out[21] = a.game.boards[0].towers.len().to_f32()
+    out[22] = a.game.boards[0].leaks.to_f32()
+    if a.game.boards.len() > 1 {
+        out[23] = a.game.boards[1].lives.to_f32()
+        out[24] = a.game.boards[1].income
+        out[25] = a.game.boards[1].live.to_f32()
+    }
+    out[26] = a.game.boards[0].dist[maul.ENTRY].to_f32() * 0.1
+    // How hard the score should press.
+    let near: f32 = 40.0
+    let boss: bool = false
+    for c in a.game.boards[0].creeps {
+        if c.alive {
+            near = std.f32.min(near, c.rem)
+            if c.kind == maul.COLOSSUS { boss = true }
+        }
+    }
+    let heat: f32 = std.f32.min(a.game.boards[0].live.to_f32() / 34.0, 0.62) + (if near < 9.0 { 0.25 } else { 0.0 })
+    if boss { heat = std.f32.max(heat, 0.95) }
+    out[27] = std.f32.min(heat, 1.0)
+    out[28] = if a.game.endless { 1.0 } else { 0.0 }
+    out[29] = a.game.hard.to_f32()
+    let c: u64 = picked.to_u64()
+    if c < maul.CELLS && a.game.boards[0].walls[c] != 0 {
+        let t = a.game.boards[0].towers[(a.game.boards[0].walls[c] - 1).to_u64()]
+        let d = maul.def(t.kind, t.level)
+        out[32] = 1.0
+        out[33] = t.kind.to_f32()
+        out[34] = t.level.to_f32()
+        out[35] = d.dmg * (1.0 + t.power)
+        out[36] = d.cd
+        out[37] = d.range
+        out[38] = if t.kind != maul.CAIRN && t.level < 3 { maul.def(t.kind, t.level + 1).cost } else { 0.0 }
+        out[39] = (t.spent * (if a.game.boards[0].wave == 0 { 1.0 } else { 0.75 })).round()
+        out[40] = t.mode.to_f32()
+        out[41] = t.kills.to_f32()
+        out[42] = t.power
+        out[43] = a.game.boards[0].cap(t.kind).to_f32()
+        out[44] = if t.level < 3 { maul.def(t.kind, t.level + 1).dmg } else { 0.0 }
+    }
+}
+
+
+/// The names, prices and descriptions, as JSON. The interface has no copy of its own.
+@export("bm_catalog")
+pub fn bm_catalog(mut out: [u8]) -> u32 {
+    let s: std.bytes.Bytes = std.bytes.Bytes.new()
+    s.push_str("{\"towers\":[")
+    for k: u32 in 0..maul.TOWER_KINDS {
+        let d = maul.def(k, 1)
+        let (a, b) = maul.elems_of(k)
+        if k > 0 { s.push_str(",") }
+        s.push_str("{\"name\":\"${maul.TOWER_NAMES[k.to_u64()]}\",\"a\":$a,\"b\":$b,\"cost\":${d.cost.to_u32()},\"dmg\":${d.dmg},\"cd\":${d.cd},\"range\":${d.range}")
+        s.push_str(",\"splash\":${d.splash},\"slow\":${d.slow},\"burn\":${d.burn},\"bleed\":${d.bleed},\"chain\":${d.chain},\"crit\":${d.crit},\"drain\":${d.drain},\"ground\":${d.ground}}")
+    }
+    s.push_str("],\"elems\":[")
+    for e: u64 in 0..6 {
+        if e > 0 { s.push_str(",") }
+        s.push_str("{\"name\":\"${maul.ELEM_NAMES[e]}\",\"text\":\"${maul.ELEM_TEXT[e]}\"}")
+    }
+    s.push_str("],\"creeps\":[")
+    for c: u64 in 0..9 {
+        if c > 0 { s.push_str(",") }
+        s.push_str("\"${maul.CREEP_NAMES[c]}\"")
+    }
+    s.push_str("],\"sends\":[")
+    for i: u32 in 0..maul.SENDS {
+        let p = maul.send_def(i)
+        if i > 0 { s.push_str(",") }
+        s.push_str("{\"kind\":${p.kind},\"count\":${p.count},\"cost\":${p.cost.to_u32()},\"income\":${p.income}}")
+    }
+    s.push_str("]}")
+    let n: u64 = std.num.min(s.len(), out.len())
+    for i in 0..n { out[i] = s.view_of()[i] }
+    n.to_u32()
+}
+
+/// What level `n` brings: creep, element, count, health each.
+@export("bm_wave")
+pub fn bm_wave(seed: u32, n: u32, mut out: [f32]) {
+    if out.len() < 4 || n == 0 { return }
+    let w = maul.wave(seed.to_u64(), n)
+    out[0] = w.kind.to_f32()
+    out[1] = w.elem.to_f32()
+    out[2] = w.count.to_f32()
+    out[3] = w.hp
+}
+
+/// The player's own actions so far, for saving.
+@export("bm_log")
+pub fn bm_log(h: u64, mut out: [u32]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    let n: u64 = std.num.min(out.len(), a.game.log.len())
+    for i in 0..n { out[i] = a.game.log[i] }
+    n.to_u32()
+}
+
+// ── Assets ─────────────────────────────────────────────────────────────────────────────────
+
+@export("bm_models")
+pub fn bm_models() -> u32 { models.COUNT.to_u32() }
+
+/// Build model `id` and return its vertex count.
+@export("bm_model")
+pub fn bm_model(id: u32, mut out: [f32]) -> u32 {
+    let m = models.build(id.to_u64())
+    let n: u64 = std.num.min(m.out.len(), out.len())
+    for i in 0..n { out[i] = m.out[i] }
+    (n / 12).to_u32()
+}
+
+/// Lay out a single model or tower for a portrait. Kinds from 100 up are creeps.
+@export("bm_portrait")
+pub fn bm_portrait(kind: u32, level: u32, mut inst: [f32], mut runs: [u32]) {
+    let v = view.Scene.new()
+    for i in 0..runs.len() { runs[i] = 0 }
+    if kind >= 100 {
+        if inst.len() < 12 { return }
+        let up: f32 = if kind == 104 { 0.5 } else { 0.0 }
+        let one: [f32; 12] = [0.0, up, 0.0, 0.6, 1.0, 0.7, 0.0, 0.0, 1.3, 0.35, 0.15, 1.0]
+        for i: u64 in 0..12 { inst[i] = one[i] }
+        runs[(kind - 100).to_u64() * 2 + 1] = 1
+        return
+    }
+    v.tower(kind, level, 3, 0.0, 0.0, 0.5, 0.0, 9.0, 0.4, 0.0)
+    for i in 0..v.ids.len() {
+        // At most one instance of each model, so every run is one long.
+        let m: u64 = v.ids[i].to_u64()
+        runs[m * 2] = i.to_u32()
+        runs[m * 2 + 1] = 1
+        for k: u64 in 0..12 { inst[i * 12 + k] = v.inst[i * 12 + k] }
+    }
+}
+
+priv fn lattice(x: u32, y: u32, wrap: u32, salt: u32) -> f32 { mesh.hash((x % wrap) + (y % wrap) * 131 + salt * 7001) }
+
+priv fn noise(x: f32, y: f32, wrap: u32, salt: u32) -> f32 {
+    let xi: u32 = x.to_u32()
+    let yi: u32 = y.to_u32()
+    let u: f32 = std.f32.smoothstep(0.0, 1.0, x.fract())
+    let w: f32 = std.f32.smoothstep(0.0, 1.0, y.fract())
+    let a: f32 = std.f32.lerp(lattice(xi, yi, wrap, salt), lattice(xi + 1, yi, wrap, salt), u)
+    let b: f32 = std.f32.lerp(lattice(xi, yi + 1, wrap, salt), lattice(xi + 1, yi + 1, wrap, salt), u)
+    std.f32.lerp(a, b, w)
+}
+
+priv fn drift(x: f32, y: f32) -> f32 {
+    noise(x * 6.0, y * 6.0, 6, 1) * 0.5 + noise(x * 14.0, y * 14.0, 14, 2) * 0.28 + noise(x * 40.0, y * 40.0, 40, 3) * 0.14 + noise(x * 96.0, y * 96.0, 96, 4) * 0.08
+}
+
+/// A 256 by 256 tile of snow: slope in red and green, height in blue, glints in alpha.
+@export("bm_snow")
+pub fn bm_snow(mut out: [u8]) {
+    if out.len() < 256 * 256 * 4 { return }
+    let e: f32 = 1.0 / 256.0
+    for y: u32 in 0..256 {
+        for x: u32 in 0..256 {
+            let u: f32 = x.to_f32() * e
+            let v: f32 = y.to_f32() * e
+            let h: f32 = drift(u, v)
+            let i: u64 = (y * 256 + x).to_u64() * 4
+            out[i] = (127.5 + (h - drift(u + e, v)) * 900.0).to_u8()
+            out[i + 1] = (127.5 + (h - drift(u, v + e)) * 900.0).to_u8()
+            out[i + 2] = (h * 255.0).to_u8()
+            let g: f32 = mesh.hash(x * 7 + y * 4099 + 5)
+            out[i + 3] = if g > 0.985 { 255 } else { 0 }
+        }
+    }
+}
+
+@export("bm_effect")
+pub fn bm_effect(id: u32, sr: f32, mut out: [f32]) -> u32 {
+    let n: u64 = std.num.min((synth.length(id) * sr).to_u64(), out.len())
+    synth.effect(id, sr, mut out[0..n])
+    n.to_u32()
+}
+
+@export("bm_room")
+pub fn bm_room(sr: f32, mut out: [f32]) { synth.room(sr, mut out) }
+
+@export("bm_score")
+pub fn bm_score(sr: f32) -> u64 { std.hot.box_new<synth.Score>(synth.Score.new(sr)) }
+
+@export("bm_music")
+pub fn bm_music(h: u64, heat: f32, mut out: [f32]) {
+    let .Some(s) = std.hot.try_box_take<synth.Score>(h) else { return }
+    defer { std.hot.box_put<synth.Score>(h, move s) }
+    let n: u64 = out.len()
+    s.render(mut out[0..n], heat)
+}
+
+/// Keeps every export above reachable from the module's root.
+@export("bm_root")
+pub fn main(flag: u32) -> u32 {
+    if flag == 0x424c4f44 {
+        let f: [f32; 64] = [0.0; 64]
+        let g: [f32; 64] = [0.0; 64]
+        let i: [f32; 16] = [0.0; 16]
+        let u: [u32; 96] = [0; 96]
+        let b: [u8; 4] = [0; 4]
+        let h = bm_open(0, 1, 2)
+        let _ = bm_replay(0, 1, 2, 0, u[0..0])
+        bm_step(h, 1)
+        let _ = bm_command(h, 0, 0, 0)
+        bm_view(h, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+        let _ = bm_pick(h, 0.0, 0.0)
+        let _ = bm_ghost(h, 0, 0)
+        let _ = bm_frame(h, 0.0, mut i, mut u, mut f, mut g)
+        let _ = bm_stain(h, 0, mut b)
+        let _ = bm_cues(h, mut f)
+        bm_hud(h, 0, mut f)
+        let _ = bm_catalog(mut b)
+        bm_wave(1, 1, mut f)
+        let _ = bm_log(h, mut u)
+        let _ = bm_models()
+        let _ = bm_model(0, mut f)
+        bm_portrait(0, 1, mut f, mut u)
+        bm_snow(mut b)
+        let _ = bm_effect(1, 8000.0, mut f)
+        bm_room(8000.0, mut f)
+        let s = bm_score(8000.0)
+        bm_music(s, 0.0, mut f)
+        let _ = bm_close(h)
+    }
+    1
+}

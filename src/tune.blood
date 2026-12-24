@@ -1,0 +1,32 @@
+/// `blood run maul.tune.main`: the bot plays whole matches headless, so the numbers in
+/// `defs.blood` are set by thousands of simulated waves instead of by guesswork.
+namespace maul.tune
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let line: str = "seed  won wave lives  kills towers  leaks per wave\n"
+        for s: u64 in 1..13 {
+            let g = maul.Game.new(maul.MAUL, s * 7919, 2)
+            g.fx.quiet = true
+            g.minds.push(maul.Brain.new(s * 31, 0, 0.5))
+            g.boards[0].clock = 20.0
+            g.boards[0].lives = 20
+            let marks: str = ""
+            let seen: u32 = 0
+            let leaks: u32 = 0
+            while g.over == 0 && g.tick < 60 * 60 * 50 {
+                g.step()
+                let b = g.boards[0].wave
+                if b > seen {
+                    seen = b
+                    marks.push(" ${g.boards[0].leaks - leaks}")
+                    leaks = g.boards[0].leaks
+                }
+            }
+            let n: [u32; 3] = [0, 0, 0]
+            for t in g.boards[0].towers { if t.kind > 8 { n[2] += 1 } else if t.kind > 2 { n[1] += 1 } else { n[0] += 1 } }
+            line.push("mix=${n[0]}/${n[1]}/${n[2]} $s  ${g.over}  ${g.boards[0].wave}  ${g.boards[0].lives}  ${g.boards[0].kills}  ${g.boards[0].towers.len()} $marks  min=${g.tick / 3600}\n")
+        }
+        std.sys.Stdio.write_out(line)?
+    }
+}

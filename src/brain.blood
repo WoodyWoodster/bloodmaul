@@ -1,0 +1,170 @@
+/// The rival. It lays a switchback maze row by row, then spends on whatever adds the most
+/// damage per gold along the path. The same mind plays the title screen and the balance runs.
+namespace maul
+
+pub struct Brain {
+    side: u64
+    plan: Vec<u32>
+    at: u64
+    wait: f32
+    pace: f32
+    greed: f32
+    want: [u32; 3]
+    sent: u32
+    goal: u32
+}
+
+pub fn Brain.new(seed: u64, side: u64, pace: f32) -> Brain {
+    let rng = std.rand.seeded(seed)
+    let plan: Vec<u32> = []
+    let rows: [u32; 7] = [8, 6, 10, 4, 12, 2, 14]
+    for z in rows {
+        let left: bool = (z / 2) % 2 == 0
+        for i: u32 in 0..10 {
+            // Leave the gap at alternating ends.
+            let x: u32 = if left { i + 1 } else { 9 - i }
+            plan.push(z * 11 + x)
+        }
+    }
+    let a: u32 = rng.below(6).to_u32()
+    let b: u32 = (a + 1 + rng.below(5).to_u32()) % 6
+    let c: u32 = 0
+    while c == a || c == b { c += 1 }
+    Brain { side, plan: move plan, at: 0, wait: 0.5, pace, greed: 0.4 + rng.unit_f32() * 0.35, want: [a, b, c], sent: 0, goal: SENDS }
+}
+
+/// A rough worth for a tower's special effects, as a multiple of its plain damage.
+pub fn worth(d: Def) -> f32 {
+    let k: f32 = 1.0 + d.splash * 1.1 + d.burn * 0.5 + d.bleed * 0.7 + d.slow * 1.4 + d.chain.to_f32() * 0.42
+    if d.crit > 0 { k += 2.0 / d.crit.to_f32() }
+    d.dmg / d.cd * k * (1.0 + d.drain * 14.0)
+}
+
+priv fn plain(kind: u32) -> f32 { if kind < 3 { 0.7 } else { 1.0 } }
+
+@derive(Copy)
+struct Buy { cell: u32, kind: u32, up: bool, cost: f32, value: f32 }
+
+/// The walk creeps will take once the row now going up is finished, so guns go where the path
+/// is about to be and not where it was.
+priv fn Brain.route(m: Brain, b: Board) -> Vec<u32> {
+    let walls: Vec<u32> = b.walls.clone()
+    let rows: u64 = std.num.min((m.at + 9) / 10 * 10, m.plan.len())
+    for i in 0..std.num.max(rows, 10) { walls[m.plan[i].to_u64()] = 1 }
+    let dist: Vec<u32> = []
+    let queue: Vec<u32> = []
+    let next: Vec<u32> = []
+    flood(walls, CELLS, mut dist, mut queue)
+    if dist[ENTRY] >= FAR {
+        dist = b.dist.clone()
+        next = b.next.clone()
+    } else {
+        point_ways(walls, CELLS, dist, mut next)
+    }
+    let path: Vec<u32> = []
+    let c: u32 = ENTRY.to_u32()
+    while c != EXIT.to_u32() && path.len() < CELLS {
+        path.push(c)
+        c = next[c.to_u64()]
+    }
+    path
+}
+
+priv fn cover(path: Vec<u32>, cell: u32, range: f32) -> f32 {
+    let n: f32 = 0.0
+    for p in path {
+        let dx: f32 = cell_x(p) - cell_x(cell)
+        let dz: f32 = cell_z(p) - cell_z(cell)
+        if dx * dx + dz * dz <= range * range { n += 1.0 }
+    }
+    n
+}
+
+/// The purchase with the most new damage per gold, among those it can afford now or soon.
+priv fn Brain.best(m: Brain, b: Board) -> Option<Buy> {
+    let calm: bool = b.live == 0 && b.clock > 6.0
+    let purse: f32 = if calm { b.gold * 1.7 + 12.0 } else { b.gold }
+    let path = m.route(b)
+    let top: Option<Buy> = .None
+    let score: f32 = 0.0
+    for t in b.towers {
+        if t.kind != CAIRN && t.level < 3 && b.cap(t.kind) > t.level {
+            let a = def(t.kind, t.level)
+            let d = def(t.kind, t.level + 1)
+            let v: f32 = (worth(d) - worth(a)) * plain(t.kind) * cover(path, t.cell, d.range) / d.cost
+            if v > score && d.cost <= purse {
+                score = v
+                top = .Some(Buy { cell: t.cell, kind: t.kind, up: true, cost: d.cost, value: v })
+            }
+        }
+        if t.kind < 9 {
+            let old: f32 = worth(def(t.kind, t.level)) * plain(t.kind)
+            for k: u32 in 1..TOWER_KINDS {
+                if b.cap(k) > 0 && takes_over(t.kind, k) {
+                    let d = def(k, 1)
+                    let cost: f32 = std.f32.max(d.cost - t.spent, 0.0)
+                    let v: f32 = (worth(d) * plain(k) - old) * cover(path, t.cell, d.range) / (cost + 1.0)
+                    if v > score && cost <= purse {
+                        score = v
+                        top = .Some(Buy { cell: t.cell, kind: k, up: false, cost, value: v })
+                    }
+                }
+            }
+        }
+    }
+    top
+}
+
+/// One decision. Returns a pack to send at the other side, if it wants to.
+pub fn Brain.think(mut m: Brain, mut b: Board, mut fx: Fx, war: bool) -> Option<u32> {
+    m.wait -= DT
+    if m.wait > 0.0 { return .None }
+    m.wait = m.pace
+    if b.picks > 0 {
+        let total: u32 = 0
+        for e in b.elem { total += e }
+        let order: [u64; 9] = [0, 1, 0, 1, 0, 1, 2, 2, 2]
+        for i: u64 in total.to_u64()..9 {
+            if b.pick(m.want[order[i]]) == 0 { return .None }
+        }
+        for e: u32 in 0..6 {
+            if b.pick(e) == 0 { return .None }
+        }
+    }
+    if war && b.wave > 1 {
+        // Once a level, set money aside for the biggest pack it can reasonably save up to.
+        if b.wave > m.sent {
+            m.sent = b.wave
+            m.goal = SENDS
+            let budget: f32 = (b.gold + b.income * 2.0 + b.wave.to_f32() * 9.0) * m.greed
+            let i: u32 = SENDS
+            while i > 0 && m.goal == SENDS {
+                i -= 1
+                if send_def(i).cost <= budget { m.goal = i }
+            }
+        }
+        if m.goal < SENDS {
+            if send_def(m.goal).cost > b.gold { return .None }
+            let p: u32 = m.goal
+            m.goal = SENDS
+            return .Some(p)
+        }
+    }
+    let target: u64 = std.num.min((10 + b.wave.to_u64() * 4) / 10 * 10, m.plan.len())
+    while m.at < target && b.walls[m.plan[m.at].to_u64()] != 0 { m.at += 1 }
+    if m.at < target {
+        let cell: u32 = m.plan[m.at]
+        if b.build(mut fx, CAIRN, cell) == 4 { m.at += 1 }
+        return .None
+    }
+    if m.best(b) is .Some(buy) {
+        if buy.cost <= b.gold {
+            if buy.up {
+                let _ = b.upgrade(mut fx, buy.cell)
+            } else {
+                let _ = b.build(mut fx, buy.kind, buy.cell)
+            }
+        }
+    }
+    .None
+}

@@ -1,0 +1,406 @@
+/// What the screen shows: the camera, and a list of things to draw for the host to hand to the
+/// GPU. The host never looks inside a match.
+namespace view
+
+pub const APART: f32 = 40.0
+const TILT: f32 = 1.02
+const LENS: f32 = 0.30
+
+@derive(Copy)
+pub struct Camera {
+    aspect: f32
+    dist: f32
+    tx: f32
+    tz: f32
+    sx: f32
+    sy: f32
+    tan: f32
+}
+
+pub struct Scene {
+    cam: Camera
+    zoom: f32
+    pan_x: f32
+    pan_z: f32
+    side: f32
+    want: f32
+    ghost: u32
+    ghost_cell: u32
+    ghost_why: u32
+    picked: u32
+    ids: Vec<u32>
+    inst: Vec<f32>
+    marks: Vec<f32>
+    dist: Vec<u32>
+    next: Vec<u32>
+    queue: Vec<u32>
+}
+
+pub fn Scene.new() -> Scene {
+    Scene {
+        cam: Camera { aspect: 0.5, dist: 40.0, tx: 5.5, tz: 9.0, sx: 0.0, sy: 0.0, tan: LENS }
+        zoom: 1.0, pan_x: 0.0, pan_z: 0.0, side: 0.0, want: 0.0
+        ghost: 99, ghost_cell: 999, ghost_why: 0, picked: 999
+        ids: [], inst: [], marks: [], dist: [], next: [], queue: []
+    }
+}
+
+/// Where a point lands on screen, in -1 to 1, and how far away it is.
+pub fn Camera.project(c: Camera, x: f32, y: f32, z: f32) -> (f32, f32, f32) {
+    let s: f32 = TILT.sin()
+    let k: f32 = TILT.cos()
+    let ey: f32 = s * c.dist
+    let ez: f32 = c.tz + k * c.dist
+    let dx: f32 = x - c.tx
+    let dy: f32 = y - ey
+    let dz: f32 = z - ez
+    let w: f32 = -(dy * s + dz * k)
+    ((dx / (c.tan * c.aspect)) / w + c.sx, ((dy * k - dz * s) / c.tan) / w + c.sy, w)
+}
+
+/// Pull back until the whole field, gate to Heart, fits between the bars of the interface.
+pub fn Scene.fit(mut v: Scene, w: f32, h: f32, top: f32, bottom: f32) {
+    let c = v.cam
+    c.aspect = w / h
+    c.sx = 0.0
+    c.sy = 0.0
+    c.tx = 5.5
+    c.tz = 9.0
+    let room_y: f32 = 2.0 - 2.0 * (top + bottom) / h
+    let lo: f32 = 8.0
+    let hi: f32 = 160.0
+    let mid_y: f32 = 0.0
+    for _ in 0..24 {
+        c.dist = (lo + hi) * 0.5
+        let a = c.project(5.5, 1.9, -0.9)
+        let b = c.project(5.5, 0.0, 19.6)
+        let e = c.project(11.75, 0.0, 17.0)
+        mid_y = (a.1 + b.1) * 0.5
+        if a.1 - b.1 > room_y || e.0 > 0.985 { lo = c.dist } else { hi = c.dist }
+    }
+    c.sy = (bottom - top) / h - mid_y
+    c.dist = c.dist / v.zoom
+    c.tx = 5.5 + v.pan_x + v.side * APART
+    c.tz = 9.0 + v.pan_z
+    if v.zoom > 1.0 { c.sy = c.sy / v.zoom }
+    v.cam = c
+}
+
+/// The cell under a screen point, or -1.
+pub fn Scene.pick(v: Scene, nx: f32, ny: f32) -> i32 {
+    let c = v.cam
+    let s: f32 = TILT.sin()
+    let k: f32 = TILT.cos()
+    let rx: f32 = (nx - c.sx) * c.tan * c.aspect
+    let ry: f32 = (ny - c.sy) * c.tan
+    let dy: f32 = ry * k - s
+    let dz: f32 = -(ry * s) - k
+    if dy > -0.001 { return -1 }
+    let t: f32 = s * c.dist / -dy
+    let x: f32 = c.tx + rx * t - v.side.round() * APART
+    let z: f32 = c.tz + k * c.dist + dz * t
+    if x < 0.0 || z < 0.0 || x >= maul.W.to_f32() || z >= maul.H.to_f32() { return -1 }
+    maul.cell_at(x, z).to_i32()
+}
+
+/// Camera matrix, light matrix, eye, then sun: 38 numbers, column by column.
+pub fn Scene.matrices(v: Scene, shake: f32, time: f32, mut out: [f32]) {
+    let c = v.cam
+    let s: f32 = TILT.sin()
+    let k: f32 = TILT.cos()
+    let jx: f32 = (time * 61.0).sin() * shake * 0.12
+    let jy: f32 = (time * 53.0).cos() * shake * 0.12
+    let ex: f32 = c.tx + jx
+    let ey: f32 = s * c.dist + jy
+    let ez: f32 = c.tz + k * c.dist
+    let fx: f32 = 1.0 / (c.tan * c.aspect)
+    let fy: f32 = 1.0 / c.tan
+    let near: f32 = std.f32.max(c.dist * 0.25, 1.0)
+    let far: f32 = c.dist + 60.0
+    // Rows of the view: right, up and back.
+    let r = [1.0f32, 0.0, 0.0, -ex]
+    let u = [0.0f32, k, -s, -(k * ey - s * ez)]
+    let b = [0.0f32, s, k, -(s * ey + k * ez)]
+    let a: f32 = (far + near) / (near - far)
+    let d: f32 = 2.0 * far * near / (near - far)
+    for i: u64 in 0..4 {
+        let w: f32 = -b[i]
+        out[i * 4] = fx * r[i] + c.sx * w
+        out[i * 4 + 1] = fy * u[i] + c.sy * w
+        out[i * 4 + 2] = a * b[i] + (if i == 3 { d } else { 0.0 })
+        out[i * 4 + 3] = w
+    }
+    // The sun: low, behind and to the left, so shadows stretch toward the viewer.
+    let l = mesh.unit(mesh.v(-0.62, 0.70, -0.42))
+    let side = mesh.unit(mesh.cross(mesh.v(0.0, 1.0, 0.0), l))
+    let up = mesh.cross(l, side)
+    let o = mesh.v(5.5 + v.side * APART, 0.0, 8.6)
+    let axes = [mesh.mul(side, 1.0 / 11.5), mesh.mul(up, 1.0 / 12.5), mesh.mul(l, -1.0 / 24.0)]
+    for i: u64 in 0..3 {
+        out[16 + i] = axes[i].x
+        out[20 + i] = axes[i].y
+        out[24 + i] = axes[i].z
+        out[28 + i] = -mesh.dot(axes[i], o)
+    }
+    out[19] = 0.0
+    out[23] = 0.0
+    out[27] = 0.0
+    out[31] = 1.0
+    out[32] = ex
+    out[33] = ey
+    out[34] = ez
+    out[35] = l.x
+    out[36] = l.y
+    out[37] = l.z
+}
+
+@derive(Copy)
+struct Put {
+    x: f32, y: f32, z: f32
+    yaw: f32 = 0.0
+    scale: f32 = 1.0
+    phase: f32 = 0.0
+    flash: f32 = 0.0
+    chill: f32 = 0.0
+    r: f32 = 1.0, g: f32 = 1.0, b: f32 = 1.0
+    tall: f32 = 1.0
+}
+
+priv fn Scene.put(mut v: Scene, id: u64, p: Put) {
+    v.ids.push(id.to_u32())
+    v.inst.push(p.x)
+    v.inst.push(p.y)
+    v.inst.push(p.z)
+    v.inst.push(p.yaw)
+    v.inst.push(p.scale)
+    v.inst.push(p.phase)
+    v.inst.push(p.flash)
+    v.inst.push(p.chill)
+    v.inst.push(p.r)
+    v.inst.push(p.g)
+    v.inst.push(p.b)
+    v.inst.push(p.tall)
+}
+
+/// One streak, dot or bar. `solid` 0 glows, 1 is wet and lit, 2 is flat.
+priv fn Scene.mark(mut v: Scene, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, solid: f32, rgb: (f32, f32, f32), alpha: f32) {
+    if v.marks.len() > 12 * 5400 { return }
+    v.marks.push(a.0)
+    v.marks.push(a.1)
+    v.marks.push(a.2)
+    v.marks.push(size)
+    v.marks.push(b.0)
+    v.marks.push(b.1)
+    v.marks.push(b.2)
+    v.marks.push(solid)
+    v.marks.push(rgb.0)
+    v.marks.push(rgb.1)
+    v.marks.push(rgb.2)
+    v.marks.push(alpha)
+}
+
+const TOPS: [f32; 9] = [0.0, 0.62, 0.26, 0.5, 0.72, 0.8, 0.42, 0.6, 0.5]
+
+/// Draw one tower. Also used for the ghost under the finger and the shop's portraits.
+pub fn Scene.tower(mut v: Scene, kind: u32, level: u32, cell: u32, x: f32, z: f32, aim: f32, kick: f32, age: f32, time: f32, ghost: f32) {
+    let (a, b) = maul.elems_of(kind)
+    let t = maul.tint_of(kind)
+    let grow: f32 = if age < 0.35 { let u: f32 = age / 0.35; 1.0 + (u * 9.0).sin() * 0.16 * (1.0 - u) - (1.0 - u) * (1.0 - u) * 0.6 } else { 1.0 }
+    let phase: f32 = time + cell.to_f32() * 0.7
+    let p = Put { x, y: 0.0, z, phase, chill: ghost, r: t.0, g: t.1, b: t.2, scale: grow }
+    if kind == maul.CAIRN {
+        v.put(models.BASE, Put { yaw: (cell * 37 % 64).to_f32() * 0.1, tall: 0.86 + (cell * 13 % 8).to_f32() * 0.05, ..p })
+        return
+    }
+    let lv: f32 = level.to_f32()
+    let size: f32 = (0.84 + lv * 0.08) * grow
+    let trunk: u64 = if kind < 3 { kind } else { a + 3 }.to_u64()
+    let crown: u64 = if kind < 3 { kind } else if b == maul.NO_ELEM { a + 3 } else { b + 3 }.to_u64()
+    let dual: bool = kind >= 9
+    let floor: f32 = if kind < 3 { 0.0 } else { 0.17 }
+    let tall: f32 = if dual { 1.22 } else { 1.0 }
+    if kind >= 3 { v.put(models.PLINTH + std.num.clamp(level, 1, 3).to_u64() - 1, p) }
+    v.put(models.BASE + trunk, Put { y: floor * grow, scale: size, tall, ..p })
+    let turns: bool = crown == 1 || crown == 2 || crown == 4
+    let back: f32 = if turns { kick * 0.08 } else { 0.0 }
+    v.put(models.HEAD + crown, Put {
+        x: x - aim.sin() * back, z: z - aim.cos() * back
+        y: floor * grow + TOPS[trunk] * size * tall
+        yaw: if turns { aim } else { 0.0 }
+        scale: size * (if dual { 1.12 } else { 1.0 }) * (if turns { 1.0 } else { 1.0 + kick * 0.14 })
+        ..p
+    })
+    if level >= 3 {
+        v.put(models.CROWN, Put { y: floor + (if kind < 3 { 0.5 } else { 0.78 }) * tall, phase: time, ..p })
+    }
+}
+
+priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool) {
+    let ox: f32 = b.side.to_f32() * APART
+    let base = Put { x: ox, y: 0.0, z: 0.0, phase: time }
+    v.put(models.WORLD, base)
+    v.put(models.LAND, base)
+    // The Heart races when it is hurt, and again when little is left.
+    let rate: f32 = if b.lives < 6 { 1.9 } else { 1.15 }
+    let u: f32 = (time * rate).fract()
+    let lub: f32 = (-(u - 0.08) * (u - 0.08) * 260.0).exp() + 0.65 * (-(u - 0.3) * (u - 0.3) * 260.0).exp()
+    v.put(models.HEART, Put { x: ox + 5.5, y: 0.25, z: 18.35, scale: 1.12, phase: lub + b.beat * 1.6, flash: b.beat * 0.8, ..base })
+    for t in b.towers {
+        v.tower(t.kind, t.level, t.cell, ox + maul.cell_x(t.cell), maul.cell_z(t.cell), t.aim, t.kick, t.age, time, 0.0)
+    }
+    let bars: bool = b.live < 260
+    let herd: u64 = if b.live > 900 { models.LITE } else { models.CREEP }
+    for c in b.creeps {
+        if !c.alive { continue }
+        let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (1.3, 0.5, 0.22) } else { maul.elem_rgb(c.elem) }
+        let y: f32 = c.y + (c.phase * 2.0).sin().abs() * c.radius * 0.1
+        let k: f32 = if c.kind == maul.COLOSSUS && b.wave % maul.LAST_WAVE == 0 { 1.25 } else { 1.0 }
+        v.put(herd + c.kind.to_u64(), Put {
+            x: ox + c.x, y, z: c.z, yaw: c.yaw, scale: k, phase: c.phase * 2.0
+            flash: c.flash, chill: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
+            r: tint.0, g: tint.1, b: tint.2
+        })
+        if bars && near && c.hp < c.full * 0.995 {
+            let top: f32 = c.y + (match c.kind {
+                0 => 0.85,
+                1 => 0.68,
+                2 => 0.4,
+                3 => 1.0,
+                4 => 0.3,
+                5 => 0.68,
+                6 => 0.45,
+                7 => 0.8,
+                _ => 2.2,
+            }) * k
+            let w: f32 = if c.kind == maul.COLOSSUS { 0.62 } else { 0.1 + c.radius * 0.6 }
+            let part: f32 = std.f32.clamp(c.hp / c.full, 0.0, 1.0)
+            let x: f32 = ox + c.x
+            let h: f32 = if c.kind == maul.COLOSSUS { 0.07 } else { 0.042 }
+            v.mark((x - w, top, c.z), (x + w, top, c.z), h + 0.018, 2.0, (0.03, 0.01, 0.02), 0.85)
+            v.mark((x - w, top + 0.001, c.z + 0.01), (x - w + 2.0 * w * part, top + 0.001, c.z + 0.01), h, 2.0, (0.95, 0.09 + 0.6 * part * part, 0.12), 1.0)
+        }
+    }
+    for s in b.shots {
+        let t = maul.tint_of(s.kind)
+        if s.kind == maul.BARB || s.kind == 4 {
+            let yaw: f32 = std.f32.atan2(s.tx - s.sx, s.tz - s.sz)
+            v.put(models.SPIKE, Put { x: ox + s.x, y: s.y, z: s.z, yaw, scale: (if s.kind == 4 { 1.5 } else { 0.95 }) * (if s.crit { 1.7 } else { 1.0 }), ..base })
+        } else if s.kind == maul.MORTAR {
+            v.put(models.BOULDER, Put { x: ox + s.x, y: s.y, z: s.z, yaw: time * 9.0, scale: 0.8 + s.level.to_f32() * 0.2, ..base })
+        } else {
+            let k: f32 = 0.085 + s.level.to_f32() * 0.022
+            let bx: f32 = s.x - (s.tx - s.sx) * 0.1
+            let bz: f32 = s.z - (s.tz - s.sz) * 0.1
+            v.mark((ox + s.x, s.y, s.z), (ox + bx, s.y + 0.04, bz), k, 0.0, t, 1.0)
+        }
+    }
+}
+
+/// Dots that run along the way the creeps will walk.
+priv fn Scene.trail(mut v: Scene, b: maul.Board, extra: u64, time: f32) {
+    maul.flood(b.walls, extra, mut v.dist, mut v.queue)
+    if v.dist[maul.ENTRY] >= maul.FAR { return }
+    maul.point_ways(b.walls, extra, v.dist, mut v.next)
+    let c: u32 = maul.ENTRY.to_u32()
+    let u: f32 = (time * 2.2).fract()
+    let i: u32 = 0
+    while c != maul.EXIT.to_u32() && i < 190 {
+        let n: u32 = v.next[c.to_u64()]
+        let x: f32 = std.f32.lerp(maul.cell_x(c), maul.cell_x(n), u)
+        let z: f32 = std.f32.lerp(maul.cell_z(c), maul.cell_z(n), u)
+        let k: f32 = 0.55 + 0.45 * (i.to_f32() * 0.55 - time * 5.0).sin()
+        v.mark((x, 0.05, z), (x, 0.05, z), 0.07 + k * 0.045, 0.0, (1.3 * k + 0.25, 0.05, 0.1), 1.0)
+        c = n
+        i += 1
+    }
+}
+
+/// Lay out one frame. Fills `inst` grouped by model, `runs` with each model's start and count,
+/// and `marks`; returns how many marks there are.
+pub fn Scene.compose(mut v: Scene, g: maul.Game, time: f32, mut inst: [f32], mut runs: [u32], mut marks: [f32]) -> u32 {
+    v.ids.clear()
+    v.inst.clear()
+    v.marks.clear()
+    for s in 0..g.boards.len() {
+        if (v.side - s.to_f32()).abs() < 0.98 { v.board(g.boards[s], time, (v.side - s.to_f32()).abs() < 0.5) }
+    }
+    let home: bool = v.side < 0.5
+    if home && v.ghost < maul.TOWER_KINDS {
+        if v.ghost_cell.to_u64() < maul.CELLS {
+            v.tower(v.ghost, 1, v.ghost_cell, maul.cell_x(v.ghost_cell), maul.cell_z(v.ghost_cell), 0.0, 0.0, 9.0, time, if v.ghost_why == 0 { -1.0 } else { -2.0 })
+        }
+        let extra: u64 = if v.ghost_why == 0 && v.ghost_cell.to_u64() < maul.CELLS { v.ghost_cell.to_u64() } else { maul.CELLS }
+        v.trail(g.boards[0], extra, time)
+    } else if home && g.boards[0].wave == 0 {
+        v.trail(g.boards[0], maul.CELLS, time)
+    }
+    for p in g.fx.bits {
+        let ox: f32 = p.side.to_f32() * APART
+        let k: f32 = std.f32.min(p.life / p.span * 1.6, 1.0)
+        if p.solid > 0.5 {
+            v.mark((ox + p.x, p.y, p.z), (ox + p.x - p.vx * 0.03, p.y - p.vy * 0.03, p.z - p.vz * 0.03), p.size * 0.8, 1.0, (p.r, p.g, p.b), 1.0)
+        } else {
+            v.mark((ox + p.x, p.y, p.z), (ox + p.x, p.y, p.z), p.size * k, 0.0, (p.r * k, p.g * k, p.b * k), 1.0)
+        }
+    }
+    for m in g.fx.beams {
+        let ox: f32 = m.side.to_f32() * APART
+        let k: f32 = m.life / m.span
+        v.mark((ox + m.ax, m.ay, m.az), (ox + m.bx, m.by, m.bz), m.size * (0.5 + k * 0.5), 0.0, (m.r * k * 1.5, m.g * k * 1.5, m.b * k * 1.5), 1.0)
+    }
+    // Snow, drifting on the wind. Each flake is only a formula of the time.
+    let cx: f32 = v.cam.tx - 5.5
+    for i: u32 in 0..230 {
+        let a: f32 = mesh.hash(i * 3 + 1)
+        let fall: f32 = 0.5 + mesh.hash(i * 3 + 2) * 0.6
+        let y: f32 = 6.0 * (1.0 - (mesh.hash(i * 5) + time * fall * 0.16).fract())
+        let x: f32 = -3.0 + 17.0 * (a + time * 0.021 * fall + (time * 0.5 + a * 40.0).sin() * 0.012).fract()
+        let z: f32 = -2.0 + 23.0 * (mesh.hash(i * 7 + 3) + time * 0.012).fract()
+        let f: f32 = std.f32.min(y * 1.5, 1.0) * std.f32.min((6.0 - y) * 1.5, 1.0) * 0.5
+        v.mark((cx + x, y, z), (cx + x, y, z), 0.028 + a * 0.02, 0.0, (f * 0.8, f * 0.86, f), 1.0)
+    }
+    // Group instances by model with a counting sort.
+    let n: u64 = v.ids.len()
+    let fits: u64 = std.num.min(n, inst.len() / 12)
+    for i in 0..runs.len() { runs[i] = 0 }
+    for i in 0..fits { runs[v.ids[i].to_u64() * 2 + 1] += 1 }
+    let at: u32 = 0
+    for m in 0..models.COUNT {
+        runs[m * 2] = at
+        at += runs[m * 2 + 1]
+        runs[m * 2 + 1] = 0
+    }
+    for i in 0..fits {
+        let m: u64 = v.ids[i].to_u64()
+        let to: u64 = (runs[m * 2] + runs[m * 2 + 1]).to_u64() * 12
+        for k: u64 in 0..12 { inst[to + k] = v.inst[i * 12 + k] }
+        runs[m * 2 + 1] += 1
+    }
+    let k: u64 = std.num.min(v.marks.len(), marks.len())
+    for i in 0..k { marks[i] = v.marks[i] }
+    (k / 12).to_u32()
+}
+
+test "picking a cell undoes drawing it" {
+    let v = Scene.new()
+    v.fit(390.0, 760.0, 70.0, 170.0)
+    for c: u32 in 0..187 {
+        let p = v.cam.project(maul.cell_x(c), 0.0, maul.cell_z(c))
+        assert v.pick(p.0, p.1) == c.to_i32()
+        assert p.0.abs() < 1.0 && p.1.abs() < 1.0
+    }
+}
+
+test "a frame holds every living thing once" {
+    let g = maul.Game.new(maul.BATH, 4, 2)
+    let _ = g.command(9, 8, 0)
+    for _ in 0..120 { g.step() }
+    let v = Scene.new()
+    let inst: Vec<f32> = Vec.filled<f32>(12 * 9000, 0.0)
+    let runs: Vec<u32> = Vec.filled<u32>(models.COUNT * 2, 0)
+    let marks: Vec<f32> = Vec.filled<f32>(12 * 6000, 0.0)
+    let _ = v.compose(g, 1.0, mut inst, mut runs, mut marks)
+    let creeps: u32 = 0
+    for k in 0..models.PLINTH { creeps += runs[k * 2 + 1] + runs[(models.LITE + k) * 2 + 1] }
+    assert creeps == g.boards[0].live && creeps > 100
+}
