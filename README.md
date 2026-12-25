@@ -7,8 +7,8 @@ one recorded thing is the soundtrack, in `sound/`.
 ## Modes
 
 Maul (30 levels alone), War (against a bot), Bloodbath (thousands of creeps), and online for up to
-eight: Together, where what gets past you walks into the next player's maze and everyone shares one
-Heart, and Versus, where teams send creeps at each other.
+nine: Together, where everyone picks a spot between the gates and the one Heart they share, and what
+gets past you walks into the maze below, and Versus, where teams send creeps at each other.
 
 ## Build and play
 
@@ -46,7 +46,8 @@ input to the server fails with a `Fault`, which shows out that player and no one
 | `src/board.blood` | One field: creeps, towers, shots, money |
 | `src/bosses.blood`, `src/boss_rig.blood`, `src/boss_clay.blood`, `src/boss_view.blood`, `src/boss_synth.blood` | The bosses of levels 10, 20 and 25: what each does, how it moves, looks and sounds |
 | `src/brain.blood` | The rival, which also plays the title screen and the balance runs |
-| `src/game.blood` | A match for up to eight, its modes, and the log that can replay it |
+| `src/game.blood` | A match for up to nine, its modes, and the log that can replay it |
+| `src/spots.blood` | The nine spots of a shared match, the ones each size of team fills, and the ways down to the Heart |
 | `src/daily.blood`, `src/judge.blood`, `server/board.js` | The daily maze: its score, and the judge that plays every run again before it reaches the board. Raise `rules()` in `src/defs.blood` with any change to how a match plays out |
 | `src/sync.blood`, `src/storm.blood` | Playing one match on many machines, and a soak test over a terrible network |
 | `src/watch.blood`, `web/watch.js` | Watching a match without a seat in it: a viewer follows the log, and can only ask for more of it |
@@ -67,8 +68,9 @@ input to the server fails with a `Fault`, which shows out that player and no one
 
 ## Check it
 
-    blood test                             # 57 tests, some over many random cases
+    blood test                             # 59 tests, some over many random cases
     blood run --release maul.tune.main     # twelve full matches by the bot, leaks per level
+    blood run --release maul.teams.main    # shared matches by bots, for every size of team
     blood run --release maul.duel.main     # bot against bot in War mode
     blood run --release maul.storm.main    # sixty network matches with loss, lag and dropouts
     node tools/fuzz.mjs                    # random play for a minute, then checks every replay matches

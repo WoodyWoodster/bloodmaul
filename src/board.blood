@@ -114,10 +114,14 @@ pub struct Board {
     done: u32
     doomed: bool
     endless_gold: bool
-    /// Set in a shared match: the match keeps the clock, and leaks go on to the next maze.
+    /// Set in a shared match: the match keeps the clock, and leaks go on to the maze below.
     paced: bool
     relay: u32
     away: Vec<Creep>
+    /// How many have been passed on, which says who gets the next one where the way forks.
+    forks: u32
+    /// The last maze before the Heart: few creeps of its own, and paid for standing there.
+    guard: bool
     fallen: bool
     newest: u32
 }
@@ -133,7 +137,7 @@ pub fn Board.new(seed: u64, side: u32) -> Board {
         elem: [0, 0, 0, 0, 0, 0]
         picks: 1, gold: 120.0, income: 0.0, lives: 20, wave: 0, clock: -1.0, live: 0, kills: 0, leaks: 0
         uid: 1, tick: 0, beat: 0.0, last_bonus: 0.0, payday: PAYDAY, war: false, done: 0, doomed: false, endless_gold: false
-        paced: false, relay: 0, away: [], fallen: false, newest: 0
+        paced: false, relay: 0, away: [], forks: 0, guard: false, fallen: false, newest: 0
     }
     b.reroute()
     b
@@ -352,11 +356,31 @@ pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32,
     }
 }
 
+/// The Heart's own share of a level, and the gold for holding it, as a part of what a level pays.
+const GUARD_SHARE: f32 = 0.6
+const GUARD_PAY: f32 = 0.4
+/// How much tougher creeps are for every maze that still lies below them.
+const DEEPER: f32 = 0.15
+
+/// Level `n` as it comes to this field: tougher higher up, and fewer at the Heart, which never has
+/// a boss of its own. Thralls come there instead.
+pub fn Board.level(b: Board, n: u32) -> Wave {
+    let w = wave(b.seed, n)
+    w.hp = w.hp * (1.0 + b.relay.to_f32() * DEEPER)
+    if !b.guard { return w }
+    if !is_boss(w.kind) {
+        w.count = (w.count.to_f32() * GUARD_SHARE).ceil().to_u32()
+        return w
+    }
+    let pay: f32 = w.bounty * w.count.to_f32() * GUARD_SHARE
+    Wave { kind: THRALL, elem: w.elem, count: 8, hp: w.hp * creep_def(THRALL).hp / creep_def(w.kind).hp, bounty: pay / 8.0 }
+}
+
 /// Start the next level. Calling it early pays for the seconds given up.
 pub fn Board.call_wave(mut b: Board) needs { Show } {
     if b.clock > 0.0 && b.wave > 0 && !b.war { b.gold += (b.clock * 0.6).floor() }
     b.wave += 1
-    let w = wave(b.seed, b.wave)
+    let w = b.level(b.wave)
     let gap: f32 = creep_def(w.kind).gap
     let count: u32 = w.count
     if w.kind == LEECH {
@@ -380,6 +404,7 @@ pub fn Board.clear(mut b: Board) needs { Show } {
     let bonus: f32 = 8.0 + b.wave.to_f32() * 2.0
     let interest: f32 = std.f32.min(b.gold * 0.05, 20.0 + b.wave.to_f32() * 4.0).floor()
     b.last_bonus = bonus + interest
+    if b.guard { b.last_bonus += ((32.0 + b.wave.to_f32() * 9.0) * GUARD_PAY).floor() }
     b.gold += b.last_bonus
     if b.wave % 5 == 0 { b.picks += 1 }
     if !b.war && !b.paced { b.clock = 20.0 }
@@ -971,6 +996,9 @@ pub fn Board.receive(mut b: Board, c: Creep) {
     b.creeps[i].hops = c.hops - 1
     b.creeps[i].deed = c.deed
 }
+
+/// How many have got through this maze, on to another or into the Heart.
+pub fn Board.passed(b: Board) -> u32 { b.forks + b.leaks }
 
 /// The player is out: the Heart stops and the field goes still.
 pub fn Board.fall(mut b: Board) {

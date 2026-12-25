@@ -1,0 +1,113 @@
+/// Where everyone stands in a shared match, and whose maze a leak walks into next. Three gates at
+/// the top, halls down both sides, and the Heart at the bottom, where every way ends. Smaller
+/// teams leave spots out, and the ways close up around them.
+namespace maul
+
+pub const LEFT_GATE: u32 = 0
+pub const MID_GATE: u32 = 1
+pub const RIGHT_GATE: u32 = 2
+pub const LEFT_HALL: u32 = 3
+pub const RIGHT_HALL: u32 = 4
+pub const CROSSING: u32 = 5
+pub const LOW_LEFT: u32 = 6
+pub const LOW_RIGHT: u32 = 7
+pub const LAST_STAND: u32 = 8
+
+const NOBODY: u32 = 99
+
+pub const SPOT_NAMES: [str; 9] = [
+    "Left gate", "Mid gate", "Right gate", "Left hall", "Right hall", "Crossing", "Low left", "Low right", "Heart"
+]
+
+/// The spots a team of each size fills, in the order of its seats. The Heart always comes last.
+const PLANS: [[u32; 9]; 9] = [
+    [8, 99, 99, 99, 99, 99, 99, 99, 99]
+    [1, 8, 99, 99, 99, 99, 99, 99, 99]
+    [0, 2, 8, 99, 99, 99, 99, 99, 99]
+    [0, 1, 2, 8, 99, 99, 99, 99, 99]
+    [0, 2, 3, 4, 8, 99, 99, 99, 99]
+    [0, 1, 2, 3, 4, 8, 99, 99, 99]
+    [0, 1, 2, 3, 4, 5, 8, 99, 99]
+    [0, 1, 2, 3, 4, 6, 7, 8, 99]
+    [0, 1, 2, 3, 4, 5, 6, 7, 8]
+]
+
+/// The spot that seat `s` of a team of `n` holds.
+pub fn spot_of(n: u64, s: u64) -> u32 { PLANS[n - 1][s] }
+
+/// The seat that holds `spot`, if a team of `n` has one there.
+pub fn holder(n: u64, spot: u32) -> Option<u64> {
+    for s in 0..n { if PLANS[n - 1][s] == spot { return .Some(s) } }
+    .None
+}
+
+priv fn first(n: u64, spots: [u32]) -> Option<u64> {
+    for p in spots { if holder(n, p) is .Some(s) { return .Some(s) } }
+    .None
+}
+
+/// The seat that catches what seat `s` lets through, or none once it has reached the Heart. Where
+/// the way forks, every other leak goes right.
+pub fn below(n: u64, s: u64, right: bool) -> Option<u64> {
+    let side: u32 = if right { RIGHT_HALL } else { LEFT_HALL }
+    match spot_of(n, s) {
+        0 => first(n, [LEFT_HALL, LOW_LEFT, LAST_STAND]),
+        1 => first(n, [CROSSING, side, LAST_STAND]),
+        2 => first(n, [RIGHT_HALL, LOW_RIGHT, LAST_STAND]),
+        3 => first(n, [LOW_LEFT, LAST_STAND]),
+        4 => first(n, [LOW_RIGHT, LAST_STAND]),
+        5 => first(n, [side, LAST_STAND]),
+        6 => first(n, [LAST_STAND]),
+        7 => first(n, [LAST_STAND]),
+        _ => .None,
+    }
+}
+
+/// How many more mazes a leak from seat `s` walks through.
+pub fn steps_down(n: u64, s: u64) -> u32 {
+    let at: u64 = s
+    let k: u32 = 0
+    while below(n, at, false) is .Some(t) {
+        at = t
+        k += 1
+    }
+    k
+}
+
+test "the Heart has a few thralls where the gates have a boss, and a leak still reaches it" {
+    provide { Show.None } {
+        let g = Game.party(TOGETHER, 11, 1, Vec.filled<u32>(9, 0))
+        for n: u32 in 1..(LAST_WAVE + 1) {
+            let top = g.boards[1].level(n)
+            let last = g.boards[8].level(n)
+            assert !is_boss(last.kind) && last.count <= 30 && last.count > 0
+            assert is_boss(top.kind) == is_boss(wave(11, n).kind) && top.hp > wave(11, n).hp
+        }
+        // Six get past the mid gate. The crossing hands them out in turn, and each ends at the Heart.
+        for _ in 0..6 { g.boards[1].add_creep(THRALL, NO_ELEM, 900.0, 0.0, EXIT.to_u32() - 11, 5.5, 15.5, false) }
+        for _: u32 in 0..12000 { g.step() }
+        assert g.boards[1].passed() == 6 && g.boards[5].passed() == 6
+        assert g.boards[3].passed() == 3 && g.boards[4].passed() == 3
+        assert g.boards[8].leaks == 6 && g.boards[0].lives == LIVES[1] - 6
+    }
+}
+
+test "every way down ends at the Heart, and both sides of a fork are as long" {
+    for n: u64 in 1..10 {
+        assert spot_of(n, n - 1) == LAST_STAND
+        let caught: Vec<bool> = Vec.filled<bool>(n, false)
+        for s in 0..n {
+            assert spot_of(n, s) != NOBODY && holder(n, spot_of(n, s)) == .Some(s)
+            for right in [false, true] {
+                if below(n, s, right) is .Some(t) {
+                    caught[t] = true
+                    assert t < n && t != s && steps_down(n, t) + 1 == steps_down(n, s)
+                } else {
+                    assert s == n - 1
+                }
+            }
+        }
+        // Everyone but the gates has someone above them.
+        for s in 0..n { assert caught[s] == (spot_of(n, s) > RIGHT_GATE && n > 1) }
+    }
+}

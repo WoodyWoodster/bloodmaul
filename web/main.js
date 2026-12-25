@@ -24,7 +24,7 @@ const boot = async saved => {
   const pics = {}, pic = (k, l = 1) => pics[k + '.' + l] ??= (() => { const p = blood.portrait(k, l); return gfx.portrait(p.inst, p.runs, k >= 100 ? [1, 0.8, 0.5, 1.2, 1.05, 0.8, 0.55, 0.95, 2.4, 2.1, 2.15, 2.95][k - 100] : [1, 1.2, 1.62, 1.72][cat.towers[k].role] + (k > 23 ? 0.3 : 0), 168); })();
 
   let h = 0n, mode = DEMO, seed = 1, hard = store.get('hard') ?? 2, hud = new Float32Array(64), speed = 1, sheet = null, tab = 'build', me = 0, looking = 0;
-  let stainAt = -9, ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0], party = null, table = new Float32Array(80);
+  let stainAt = -9, ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0], party = null, table = new Float32Array(88);
   const fights = () => mode === WAR || mode === VERSUS, solo = () => !party, nameOf = s => party ? (s === me && !party.watch ? 'You' : party.names[s]) : s === me ? 'You' : 'Rival';
 
   // Which day's maze this is, or 0 for any other game.
@@ -128,7 +128,7 @@ const boot = async saved => {
 
   // ── Playing with others ──
   const startParty = cfg => { sound.start(); open(cfg.mode, cfg.seed, cfg.hard, null, { ...cfg, heard: new Map(), beat: 0, sent: 0, look: 0, from: performance.now(), hold: '' }); };
-  const online = makeOnline({ sound, toast: s => toast(s), card: (...a) => card(...a), closeSheet: () => closeSheet(), start: startParty,
+  const online = makeOnline({ sound, spots: cat.spots, plans: cat.plans, toast: s => toast(s), card: (...a) => card(...a), closeSheet: () => closeSheet(), start: startParty,
     resume: back => { const b = $('rejoin'); show(b, true); b.onclick = () => { sound.start(); show(b, false); back(); }; },
     onChat: (where, l) => { if (where !== 'game' || !party) return; sound.play(24); if (sheet === 'chat') chat(); else { toast(`${l.n}: ${l.m}`); $('chatB').classList.add('new'); } } });
   const chat = () => {
@@ -210,13 +210,13 @@ const boot = async saved => {
     hud = blood.hud(h, me, picked).slice(); if (mode === DEMO) { show($('boss'), false); return; } drawBoss();
     roll($('livesN'), mode === BATH ? '∞' : String(Math.max(0, hud[4]))); if (hud[4] < lastLives) { hurt = 1; const l = $('lives'); l.animate(calm.matches ? [{ background: '#b3122a' }, {}] : [{ background: '#b3122a', transform: 'scale(1.16)' }, { transform: 'scale(.97)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 480, easing: 'ease-out' }); navigator.vibrate?.(30); } lastLives = hud[4];
     roll($('gold'), mode === BATH ? '∞' : Math.floor(hud[5]).toLocaleString('en-US'));
-    const lv = hud[3], next = blood.wave(seed, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = `${next.kind > 7 ? 'The ' + bossName(next.kind, lv + 1 === 30) : next.count + ' ' + cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
+    const lv = hud[3], next = blood.wave(h, me, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = `${next.kind > 7 ? 'The ' + bossName(next.kind, lv + 1 === 30) : next.count + ' ' + cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
     if (!party) table = blood.table(h);
     if (mode === BATH) { text($('lvlN'), `${hud[8].toLocaleString()} creeps`); text($('lvlS'), `${hud[9].toLocaleString()} killed`); call.disabled = false; label(call, '1,000 more', ''); }
     else {
       text($('lvlN'), lv < 1 ? (party ? 'Level 1' : fights() ? 'Build your maze' : 'Level 1 of 30') : lv > 30 || hud[28] || fights() ? `Level ${lv}` : party ? `Level ${lv}` : `Level ${lv} of 30`);
-      const cur = blood.wave(seed, Math.max(lv, 1)), weak = cur.elem < 6 ? `, weak to ${cat.elems[FEARS(cur.elem)].name}` : '';
-      text($('lvlS'), fights() ? `+${Math.round(hud[6])} gold in ${Math.ceil(hud[18])} s` : hud[8] > 0 || hud[17] > 0 ? `${hud[8]} left${weak}` : lv < 1 ? (party ? `${hud[4]} lives, shared` : 'Build your maze') : 'Clear');
+      const cur = blood.wave(h, me, Math.max(lv, 1)), weak = cur.elem < 6 ? `, weak to ${cat.elems[FEARS(cur.elem)].name}` : '';
+      text($('lvlS'), fights() ? `+${Math.round(hud[6])} gold in ${Math.ceil(hud[18])} s` : hud[8] > 0 || hud[17] > 0 ? `${hud[8]} left${weak}` : lv < 1 ? (party ? 'Shared lives' : 'Build your maze') : 'Clear');
       // On a narrow phone there is only room for what to build.
       if (weak && (hud[8] > 0 || hud[17] > 0) && !fights() && $('lvlS').offsetWidth > $('lvl').clientWidth - 12) text($('lvlS'), 'Weak' + weak.slice(6));
       const early = Math.floor(Math.max(0, hud[7]) * 0.6), asked = !!party && !!table[16 + me * 8 + 4], waits = party ? party.names.filter((_, s) => !table[16 + s * 8 + 4] && !table[16 + s * 8 + 1] && !table[16 + s * 8 + 2]).length : 0, spawn = hud[17] > 0, busy = fights() && !(mode === VERSUS && lv < 1) || spawn;
@@ -234,8 +234,8 @@ const boot = async saved => {
     // Let a boss finish falling before anything covers it.
     if (hud[10] > 0 && !sheet && time - fell > 2.8 && !hud[1] && !hud[46] && mode !== BATH && !(party && performance.now() - (choose.t ?? 0) < 4000)) choose(); 
   };
-  const drawFields = () => { const box = $('fields'), n = table[0]; while (box.children.length < n) { const i = box.children.length; box.append(make('button', { class: 'key', onclick() { arm(NONE); lookAt(i); sound.play(40); } }, make('i'), make('span'), make('b'))); }
-    for (let i = 0; i < n; i++) { const o = 16 + i * 8, b = box.children[i]; b.classList.toggle('on', i === looking); b.classList.toggle('out', !!table[o + 2]); b.children[0].style.background = mode === VERSUS ? ['#d4213d', '#4f9be8', '#e8b65a', '#5fb87a'][table[o + 5]] : 'none'; b.children[0].hidden = mode !== VERSUS; text(b.children[1], nameOf(i)); text(b.children[2], mode === TOGETHER ? (table[o + 3] ? String(table[o + 3]) : '') : table[o + 2] ? 'out' : String(Math.max(0, table[o]))); } };
+  const drawFields = () => { const box = $('fields'), n = table[0]; while (box.children.length < n) { const i = box.children.length; box.append(make('button', { class: 'key', onclick() { arm(NONE); lookAt(i); sound.play(40); } }, make('i'), make('span', {}, make('u'), make('small')), make('b'))); if (i === looking) queueMicrotask(() => box.children[i]?.scrollIntoView({ inline: 'center', block: 'nearest' })); }
+    for (let i = 0; i < n; i++) { const o = 16 + i * 8, b = box.children[i]; b.classList.toggle('on', i === looking); b.classList.toggle('out', !!table[o + 2]); b.children[0].style.background = mode === VERSUS ? ['#d4213d', '#4f9be8', '#e8b65a', '#5fb87a'][table[o + 5]] : 'none'; b.children[0].hidden = mode !== VERSUS; text(b.children[1].firstChild, nameOf(i)); text(b.children[1].lastChild, mode === TOGETHER ? cat.spots[cat.plans[n - 1][i][0]] : ''); text(b.children[2], mode === TOGETHER ? (table[o + 3] ? String(table[o + 3]) : '') : table[o + 2] ? 'out' : String(Math.max(0, table[o]))); } };
 
   // ── Touch ──
   const fingers = new Map(); let pinched = false, moved = 0, startAt = null, was = null, wasT = 0;

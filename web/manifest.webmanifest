@@ -1,7 +1,7 @@
 {
   "name": "Bloodmaul",
   "short_name": "Bloodmaul",
-  "description": "Build a maze, hold the Heart. A tower defense for one, or for eight of you online.",
+  "description": "Build a maze, hold the Heart. A tower defense for one, or for nine of you online.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

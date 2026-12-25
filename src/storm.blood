@@ -13,7 +13,7 @@ pub fn main() fails { std.sys.IoError } {
         let lost: u32 = 0
         for seed: u64 in 1..61 {
             let dice = std.rand.seeded(seed * 77)
-            let n: u64 = 2 + dice.below(7)
+            let n: u64 = 2 + dice.below(8)
             let mode: u32 = if dice.below(2) == 0 { maul.TOGETHER } else { maul.VERSUS }
             let t = maul.Net.new(mode, n, seed, dice.unit_f32() * 0.45, 0.03 + dice.unit_f32() * 0.3)
             let seats: Vec<u32> = []

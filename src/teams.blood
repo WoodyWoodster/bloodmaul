@@ -1,0 +1,40 @@
+/// `blood run --release maul.teams.main`: whole shared matches played by bots, for every size of
+/// team, so no spot is left idle or drowned.
+namespace maul.teams
+
+const MATCHES: u64 = 12
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, maul.Show.None } {
+        std.sys.Stdio.write_out("team hard skill   won  level lives | share of kills by seat | leaked past each seat, per match\n")?
+        for n: u64 in 1..(maul.SEATS + 1) {
+            for (hard, skill) in [(2u32, 2u32)] {
+                let won: u32 = 0
+                let level: u32 = 0
+                let lives: i32 = 0
+                let kills: Vec<u32> = Vec.filled<u32>(n, 0)
+                let leaks: Vec<u32> = Vec.filled<u32>(n, 0)
+                let all: u32 = 0
+                for m: u64 in 0..MATCHES {
+                    let g = maul.Game.party(maul.TOGETHER, m * 7919 + 13, hard, Vec.filled<u32>(n, skill))
+                    for b in 0..n { g.boards[b].clock = 20.0 }
+                    while g.over == 0 && g.tick < 60 * 60 * 60 { g.step() }
+                    if g.over == 1 { won += 1 }
+                    level += g.boards[0].wave
+                    lives += std.num.max(g.boards[0].lives, 0)
+                    for s in 0..n {
+                        kills[s] += g.boards[s].kills
+                        all += g.boards[s].kills
+                        leaks[s] += g.boards[s].passed()
+                    }
+                }
+                let line: str = "$n    $hard    $skill      $won/$MATCHES  ${level / MATCHES.to_u32()}  ${lives / MATCHES.to_i32()} |"
+                for k in kills { line.push(" ${k * 100 / all}%") }
+                line.push(" |")
+                for k in leaks { line.push(" ${k / MATCHES.to_u32()}") }
+                line.push("\n")
+                std.sys.Stdio.write_out(line)?
+            }
+        }
+    }
+}

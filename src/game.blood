@@ -6,12 +6,12 @@ pub const MAUL: u32 = 0
 pub const WAR: u32 = 1
 pub const BATH: u32 = 2
 pub const DEMO: u32 = 3
-/// Everyone holds one Heart; what gets through your maze walks into the next player's.
+/// Everyone holds one Heart; what gets through your maze walks into the one below it.
 pub const TOGETHER: u32 = 4
 /// Teams send creeps at each other until one is left.
 pub const VERSUS: u32 = 5
 
-pub const SEATS: u64 = 8
+pub const SEATS: u64 = 9
 
 /// A player's place. `bot` is 0 for a person, then 1 to 3 by skill. A person coming back is
 /// waited for only from turn `awake`.
@@ -66,7 +66,8 @@ pub fn Game.party(mode: u32, seed: u64, hard: u32, seats: [u32]) -> Game {
         }
         if mode == TOGETHER {
             g.boards[s].paced = true
-            g.boards[s].relay = n.to_u32() - 1
+            g.boards[s].relay = steps_down(n, s)
+            g.boards[s].guard = n > 1 && spot_of(n, s) == LAST_STAND
         }
     }
     if mode == WAR { g.boards[1].gold += 60.0 }
@@ -295,7 +296,7 @@ pub fn Game.step(mut g: Game) needs { Show } {
     Show.tick()
 }
 
-/// A shared match: one pool of lives, one clock, and leaks that walk on to the next maze.
+/// A shared match: one pool of lives, one clock, and leaks that walk on to the maze below.
 priv fn Game.share(mut g: Game, pool: i32) needs { Show } {
     let n: u64 = g.boards.len()
     let lost: i32 = 0
@@ -309,8 +310,10 @@ priv fn Game.share(mut g: Game, pool: i32) needs { Show } {
         g.boards[s].doomed = doom
         if lost > 0 { g.boards[s].beat = 1.0 }
         while (try g.boards[s].away.pop()).ok() is .Some(c) {
-            g.boards[(s + 1) % n].receive(c)
-            Show.cue(32, 5.5, 0.7, ((s + 1) % n).to_u32())
+            g.boards[s].forks += 1
+            let to: u64 = below(n, s, g.boards[s].forks % 2 == 0) ?? (n - 1)
+            g.boards[to].receive(c)
+            Show.cue(32, 5.5, 0.7, to.to_u32())
         }
     }
     let quiet: bool = !g.busy()
@@ -401,7 +404,7 @@ pub fn Game.rerun(mut g: Game, log: [u32], tick: u32) {
     }
 }
 
-test "a leak walks on through every maze before it costs a life" {
+test "a leak walks on down to the Heart before it costs a life" {
     provide { Show.None } {
         let g = Game.party(TOGETHER, 5, 2, [0u32, 0, 0])
         for s: u64 in 0..3 { let _ = try g.act(s, 6, 1, 0) }
@@ -417,8 +420,8 @@ test "a leak walks on through every maze before it costs a life" {
             most = std.num.max(most, g.boards[1].leaks + g.boards[0].leaks + g.boards[2].leaks)
             assert g.boards[0].lives == g.boards[1].lives && g.boards[1].lives == g.boards[2].lives
         }
-        // Three times a level's creeps came, no one shot, and each cost its life only once.
-        assert most > 0 && most <= each * 3
+        // No one shot, so everything came to the last maze, and each cost its life only once.
+        assert most > 0 && most <= each * 3 && g.boards[0].leaks == 0 && g.boards[1].leaks == 0
         assert g.over == 2
     }
 }
