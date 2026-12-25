@@ -128,7 +128,7 @@ priv fn Board.slam(mut b: Board, c: Creep) needs { Show } {
     }
     let x: f32 = c.x + c.yaw.sin() * 1.6
     let z: f32 = c.z + c.yaw.cos() * 1.6
-    Show.shake(0.95)
+    Show.shake(b.side, 0.95)
     Show.cue(67, c.x, 1.1, b.side)
     Show.splat(b.side, x, z, 0.9, 0.9, 1)
     Show.burst(b.side, x, 0.05, z, 46, 4.6, 0.13, (0.66, 0.69, 0.8), 1.0, false)
@@ -145,7 +145,7 @@ priv fn Board.shed(mut b: Board, c: Creep) needs { Show } {
     let x: f32 = c.x - c.yaw.sin() * 0.9
     let z: f32 = c.z - c.yaw.cos() * 0.9
     b.spill(Creep { x, z, ..c }, TICK, CLUTCH, c.full * TICK_SHARE, 0.0)
-    Show.shake(0.3)
+    Show.shake(b.side, 0.3)
     Show.burst(b.side, x, 1.2, z, 46, 3.6, 0.1, (0.42, 0.016, 0.012), 1.0, true)
     Show.splat(b.side, x, z, 0.75, 0.9, 0)
 }
@@ -166,7 +166,7 @@ priv fn Board.toll(mut b: Board, c: Creep) needs { Show } {
             life: 0.5, span: 0.5, size: 0.034, r: 0.2, g: 0.72, b: 0.34, side: b.side
         })
     }
-    Show.shake(0.3)
+    Show.shake(b.side, 0.3)
     let x1: u64 = std.f32.clamp(c.x + CALL, 0.0, W.to_f32() - 0.01).to_u64()
     let z1: u64 = std.f32.clamp(c.z + CALL, 0.0, H.to_f32() - 0.01).to_u64()
     for _ in 0..3u32 {

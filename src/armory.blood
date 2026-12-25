@@ -15,7 +15,7 @@ fn shine(mut c: sculpt.Clay, r: f32, g: f32, b: f32, glow: f32) {
     c.of(sculpt.GLASS, r, g, b)
     c.lit(glow)
 }
-fn red(mut c: sculpt.Clay) { shine(mut c, 0.55, 0.004, 0.012, 0.42) }
+fn red(mut c: sculpt.Clay) { shine(mut c, 0.42, 0.004, 0.010, 0.20) }
 fn gold(mut c: sculpt.Clay) { shine(mut c, 1.0, 0.60, 0.13, 1.7) }
 fn melt(mut c: sculpt.Clay) { shine(mut c, 1.0, 0.20, 0.018, 1.9) }
 fn violet(mut c: sculpt.Clay) { shine(mut c, 0.38, 0.06, 1.0, 1.7) }
@@ -820,17 +820,31 @@ pub fn head(kind: u32) -> sculpt.Clay {
         }
         _ => {}
     }
+    if kind == 6 { tip(mut c, -0.62, 0.18) }
     c
 }
 
 /// The slab a core or heavy stands on, richer at every level.
+/// Tip a finished head back, so that its face is turned up to whoever looks down on it.
+fn tip(mut c: sculpt.Clay, a: f32, about: f32) {
+    for i in 0..c.parts.len() {
+        c.parts[i].a = tipped(c.parts[i].a, a, about)
+        c.parts[i].mid = tipped(c.parts[i].mid, a, about)
+        if c.parts[i].kind == 0 { c.parts[i].b = tipped(c.parts[i].b, a, about) }
+    }
+}
+priv fn tipped(p: mesh.V3, a: f32, about: f32) -> mesh.V3 {
+    let q = rig.rx(mesh.v(p.x, p.y - about, p.z), a)
+    mesh.v(q.x, q.y + about, q.z)
+}
+
 pub fn plinth(level: u32) -> sculpt.Clay {
     let c = sculpt.Clay.new()
-    stone(mut c, 1.05)
+    stone(mut c, 0.66)
     c.soft(0.01, 0.007)
-    c.box(mesh.v(0.0, 0.045, 0.0), 0.45, 0.055, 0.45, 0.018, 0.0)
-    stone(mut c, 1.3)
-    c.box(mesh.v(0.0, 0.125, 0.0), 0.375, 0.042, 0.375, 0.014, 0.0)
+    c.box(mesh.v(0.0, 0.045, 0.0), 0.435, 0.055, 0.435, 0.018, 0.0)
+    stone(mut c, 0.8)
+    c.box(mesh.v(0.0, 0.125, 0.0), 0.36, 0.042, 0.36, 0.014, 0.0)
     c.soft(0.006, 0.0)
     for i: u32 in 0..4 {
         c.carve()

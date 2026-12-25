@@ -153,6 +153,9 @@ pub fn bm_table(h: u64, mut out: [f32]) {
         let o: u64 = 16 + s * 8
         out[o] = a.game.boards[s].lives.to_f32()
         out[o + 1] = a.game.seats[s].bot.to_f32()
+        // How many of a pack are on their way here.
+        for w in a.game.road { if w.from >= maul.CAMPS && w.to == s { out[o + 2] += 1.0 } }
+        for p in a.game.packs { if p.to == s { out[o + 2] += p.g.left.to_f32() } }
         out[o + 3] = a.game.boards[s].live.to_f32()
         out[o + 4] = if a.game.seats[s].ready { 1.0 } else { 0.0 }
         out[o + 5] = a.game.seats[s].team.to_f32()

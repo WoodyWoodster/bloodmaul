@@ -6,10 +6,13 @@ one recorded thing is the soundtrack, in `sound/`.
 
 ## Modes
 
-Maul (30 levels alone), War (against a bot), Bloodbath (thousands of creeps), and online for up to
-nine: Together, where the mazes are joined into one map, everyone picks a spot between the gates and
-the Heart they share, and what gets past you walks down the road to the next maze, and Versus, where
-teams send creeps at each other.
+Maul (30 levels alone), War (against a bot), Bloodbath (thousands of creeps), and online with bots in
+any open spot:
+
+- Together, for up to nine: the mazes are joined into one map, everyone picks a spot between the gates
+  and the Heart they share, and what gets past you walks down the road to the next maze.
+- War, one against one up to three against three: each side holds a row of lanes and one Heart, and
+  the packs it sends march round to the other side's gates.
 
 ## Build and play
 

@@ -34,7 +34,7 @@ const boot = async saved => {
     if (day && !d) hd = store.get('hard') ?? 2; day = d;
     if (h) e.bm_close(h); mode = m; seed = s; hard = hd; party = team ?? null; h = team?.watch ? blood.watch(m, s, hd, team.seats) : team ? blood.party(m, s, hd, team.seat, team.joining, team.seats) : run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = sight.s = team?.seat ?? 0; sight.t = time + 0.5; const fields = team ? team.seats.length : m === WAR ? 2 : 1; for (let s = 0; s < fields; s++) gfx.stain(blood.stain(h, s), s); gfx.pave(blood.paving(fields, fights()));
     ghost = NONE; picked = OUT; cell = -1; acc = 0; hurt = 0; speed = 1; tab = 'build'; shopKey = selKey = ''; overSeen = 0; stainAt = -9; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; doneSeen = hud[20];
-    const play = m !== DEMO; for (const id of ['dock', 'fields', 'top']) { $(id)._go?.cancel(); $(id).style.opacity = ''; } for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR || !!team); $('fields').replaceChildren(); show($('tabs'), fights()); show($('speed'), m !== BATH && !team); show($('chatB'), !!team); $('chatB').classList.remove('new'); $('menu').setAttribute('aria-label', team ? 'Menu' : 'Pause'); $('menu').classList.toggle('lines', !!team); closeSheet(); text($('speed'), '1x');
+    const play = m !== DEMO; for (const id of ['dock', 'fields', 'top']) { $(id)._go?.cancel(); $(id).style.opacity = ''; } for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR || !!team); $('lives').firstElementChild.style.fill = m === WAR || m === VERSUS ? SIDES[m === VERSUS && team && !team.watch && team.seat >= fields / 2 ? 1 : 0][1] : '#d42642'; $('fields').replaceChildren(); show($('tabs'), fights()); show($('speed'), m !== BATH && !team); show($('chatB'), !!team); $('chatB').classList.remove('new'); $('menu').setAttribute('aria-label', team ? 'Menu' : 'Pause'); $('menu').classList.toggle('lines', !!team); closeSheet(); text($('speed'), '1x');
     if (team?.watch) show($('dock'), false); watchLabel(0, !!team?.watch);
     if (m === BATH) command(9, 10, 0); layout();
     if (play) { move($('top'), { transform: 'translateY(0)', opacity: 1 }, 'settle', { from: { transform: 'translateY(-60px)', opacity: 0 } }); move($('dock'), { transform: 'translateY(0)', opacity: 1 }, 'settle', { from: { transform: 'translateY(170px)', opacity: 0 } }); } else titleScreen(true);
@@ -81,11 +81,11 @@ const boot = async saved => {
 
   // ── Sheets ──
   const card = (name, ...kids) => {
-    const was = sheet; sheet = name; $('card').classList.remove('tall'); if (!was) sound.play(41); const c = $('card'); c.replaceChildren(make('div', { class: 'grab' }), ...kids.filter(Boolean)); show($('sheet'), true); c.scrollTop = 0;
+    const was = sheet; sheet = name; $('title').classList.add('behind'); $('card').classList.remove('tall'); if (!was) sound.play(41); const c = $('card'); c.replaceChildren(make('div', { class: 'grab' }), ...kids.filter(Boolean)); show($('sheet'), true); c.scrollTop = 0;
     if (was) return; move($('veil'), { opacity: 0.6 }, 'settle', { from: { opacity: 0 } }); move(c, { transform: 'translateY(0)' }, 'settle', { from: { transform: `translateY(${c.offsetHeight + 40}px)` } }); cascade(c.querySelectorAll('.els>*,.modes>*,dl'), 24, 30);
     if (name === 'pause' || name === 'chat') grabSheet(c);
   };
-  const closeSheet = () => { if (!sheet) { show($('sheet'), false); return; } sheet = null; online.closed(); sound.play(42); const c = $('card'); move($('veil'), { opacity: 0 }, 'settle'); move(c, { transform: `translateY(${c.offsetHeight + 40}px)` }, 'settle', { done: () => { if (!sheet) show($('sheet'), false); } }); };
+  const closeSheet = () => { if (!sheet) { show($('sheet'), false); $('title').classList.remove('behind'); return; } sheet = null; $('title').classList.remove('behind'); online.closed(); sound.play(42); const c = $('card'); move($('veil'), { opacity: 0 }, 'settle'); move(c, { transform: `translateY(${c.offsetHeight + 40}px)` }, 'settle', { done: () => { if (!sheet) show($('sheet'), false); } }); };
   // The pause sheet follows a finger down and goes away if it is flung or taken far enough.
   const grabSheet = c => { const g = c.querySelector('.grab'); let y0 = null, y = 0, v = 0, t = 0; g.onpointerdown = ev => { y0 = ev.clientY; y = v = 0; t = ev.timeStamp; g.setPointerCapture(ev.pointerId); c._go?.cancel(); };
     g.onpointermove = ev => { if (y0 === null) return; const d = ev.clientY - y0, n = d < 0 ? d * 0.18 : d; v = (n - y) / Math.max(ev.timeStamp - t, 1); t = ev.timeStamp; y = n; c.style.transform = `translateY(${y}px)`; $('veil').style.opacity = 0.6 * (1 - Math.max(0, y) / c.offsetHeight); };
@@ -98,7 +98,7 @@ const boot = async saved => {
       const lv = have(i), duo = lv ? [] : cat.towers.map((t, k) => [t, k]).filter(([t, k]) => k > 23 && (t.a === i && have(t.b) || t.b === i && have(t.a))).map(([t]) => t.name);
       const p = make('span', { class: 'pips' }, ...[1, 2, 3].map(j => make('i', { class: j <= lv ? 'on' : '' }))); p.style.setProperty('--c', TINT[i]);
       return make('button', { class: 'el key', disabled: lv >= 3, onclick() { sound.start(); if (command(6, i) === 0) { choose.t = performance.now(); sound.play(21); closeSheet(); if (hud[3] > 0 && !store.get('infuse')) { store.set('infuse', 1); toast('Build over old towers. Their price counts.'); } shopKey = ''; refresh(); if (hud[10] > 0 && !party) choose(); } } },
-        make('span', { class: 'quad' }, ...[0, 1, 2, 3].map(r => make('img', { src: pic(i * 4 + r), alt: '' }))),
+        make('span', { class: 'quad' }, make('img', { src: pic(i * 4 + (i === 1 ? 2 : 3), 3), alt: '' })),
         make('span', {}, make('b', { textContent: el.name }), make('small', { textContent: lv === 1 ? `Level 2, and ${cat.towers[i * 4 + 3].name}` : lv ? 'Level 3' : el.text }), make('small', { textContent: `Beats ${cat.elems[BEATS(i)].name}` }), duo.length ? make('small', { class: 'duo', textContent: '+ ' + duo.join(', ') }) : ''), first ? '' : p);
     });
     card('pick', make('h2', { textContent: first ? 'Choose your element' : 'Choose an element' }), make('p', { textContent: first ? 'You pick again every five levels.' : 'Add one, or raise one you have.' }), make('div', { class: 'els' }, ...rows));
@@ -111,6 +111,8 @@ const boot = async saved => {
   // A Heart takes a while to die, and nothing should cover it: clear the screen, and hit the end
   // of the music as it bursts.
   const ruined = () => { if (mode === DEMO || !joined() && hud[1] !== 2 || mode === TOGETHER && hud[1] === 1) return false; const was = h; arm(NONE); for (const id of ['dock', 'fields', 'top']) move($(id), { opacity: 0 }, 'settle'); setTimeout(() => { if (h === was) { sound.end(); if (!calm.matches) navigator.vibrate?.([90, 40, 160]); } }, 960); return true; };
+  // What comes after the end waits for the Heart to have burst on screen, however slow the phone.
+  let ending = null; const after = (slow, f) => { if (slow) ending = { f, at: performance.now() }; else setTimeout(f, 1500); };
   const finish = () => {
     if (party) { finishParty(); return; }
     if (day) { daily.finish(); return; }
@@ -225,17 +227,17 @@ const boot = async saved => {
       text($('lvlS'), fights() ? `+${Math.round(hud[6])} gold in ${Math.ceil(hud[18])} s` : hud[8] > 0 || hud[17] > 0 ? `${hud[8]} left${weak}` : lv < 1 ? (party ? 'Shared lives' : 'Build your maze') : 'Clear');
       // On a narrow phone there is only room for what to build.
       if (weak && (hud[8] > 0 || hud[17] > 0) && !fights() && $('lvlS').offsetWidth > $('lvl').clientWidth - 12) text($('lvlS'), 'Weak' + weak.slice(6));
-      const early = Math.floor(Math.max(0, hud[7]) * 0.6), asked = !!party && !!table[16 + me * 8 + 4], waits = party ? party.names.filter((_, s) => !table[16 + s * 8 + 4] && !table[16 + s * 8 + 1] && !table[16 + s * 8 + 2]).length : 0, spawn = hud[17] > 0, busy = fights() && !(mode === VERSUS && lv < 1) || spawn;
+      const early = Math.floor(Math.max(0, hud[7]) * 0.6), asked = !!party && !!table[16 + me * 8 + 4], waits = party ? party.names.filter((_, s) => !table[16 + s * 8 + 4] && !table[16 + s * 8 + 1]).length : 0, spawn = hud[17] > 0, busy = fights() && !(mode === VERSUS && lv < 1) || spawn;
       call.disabled = busy || asked; label(call, asked && waits ? `Waiting for ${waits}` : mode === VERSUS && lv < 1 && !asked ? 'Ready' : fights() ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : lv < 1 ? (party && waits > 1 ? 'Ready for level 1' : 'Start level 1') : hud[7] > 0 ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : busy ? `Level ${lv + 1} is next` : `Call level ${lv + 1} early`, desc + (early && !busy && lv > 0 ? `, +${early} gold` : ''));
     }
     if (mode === WAR || party) drawFields();
-    if (party?.watch) { const p = party; if (hud[1] && !overSeen) { overSeen = 1; const slow = ruined(); if (!slow) sound.end(); setTimeout(() => party === p && finish(), slow ? 4600 : 1500); } return; }
-    const gone = !!table[16 + me * 8 + 2] || !!table[16 + me * 8 + 1] && !!party, ally = looking !== me && !(fights() && table[16 + looking * 8 + 5] !== table[16 + me * 8 + 5]) && !!party; hud[46] = gone ? 1 : 0; if (gone && ghost !== NONE) arm(NONE);
+    if (party?.watch) { const p = party; if (hud[1] && !overSeen) { overSeen = 1; const slow = ruined(); if (!slow) sound.end(); after(slow, () => party === p && finish()); } return; }
+    const gone = !!table[16 + me * 8 + 1] && !!party, ally = looking !== me && !(fights() && table[16 + looking * 8 + 5] !== table[16 + me * 8 + 5]) && !!party; hud[46] = gone ? 1 : 0; if (gone && ghost !== NONE) arm(NONE);
     if (picked !== OUT && !hud[32]) picked = OUT; const sel = picked !== OUT;
     if (fights()) { for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.t === (looking !== me ? 'send' : tab)); slide($('tabs').firstChild, $('tabs').querySelector('.on')); }
     const foeField = looking !== me && fights() && !ally, sends = tab === 'send' || foeField; if (ally) drawAlly(); else if (sel) drawSel(); else { selKey = ''; sends ? drawSends() : drawShop(); } flipTo(ally ? 'ally' : sel ? 'sel' : sends ? 'sends' : 'shop');
     if (hud[20] > doneSeen) { doneSeen = hud[20]; if (hud[19] && mode !== BATH) toast(`Level ${hud[20]} clear, +${Math.round(hud[19])} gold`); save(); }
-    if (hud[1] && !overSeen) { overSeen = 1; const slow = ruined(), was = h; if (!slow) sound.end(); setTimeout(() => { if (h === was) finish(); }, slow ? 4600 : 1500); }
+    if (hud[1] && !overSeen) { overSeen = 1; const slow = ruined(), was = h; if (!slow) sound.end(); after(slow, () => { if (h === was) finish(); }); }
     if (sheet === 'pick' && hud[10] < 1) closeSheet();
     // Let a boss finish falling before anything covers it.
     if (hud[10] > 0 && !sheet && time - fell > 2.8 && !hud[1] && !hud[46] && mode !== BATH && !(party && performance.now() - (choose.t ?? 0) < 4000)) choose(); 
@@ -246,7 +248,8 @@ const boot = async saved => {
   const drawFields = () => { const box = $('fields'), n = table[0], vs = fights(), k = n / 2, team = i => table[16 + i * 8 + 5];
     if (box.children.length !== n + 1) { const spot = i => cat.plans[n - 1][i][0], flat = !vs && ![...Array(n)].some((_, i) => ROW[spot(i)] === 2);
       box.style.setProperty('--cols', vs ? k : 3); box.replaceChildren(...[...Array(n)].map((_, i) => { const b = make('button', { onclick() { arm(NONE); lookAt(i); sound.play(40); } }, make('b')); b.style.gridArea = vs ? `${2 - team(i)}/${i % k + 1}` : `${flat && ROW[spot(i)] === 3 ? 2 : ROW[spot(i)]}/${COL[spot(i)]}`; if (vs) b.style.setProperty('--c', SIDES[team(i)][1]); return b; }), make('span', { id: 'whose' })); }
-    for (let i = 0; i < n; i++) { const o = 16 + i * 8, b = box.children[i], live = table[o + 3], where = vs ? laneOf(k, i % k) : cat.spots[cat.plans[n - 1][i][0]]; b.classList.toggle('on', i === looking); b.classList.toggle('mine', i === me && !party?.watch); b.classList.toggle('hot', live > 0); text(b.firstChild, live ? String(live) : ''); b.setAttribute('aria-label', `${nameOf(i)}${where ? ', ' + where : ''}, ${live} creeps`); }
+    for (let i = 0; i < n; i++) { const o = 16 + i * 8, b = box.children[i], live = table[o + 3], where = vs ? laneOf(k, i % k) : cat.spots[cat.plans[n - 1][i][0]]; b.classList.toggle('on', i === looking); b.classList.toggle('mine', i === me && !party?.watch); b.classList.toggle('hot', live > 0); b.classList.toggle('inc', table[o + 2] > 0); text(b.firstChild, live ? String(live) : ''); b.setAttribute('aria-label', `${nameOf(i)}${where ? ', ' + where : ''}, ${live} creeps`); }
+    if (vs) { const inc = table[18 + me * 8]; if (inc > (drawFields.inc ?? 0) && !drawFields.inc && !party?.watch) { toast(k > 1 ? 'A pack is coming at your lane' : 'A pack is coming'); sound.play(32); } drawFields.inc = inc; }
     const i = looking, foe = vs ? 1 - (party?.watch ? 0 : team(me)) : 0, lives = vs ? Math.max(0, table[16 + foe * k * 8]) : 0, where = vs ? (k > 1 ? `${SIDES[team(i)][0]} ${laneOf(k, i % k)}` : SIDES[team(i)][0]) : cat.spots[cat.plans[n - 1][i][0]], w = $('whose'), key = [nameOf(i), where, lives].join();
     if (w._k === key) return; w._k = key; w.replaceChildren(make('u', { textContent: nameOf(i) }), make('small', { textContent: where })); if (vs) { const h = make('em', { innerHTML: HEART }); h.style.setProperty('--c', SIDES[foe][1]); h.append(String(lives)); h.title = `${SIDES[foe][0]} lives`; w.append(h); } };
 
@@ -298,6 +301,7 @@ const boot = async saved => {
     // A drag across the map ends on some field, and that is then the one being looked at.
     if (joined() && !fingers.size && time > sight.t) { const f = e.bm_focus(h); if (f !== sight.s && f !== looking && looking === sight.s) lookAt(f); } e.bm_look(h, looking, sheet ? 1 : 0); sight.s = looking;
     const f = blood.frame(h, me, time, dt, STEPS[grade][0]);
+    if (ending && (f.mats[55] > 3.5 || performance.now() - ending.at > 15000)) { const e = ending; ending = null; e.f(); }
     const heard = blood.cues(h); if (mode !== DEMO) for (const [id, x, g, s] of heard) if (s === looking || id === 14 || id > 29) sound.play(id, x, s === looking ? g : g * 0.4);
     if (n - stainAt > 3) { const now = stainAt < 0; stainAt = n; let s = looking; if (joined() && !now) { do stainOf = (stainOf + 1) % table[0]; while (!f.mats[72 + stainOf] && stainOf !== looking); s = stainOf; } gfx.stain(blood.stain(h, s), s); }
     const r = ghost !== NONE && cell >= 0 ? [cell, cat.towers[ghost].range] : picked !== OUT ? [picked, hud[37]] : null;

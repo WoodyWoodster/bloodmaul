@@ -89,13 +89,14 @@ priv fn war_fires(l: maul.Ground) -> Vec<(f32, f32)> {
         if long < 9.0 { continue }
         let k: f32 = 3.0
         while k < long {
-            for side in [-1.7f32, 1.7] { list.push(if r.2 > r.0 { (r.0 + k, r.1 + side) } else { (r.0 + side, r.1 + k) }) }
-            k += 8.0
+            let side: f32 = if (k * 0.1).fract() < 0.5 { -1.8 } else { 1.8 }
+            list.push(if r.2 > r.0 { (r.0 + k, r.1 + side) } else { (r.0 + side, r.1 + k) })
+            k += 11.0
         }
     }
     for f in list {
         let clear: bool = off_road(roads, f.0, f.1) > 1.5 && off_maze(l, f.0, f.1) > 0.3
-        for o in out { if std.f32.hypot(o.0 - f.0, o.1 - f.1) < 5.0 { clear = false } }
+        for o in out { if std.f32.hypot(o.0 - f.0, o.1 - f.1) < 6.5 { clear = false } }
         if clear { out.push(f) }
     }
     out
@@ -253,7 +254,7 @@ fn wilds(l: maul.Ground, roads: Vec<(f32, f32, f32, f32)>, right: f32, foot: f32
 }
 
 /// The version of a model to draw when it is far off.
-pub fn from_afar(id: u32) -> u32 { if id == PINE { PINE_FAR } else if id == PINE_TALL { TALL_FAR } else if id == SPIRE { SPIRE_FAR } else { id } }
+pub fn from_afar(id: u32) -> u32 { if id == PINE { PINE_FAR } else if id == PINE_TALL { TALL_FAR } else if id == SPIRE { SPIRE_FAR } else if id == GATE { GATE_FAR } else if id == POST { POST_FAR } else if id == WALL { WALL_FAR } else { id } }
 
 /// How far the dark at the foot of a thing reaches, and how dark it is.
 priv fn footing(id: u32) -> (f32, f32) {

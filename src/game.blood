@@ -394,7 +394,7 @@ priv fn Game.strike(mut g: Game, s: u64, c: Creep) needs { Show } {
     }
     g.boards[s].leaks += 1
     let x: f32 = g.ground().heart_x(s)
-    Show.shake(0.35)
+    Show.shake(s.to_u32(), 0.35)
     Show.cue(14, 5.5, 1.0, s.to_u32())
     Show.burst(s.to_u32(), x, 0.7, 17.9, 24, 3.4, 0.09, (0.8, 0.02, 0.05), 1.0, true)
 }

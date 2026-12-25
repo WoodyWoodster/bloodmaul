@@ -12,18 +12,18 @@ uniform sampler2DShadow uShade; uniform sampler2D uLight; uniform sampler2DArray
 const vec3 BAD = vec3(0.0);
 const vec3 MOON = vec3(0.86, 0.99, 1.30), SKY = vec3(0.060, 0.076, 0.128), BOUNCE = vec3(0.045, 0.036, 0.050), FOG = vec3(0.030, 0.034, 0.060);
 #ifdef FRAG
-const vec2 DISC[6] = vec2[6](vec2(0.0, 0.32), vec2(0.72, 0.28), vec2(-0.55, 0.66), vec2(-0.86, -0.32), vec2(0.18, -0.92), vec2(0.62, -0.55));
+const vec2 DISC[9] = vec2[9](vec2(0.0), vec2(0.92, 0.12), vec2(-0.90, 0.24), vec2(0.18, 0.95), vec2(-0.10, -0.94), vec2(0.50, -0.42), vec2(-0.48, -0.44), vec2(0.46, 0.50), vec2(-0.44, 0.52));
 float shade(vec3 w, float nl) {
   if (uDirect > 0.5) return 1.0;
   vec4 s = uSun * vec4(w, 1.0); vec3 p = s.xyz * 0.5 + 0.5;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 1.0;
-  p.z -= 0.0016 + 0.0036 * (1.0 - nl);
+  p.z -= 0.0007 + 0.0022 * (1.0 - nl);
   float e = 1.0 / float(textureSize(uShade, 0).x), a = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), c = cos(a), q = sin(a), t = 0.0; mat2 turn = mat2(c, q, -q, c);
   // The edge is sharp where a thing stands and spreads as its shadow falls further away. A tap a
   // little nearer the moon tells the two apart.
-  float far = 1.0 - texture(uShade, p - vec3(0.0, 0.0, 0.022)), wide = mix(1.15, 2.9, far) * e;
-  for (int i = 0; i < 6; i++) t += texture(uShade, p + vec3(turn * DISC[i] * wide, 0.0));
-  return t / 6.0;
+  float far = 1.0 - texture(uShade, p - vec3(0.0, 0.0, 0.022)), wide = mix(1.1, 2.3, far) * e;
+  for (int i = 0; i < 9; i++) t += texture(uShade, p + vec3(turn * DISC[i] * wide, 0.0));
+  return t / 9.0;
 }
 #endif
 vec3 lampAt(vec2 q) { return textureLod(uLight, (q - uLamp.xy) * uLamp.zw, 0.0).rgb; }
@@ -101,13 +101,13 @@ void main() {
   float ao = clamp(vAO * 1.02, 0.0, 1.0); ao *= ao; float metal = st.z, rough = clamp(t.a * st.w, 0.09, 1.0);
   vec3 alb = vC.rgb * t.r * 2.0, glow = vec3(0.0);
   if (vMat == 9u) { alb = vC.rgb * 0.5; rough = 0.16; }
-  if (vC.a < 0.0) { alb = vT * 0.2; glow = vT * 1.25; } else glow = vC.rgb * vC.a;
+  if (vC.a < -0.5) { alb = vT * 0.2; glow = vT * 1.25; } else glow = vC.rgb * vC.a;
   if (vMat == 6u) { alb = mix(alb, vC.rgb * 1.1, 0.35); glow += vC.rgb * pow(1.0 - max(dot(n, v), 0.0), 2.0) * 0.32; }
   if (vCast > 0.5) { vec2 d = vL.xy - vec2(0.0, 1.12); float r = length(d * vec2(1.0, 0.9)), a = atan(d.y, d.x);
     float k = sin(a * 3.0 + r * 9.0 - uTime * 3.4) * 0.5 + 0.5; k *= sin(a * 5.0 - r * 14.0 + uTime * 2.2) * 0.5 + 0.7;
     glow = mix(vec3(0.02, 0.0, 0.003), vec3(1.5, 0.03, 0.05), k * smoothstep(0.05, 0.7, r)) + vec3(1.7, 0.16, 0.08) * smoothstep(0.82, 1.1, r); alb = vec3(0.0); ao = 1.0; }
   // Snow settles on what faces up, thickest where the surface is rough.
-  float snow = 0.0; if (vI.w < -1.5 && vI.w > -9.0 && vMat != 9u && vMat != 7u) { snow = smoothstep(0.38, 0.62, n.y + (t.r - 0.5) * 0.5) * 0.92; if (vMat == 5u) snow *= vCast < -0.5 ? 0.0 : 0.16; n = normalize(mix(n, normalize(m * normalize(vM)), snow * 0.8)); alb = mix(alb, vec3(0.62, 0.66, 0.74), snow); rough = mix(rough, 0.75, snow); metal *= 1.0 - snow; }
+  float snow = 0.0; if (vI.w < -1.5 && vI.w > -9.0 && vMat != 9u && vMat != 7u) { snow = smoothstep(0.46, 0.60, n.y + (t.r - 0.5) * 0.9 + (textureLod(uTile, vec3(vW.xz * 0.9, 9.0), 2.0).r - 0.47) * 3.2) * 0.92; if (vMat == 5u) snow *= vCast < -0.5 ? 0.0 : 0.16; n = normalize(mix(n, normalize(m * normalize(vM)), snow * 0.8)); alb = mix(alb, vec3(0.62, 0.66, 0.74), snow); rough = mix(rough, 0.75, snow); metal *= 1.0 - snow; }
   float chill = max(vI.y, 0.0); alb = mix(alb, vec3(0.30, 0.52, 0.72) * (0.6 + t.r * 0.8), chill * 0.8); rough = mix(rough, 0.18, chill * 0.7); metal *= 1.0 - chill;
   // Blood thrown over a tower runs and dries.
   float gore = max(-vI.z, 0.0); if (gore > 0.0 && vMat != 9u) { float k = smoothstep(0.78 - gore * 0.5, 0.86 - gore * 0.46, t.r * 0.62 + 0.38 * (0.5 + 0.5 * sin(vL.x * 13.0 + 2.0 * sin(vL.z * 9.0 + vL.y * 4.0)) * sin(vL.y * 11.0 + vL.z * 7.0))); alb = mix(alb, vec3(0.15, 0.004, 0.008), k); rough = mix(rough, 0.16, k); metal *= 1.0 - k; }
@@ -118,17 +118,18 @@ void main() {
   // Light bleeds a little way round flesh.
   float soft = vCast < -0.5 ? 0.8 : vMat == 2u || vMat == 7u || vMat == 1u ? 0.22 : 0.0; float wrap = max((dot(n, uL) + soft) / (1.0 + soft), 0.0);
   // Light that goes in one side and comes out the other: thin and pale things glow against it.
-  float thru = vMat == 6u ? 1.0 : vMat == 7u ? 0.75 : vMat == 2u ? 0.4 : vMat == 1u ? 0.18 : 0.0; vec3 deepc = vec3(0.0);
+  float thru = vMat == 6u ? 1.0 : vMat == 7u ? 0.42 : vMat == 2u ? 0.4 : vMat == 1u ? 0.18 : 0.0; vec3 deepc = vec3(0.0);
   if (thru > 0.0) { float back = pow(clamp(dot(v, -normalize(uL + n * 0.35)) * 0.5 + 0.55, 0.0, 1.0), 2.5) + 0.35 * pow(1.0 - nv, 2.0); vec3 stain = vMat == 6u ? (alb.r > alb.b ? vec3(1.0, 0.16, 0.18) : vec3(0.35, 0.75, 1.0)) : normalize(alb + 0.02) * vec3(1.3, 0.35, 0.3);
     deepc = stain * thru * (MOON * back * 0.30 * (0.3 + 0.7 * s) + (uDirect > 0.5 ? vec3(0.35) : lamps(vW - n * 0.5, -n)) * 0.42) * (0.35 + 0.65 * ao) * (vMat == 6u ? 0.8 : 0.9); }
+  if (vI.w >= 0.0) { dif *= 1.45; dif += 0.012; }
   vec3 c = deepc + dif * (MOON * wrap * mix(s, 1.0, soft * 0.4) + (amb + lamp) * ao) + MOON * s * nl * F * min(ggx(nh, nv, max(nl, 0.05), rough), 9.0);
   // What the surface reflects: the fires around it, and a slip of sky.
   vec3 r = reflect(-v, n), env; if (uDirect > 0.5) env = SKY * 2.5 * (r.y * 0.5 + 0.5) + vec3(1.0, 0.42, 0.16) * 1.6 * pow(max(dot(r, vec3(0.80, 0.10, 0.58)), 0.0), 4.0);
   else env = lamps(vW + vec3(r.x, 0.0, r.z) * (0.4 + rough * 0.5), r) * 0.75 + mix(BOUNCE, SKY * 1.7, r.y * 0.5 + 0.5);
   c += env * (f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0)) * ao * (1.0 - rough * 0.55) * 1.5;
   // A cold edge from the moon behind, so shapes read against the dark.
-  float rim = pow(1.0 - nv, 3.0) * smoothstep(-0.35, 0.6, dot(n, normalize(vec3(uL.x, 0.35, uL.z)))); c += rim * (vec3(0.20, 0.27, 0.42) * (vI.w >= 0.0 ? 1.15 : 0.5) + vec3(0.2, 0.5, 0.8) * chill) * ao;
-  if (vI.w >= 0.0) c += vT * pow(1.0 - nv, 2.2) * 0.10;
+  float rim = pow(1.0 - nv, 3.0) * smoothstep(-0.35, 0.6, dot(n, normalize(vec3(uL.x, 0.35, uL.z)))); c += rim * (vec3(0.20, 0.27, 0.42) * (vI.w >= 0.0 ? 2.7 : 0.5) + vec3(0.2, 0.5, 0.8) * chill) * ao;
+  if (vI.w >= 0.0) c += vT * pow(1.0 - nv, 2.2) * 0.13;
   c += glow * (1.0 - burnt * 0.6) + vec3(1.2, 0.22, 0.14) * clamp(vI.x, 0.0, 1.4) * 0.42 * (0.3 + 0.7 * pow(1.0 - nv, 1.5)) * step(-0.5, vI.y);
   if (vI.y < -1.5) c = c * 0.3 + vec3(0.75, 0.015, 0.02); else if (vI.y < -0.5) c = c * 1.3 + vec3(0.05, 0.10, 0.18);
   c = haze(c, vW); if (!(dot(c, c) < 1e6)) c = vec3(BAD); o = uDirect > 0.5 ? vec4(tone(c * 1.15), 1.0) : vec4(c, 1.0);
@@ -150,43 +151,45 @@ void main() {
     slope = clamp(vec2(dot(k, texture(uStain, vec3(st + vec2(px.x, 0), who)).rg - texture(uStain, vec3(st - vec2(px.x, 0), who)).rg), dot(k, texture(uStain, vec3(st + vec2(0, px.y), who)).rg - texture(uStain, vec3(st - vec2(0, px.y), who)).rg)), -0.45, 0.45); }
   vec4 sn = texture(uTile, vec3(w.xz * 0.13, 9.0)), s2 = texture(uTile, vec3(w.zx * 0.41 + 0.37, 9.0)), broad = texture(uTile, vec3(w.xz * 0.029 + 0.21, 9.0));
   // Edges wander, so nothing on the ground is ruled.
-  if (spots) m.g = texture(uStain, vec3(clamp(st + ((sn.yz - 0.5) * 1.5 + (s2.yz - 0.5) * 0.9) * vec2(0.077, 0.045), 0.0, 1.0), who)).g * smoothstep(20.95, 19.7, q.y);
-  vec4 at = lie(w.xz + (broad.yz - 0.5) * 2.2 + (sn.yz - 0.5) * 0.9); float field = at.r, road = at.b, near = lie(w.xz).a;
+  if (spots) m.g = texture(uStain, vec3(clamp(st + ((sn.yz - 0.5) * 1.3 + (broad.yz - 0.5) * 1.2) * vec2(0.077, 0.045), 0.0, 1.0), who)).g * smoothstep(20.95, 19.7, q.y);
+  vec4 at = lie(w.xz + (broad.yz - 0.5) * 3.4 + (sn.yz - 0.5) * 2.0); float field = at.r, road = clamp(at.b * 1.15 + (broad.r - 0.47) * 3.4 + (sn.r - 0.47) * 1.6, 0.0, 1.0) * smoothstep(0.02, 0.35, at.b), near = lie(w.xz).a;
   // Which slab this is, how it lies, and how far it is to the joint. The tile only holds the relief.
   vec2 tu = w.xz * vec2(0.25, 0.2) + vec2(0.02, 0.1); float row = floor(tu.y * 5.0); vec2 sl = vec2((tu.x + hsh(uint(mod(row, 5.0)) * 17u + 3u)) * 4.0, tu.y * 5.0), sf = fract(sl); sl = floor(sl);
   vec4 fl = texture(uTile, vec3(tu, 8.0)); float one = fract(sin(dot(sl, vec2(127.1, 311.7))) * 43758.5), two = fract(one * 91.7), joint = min(min(sf.x, 1.0 - sf.x), min(sf.y, 1.0 - sf.y) * 0.8);
   float inner = smoothstep(0.02, 0.13, joint), split = one > 0.62 ? smoothstep(0.60, 0.44, textureLod(uTile, vec3(w.xz * 0.37 + vec2(one, two) * 7.0, 0.0), log2(max(fr * 0.37 * 256.0, 1.0))).r) * inner : 0.0;
   // Old paving under the snow. Wind has bared some of it, more on slabs that stand proud and less
   // in the joints; feet and falling stone bare the rest.
-  float trod = smoothstep(0.10, 0.80, m.g * (1.0 + (s2.r - 0.47) * 3.4 + (sn.r - 0.47) * 2.6)), stone = fl.r * 2.0, floored = max(field, road * (0.42 + (broad.r - 0.47) * 4.0));
-  float cover = 0.35 + (broad.r - 0.47) * 13.0 + (sn.r - 0.47) * 5.0 - (stone - 0.62) * 0.5 - (two - 0.45) * 0.13 * inner + smoothstep(0.12, 0.02, joint) * 0.10 + (s2.r - 0.47) * 1.7 - trod * 0.8 + (1.0 - floored) * 1.6;
-  float snow = smoothstep(0.18, 0.44, cover), lip = clamp((cover - 0.12) / 0.7, 0.0, 1.0);
+  float trod = smoothstep(0.04, 0.95, m.g * (1.0 + (s2.r - 0.47) * 1.5 + (sn.r - 0.47) * 2.6)), stone = fl.r * 2.0, floored = max(field, road * (0.42 + (broad.r - 0.47) * 4.0));
+  float cover = 0.35 + (broad.r - 0.47) * 13.0 + (sn.r - 0.47) * 5.0 - (stone - 0.62) * 0.5 - (two - 0.45) * 0.13 * inner + smoothstep(0.12, 0.02, joint) * 0.10 + (s2.r - 0.47) * 1.7 - trod * 0.8 - smoothstep(0.35, 0.8, m.r) * 0.9 + (1.0 - floored) * 1.6;
+  float fray = (textureLod(uTile, vec3(w.xz * 1.35, 9.0), log2(max(fr * 345.0, 1.0))).r - 0.47) * 1.5 * smoothstep(0.05, 0.015, fr); float snow = smoothstep(0.22, 0.36, cover + fray), lip = clamp((cover - 0.12) / 0.7, 0.0, 1.0);
   // The wind lays the open snow in long drifts, and ripples it.
   // Each drift climbs slowly and drops away sharply on its lee side.
   float bare = 1.0 - floored * 0.8, ph = (w.z * 0.83 - w.x * 0.56) * 0.31 + (broad.r - 0.47) * 7.0 + (sn.r - 0.47) * 0.9, saw = fract(ph), tide = 0.35 + 1.3 * smoothstep(0.40, 0.56, texture(uTile, vec3(w.xz * 0.019 + 0.6, 9.0)).r);
   float ramp = mix(0.24, -0.62, smoothstep(0.60, 0.78, saw)) * smoothstep(0.0, 0.10, saw) * smoothstep(1.0, 0.9, saw) * tide;
   float p2 = ph * 5.3 + (s2.r - 0.47) * 3.0, rip = sin(p2 * 6.2832) * 0.085 * tide * smoothstep(0.09, 0.03, fr);
   vec2 dv = vec2(-0.56, 0.83) * (rip - ramp) * bare;
-  vec2 bs = ((sn.yz - 0.5) * 0.7 + (s2.zy - 0.5) * 0.45) * mix(0.40, 0.30, floored) + dv, bf = (fl.yz - 0.5) * 1.6 + (vec2(one, two) - 0.5) * 0.13;
+  vec2 bs = ((sn.yz - 0.5) * 0.7 + (s2.zy - 0.5) * 0.45) * mix(0.40, 0.17, floored) + dv, bf = (fl.yz - 0.5) * 1.6 + (vec2(one, two) - 0.5) * 0.13;
   // Trampled: the prints of many feet, one over another.
-  if (road > 0.02) { vec2 dent = vec2(0.0); for (int i = 0; i < 3; i++) { vec2 g = w.xz * (2.3 + float(i) * 0.55) + float(i) * 17.3, c = floor(g); float k = fract(sin(dot(c, vec2(12.99, 78.23))) * 43758.5), j = fract(k * 57.3), a = (k - 0.5) * 2.4; vec2 d = fract(g) - vec2(0.3 + 0.4 * k, 0.3 + 0.4 * j); d = vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) * vec2(1.75, 1.0); float l = length(d); dent += d / max(l, 0.05) * smoothstep(0.30, 0.17, l) * smoothstep(0.04, 0.15, l) * step(0.25, j); } bs += dent * 0.42 * road * smoothstep(0.09, 0.035, fr); }
+  if (road > 0.02) { vec2 dent = vec2(0.0); for (int i = 0; i < 3; i++) { vec2 g = w.xz * (2.3 + float(i) * 0.55) + float(i) * 17.3, c = floor(g); float k = fract(sin(dot(c, vec2(12.99, 78.23))) * 43758.5), j = fract(k * 57.3), a = (k - 0.5) * 2.4; vec2 d = fract(g) - vec2(0.3 + 0.4 * k, 0.3 + 0.4 * j); d = vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) * vec2(1.75, 1.0); float l = length(d); dent += d / max(l, 0.05) * smoothstep(0.30, 0.17, l) * smoothstep(0.04, 0.15, l) * step(1.0 - road * 0.95, j); } bs += dent * 0.40 * smoothstep(0.1, 0.6, road) * smoothstep(0.09, 0.035, fr); }
   // Snow has thickness: its edge is a soft lip that catches the moon on one side. The tiles know
   // their own slopes, so how fast it thins out is worked out from those.
-  bs += 6.0 * lip * (1.0 - lip) * ((sn.yz - 0.5) * 4.1 + (broad.yz - 0.5) * 2.4 + (s2.zy - 0.5) * 2.6) * 0.34 * smoothstep(0.11, 0.03, fr);
-  float wet = smoothstep(0.10, 0.40, m.r + (s2.r - 0.47) * 2.2 + (0.6 - stone) * 0.10), deep = smoothstep(0.42, 1.0, m.r), soak = smoothstep(0.02, 0.24, m.r + (sn.r - 0.47) * 1.2) * snow;
+  bs += 6.0 * lip * (1.0 - lip) * ((sn.yz - 0.5) * 4.1 + (broad.yz - 0.5) * 2.4 + (s2.zy - 0.5) * 1.1) * 0.34 * smoothstep(0.11, 0.03, fr);
+  float wet = smoothstep(0.10, 0.40, m.r + (s2.r - 0.47) * 2.2 + (0.6 - stone) * 0.10), deep = smoothstep(0.30, 0.95, m.r), soak = smoothstep(0.02, 0.24, m.r + (sn.r - 0.47) * 1.2) * snow;
   vec3 n = normalize(vM + vec3(mix(bf, bs, snow) * (1.0 - 0.55 * wet * deep), 0.0).xzy * vec3(1.0, 0.0, 1.0) - vec3(slope.x, 0.0, slope.y) * -0.8 * (0.35 + snow));
-  vec3 rock = mix(vec3(0.112, 0.112, 0.128), vec3(0.128, 0.114, 0.108), two) * stone * (0.62 + 0.7 * one) * (1.0 - split * 0.62) * (1.0 - 0.45 * smoothstep(-0.05, 0.2, cover));
-  vec3 alb = mix(rock, vec3(0.30, 0.325, 0.385) * (0.55 + 0.95 * sn.r), snow); alb = mix(alb, alb * vec3(0.62, 0.66, 0.78), trod * snow);
-  alb = mix(alb, alb * vec3(0.60, 0.57, 0.56) * (0.7 + 0.6 * s2.r), road * snow * 0.8); alb = mix(alb, vec3(0.36, 0.13, 0.14), soak * 0.38);
+  vec3 rock = mix(vec3(0.112, 0.112, 0.128), vec3(0.128, 0.114, 0.108), two) * stone * (0.62 + 0.7 * one) * (1.0 - split * 0.62) * (1.0 - 0.45 * smoothstep(-0.05, 0.2, cover)) * (0.62 + 0.8 * textureLod(uTile, vec3(w.xz * 0.83, 0.0), log2(max(fr * 212.0, 1.0))).r);
+  vec3 alb = mix(rock, vec3(0.235, 0.262, 0.325) * (0.55 + 0.95 * sn.r), snow); alb = mix(alb, alb * vec3(0.62, 0.66, 0.78), trod * snow);
+  alb = mix(alb, alb * vec3(0.62, 0.58, 0.55) * (0.45 + 1.1 * s2.r), road * road * snow * 0.5); alb = mix(alb, vec3(0.36, 0.13, 0.14), soak * 0.38);
   float rough = mix(0.72, 0.68, snow);
-  alb = mix(alb, mix(mix(vec3(0.17, 0.008, 0.012), vec3(0.27, 0.014, 0.019), snow), vec3(0.055, 0.001, 0.003), deep), wet); rough = mix(rough, mix(0.42, 0.13, deep), wet);
+  float fresh = smoothstep(0.32, 0.66, m.r + (sn.r - 0.47) * 1.6), pool = smoothstep(0.16, 0.03, joint) * field;
+  vec3 gore = mix(vec3(0.078, 0.009, 0.007), mix(vec3(0.23, 0.006, 0.009), vec3(0.090, 0.0015, 0.003), deep), fresh);
+  alb = mix(alb, mix(gore, gore * 0.45, pool * 0.8), wet * mix(0.66, 0.94, max(fresh * 0.8, pool))); rough = mix(rough, mix(0.62, mix(0.36, 0.13, deep), fresh), wet);
   vec3 v = normalize(uEye - w); float nl = max(dot(n, uL), 0.0), nv = max(dot(n, v), 0.02), s = shade(w, nl), ao = mix(0.55 + 0.45 * smoothstep(0.1, 0.7, stone), 1.0, max(snow, wet * 0.6)) * near; s *= 0.45 + 0.55 * near;
   vec3 lamp = lamps(w, n), h = normalize(uL + v);
   vec3 c = alb * (MOON * nl * s + (mix(BOUNCE, SKY, n.y * 0.5 + 0.5) + lamp) * ao);
   c += MOON * s * nl * (0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0)) * min(ggx(max(dot(n, h), 0.0), nv, max(nl, 0.05), rough), 8.0);
   vec3 r = reflect(-v, n); c += (calm(lampAt(w.xz + r.xz * 0.7)) * 0.8 + SKY * 1.4) * (0.05 + 0.9 * pow(1.0 - nv, 5.0)) * (1.0 - rough) * 1.9;
   // Standing blood is a dark mirror: the fires beyond it stretch across it, broken by ripples.
-  if (wet * deep > 0.02) { vec3 f = vec3(0.0); vec2 step1 = normalize(r.xz + 1e-4) * 0.75 + n.xz * 0.9; for (int i = 1; i < 5; i++) f += calm(lampAt(w.xz + step1 * float(i))) * (1.0 - float(i) * 0.18); c += (f * 0.030 + MOON * 0.006) * wet * deep * (0.4 + 1.4 * smoothstep(0.50, 0.62, s2.r + n.x * 0.25)); }
+  if (wet * deep * fresh > 0.02) { vec3 f = vec3(0.0); vec2 step1 = normalize(r.xz + 1e-4) * 0.75 + n.xz * 0.9; for (int i = 1; i < 5; i++) f += calm(lampAt(w.xz + step1 * float(i))) * (1.0 - float(i) * 0.18); c += (f * 0.030 + MOON * 0.006) * wet * deep * fresh * (0.4 + 1.4 * smoothstep(0.50, 0.62, s2.r + n.x * 0.25)); }
   vec2 gc = floor(w.xz * 38.0); float gh = fract(sin(dot(gc, vec2(127.1, 311.7))) * 43758.5); c += (MOON * s * 0.5 + lamp) * step(0.988, gh) * smoothstep(0.35, 1.0, sin(gh * 9000.0 + dot(v, vec3(40.0, 60.0, 50.0)) + uTime * 0.7)) * smoothstep(0.32, 0.1, length(fract(w.xz * 38.0) - 0.5)) * snow * (1.0 - wet) * smoothstep(0.03, 0.012, fr) * 1.5;
   if (own && uGrid > 0.0 && q.x > 0.0 && q.x < 11.0 && q.y > 0.0 && q.y < 17.0) {
     vec2 g = abs(fract(q) - 0.5), fw = fq * 1.1; float ln = max(smoothstep(0.5 - fw.x, 0.5, g.x), smoothstep(0.5 - fw.y, 0.5, g.y));
@@ -340,7 +343,7 @@ export function makeRenderer(canvas, blood) {
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, shFbo); gl.viewport(0, 0, SH, SH); gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null); common(dark, s);
-      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); for (let m = 0; m < PLAIN; m++) if (m < 24 || m >= 36 || s.runs[m * 2 + 1] < 700) run(s.runs, m, dark); gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.1, 2); for (let m = 0; m < PLAIN; m++) if (m < 24 || m >= 36 || s.runs[m * 2 + 1] < 700) run(s.runs, m, dark); gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.viewport(0, 0, W, H); gl.clearColor(0.045, 0.02, 0.03, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       common(body, s); for (let m = 0; m < PLAIN; m++) run(s.runs, m, body);
       common(land, s); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.uniform1i(land.u.uStain, 2); gl.uniform4fv(land.u.uPlan, s.mats.subarray(48, 52)); gl.uniform1f(land.u.uCols, s.mats[52]); gl.uniform1f(land.u.uMine, s.mats[39]); gl.uniform1fv(land.u['uAt[0]'], s.mats.subarray(56, 71)); gl.uniform4fv(land.u.uRing, s.ring); gl.uniform3fv(land.u.uCell, s.cell); gl.uniform1f(land.u.uGrid, s.grid); run(s.runs, PLAIN, land);

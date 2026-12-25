@@ -37,7 +37,7 @@ pub fn crown(kind: u32) -> sculpt.Clay {
                 c.ball(p, 0.045, 0.04, 0.045)
                 c.ball(q, 0.04, 0.036, 0.04)
             }
-            iron(mut c, 1.15)
+            iron(mut c, 2.0)
             c.soft(0.008, 0.004)
             c.post(mesh.v(0.0, 0.13, 0.0), mesh.v(0.0, 0.2, 0.0), 0.29, 0.27)
             c.post(mesh.v(0.0, 0.18, 0.0), mesh.v(0.0, 0.66, 0.0), 0.058, 0.058)
@@ -326,5 +326,6 @@ pub fn crown(kind: u32) -> sculpt.Clay {
             }
         }
     }
+    if kind == maul.DUALS + 5 || kind == maul.DUALS + 7 { tip(mut c, -0.5, 0.2) }
     c
 }

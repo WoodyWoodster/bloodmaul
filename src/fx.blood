@@ -13,8 +13,8 @@ pub service Show {
     fn spray(side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32, power: f32);
     fn mote(side: u32, x: f32, y: f32, z: f32, up: f32, span: f32, size: f32, rgb: (f32, f32, f32));
     fn bolt(side: u32, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, rgb: (f32, f32, f32));
-    /// Shake the camera at least this hard.
-    fn shake(least: f32);
+    /// Shake the camera at least this hard, for something that happened on this field.
+    fn shake(side: u32, least: f32);
     /// One tick has passed.
     fn tick();
 }
@@ -29,7 +29,7 @@ pub layer Show.None: Show {
     fn spray(_side: u32, _x: f32, _y: f32, _z: f32, _dx: f32, _dz: f32, _power: f32) {}
     fn mote(_side: u32, _x: f32, _y: f32, _z: f32, _up: f32, _span: f32, _size: f32, _rgb: (f32, f32, f32)) {}
     fn bolt(_side: u32, _a: (f32, f32, f32), _b: (f32, f32, f32), _size: f32, _rgb: (f32, f32, f32)) {}
-    fn shake(_least: f32) {}
+    fn shake(_side: u32, _least: f32) {}
     fn tick() {}
 }
 
@@ -47,7 +47,7 @@ pub layer Show.Stage(on: view std.sync.Mutex<Fx>): Show {
         on.with { mut fx => fx.mote(side, x, y, z, up, span, size, rgb) }
     }
     fn bolt(side: u32, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, rgb: (f32, f32, f32)) { on.with { mut fx => fx.bolt(side, a, b, size, rgb) } }
-    fn shake(least: f32) { on.with { mut fx => fx.shake = std.f32.max(fx.shake, least) } }
+    fn shake(side: u32, least: f32) { on.with { mut fx => fx.jolt(side, least) } }
     fn tick() { on.with { mut fx => fx.step(DT) } }
 }
 
@@ -119,13 +119,18 @@ pub struct Fx {
     stain: Vec<Vec<u8>>
     row: u64
     shake: f32
+    /// The field being looked at.
+    focus: u32
 }
 
 pub fn Fx.new(sides: u64) -> Fx {
     let stain: Vec<Vec<u8>> = []
     for _ in 0..sides { stain.push(Vec.filled<u8>(SX * SZ * 2, 0)) }
-    Fx { rng: std.rand.seeded(5), bits: [], beams: [], corpses: [], cues: [], stain: move stain, row: 0, shake: 0.0 }
+    Fx { rng: std.rand.seeded(5), bits: [], beams: [], corpses: [], cues: [], stain: move stain, row: 0, shake: 0.0, focus: 0 }
 }
+
+/// What happens next door is felt, but only just.
+fn Fx.jolt(mut fx: Fx, side: u32, least: f32) { fx.shake = std.f32.max(fx.shake, if side == fx.focus { least } else { least * 0.22 }) }
 
 pub fn Fx.cue(mut fx: Fx, id: u32, x: f32, gain: f32, side: u32) {
     if fx.cues.len() > 40 { return }
@@ -193,7 +198,8 @@ priv fn Fx.dab(mut fx: Fx, side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u
             let d: f32 = (dx * dx + dz * dz) / (pr * pr)
             if d < 1.0 {
                 let i: u64 = (pz.to_u64() * SX + px.to_u64()) * 2 + ch
-                let v: f32 = fx.stain[s][i].to_f32() + amount * (1.0 - d) * 255.0
+                // The more there is already, the less another drop adds.
+                let v: f32 = fx.stain[s][i].to_f32() + amount * (1.0 - d) * (if ch == 0 { 330.0 - fx.stain[s][i].to_f32() } else { 255.0 })
                 fx.stain[s][i] = std.f32.min(v, 255.0).to_u8()
             }
             px += 1
@@ -299,7 +305,7 @@ priv fn Fx.throes(mut fx: Fx, c: Corpse, now: f32) {
         fx.splat(c.side, x, z, 0.55 + fx.rng.unit_f32() * 0.35, 0.9, 0)
         fx.cue(12, x, 0.8, c.side)
         if i == 4 {
-            fx.shake = std.f32.max(fx.shake, 0.8)
+            fx.jolt(c.side, 0.8)
             fx.cue(67, c.x, 0.7, c.side)
             fx.burst(c.side, c.x, 0.05, c.z, 40, 3.2, 0.12, (0.64, 0.67, 0.78), 1.0, false)
         }
@@ -361,16 +367,19 @@ pub fn Fx.step(mut fx: Fx, dt: f32) {
             b += 1
         }
     }
-    // Fresh snow settles one row at a time: tracks fill in, old blood dulls but never quite goes.
-    fx.row = (fx.row + 1) % SZ
-    let base: u64 = fx.row * SX * 2
-    for s in 0..fx.stain.len() {
-        for x in 0..SX {
-            let j: u64 = base + x * 2
-            let v: u8 = fx.stain[s][j]
-            if v > 96 { fx.stain[s][j] = v - 1 }
-            let t: u8 = fx.stain[s][j + 1]
-            if t > 2 { fx.stain[s][j + 1] = t - 3 }
+    // Fresh snow settles a few rows at a time: tracks fill in, and old blood dries and dulls but
+    // never quite goes.
+    for _ in 0..2 {
+        fx.row = (fx.row + 1) % SZ
+        let base: u64 = fx.row * SX * 2
+        for s in 0..fx.stain.len() {
+            for x in 0..SX {
+                let j: u64 = base + x * 2
+                let v: u8 = fx.stain[s][j]
+                if v > 72 { fx.stain[s][j] = v - 1 - v / 96 }
+                let t: u8 = fx.stain[s][j + 1]
+                if t > 0 { fx.stain[s][j + 1] = t - 1 }
+            }
         }
     }
 }
