@@ -4,5 +4,5 @@ Package {
     entry: "maul.web.main"
     caps: [.Stdio]
     test_caps: [.Stdio]
-    ffi: Ffi { symbols: ["bm_*"] }
+    ffi: Ffi { symbols: ["bm_*", "jd_*"] }
 }

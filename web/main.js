@@ -4,6 +4,7 @@ import { makeRenderer } from './gl.js';
 import { makeSound } from './sound.js';
 import { WASM } from './wasm.js';
 import { makeOnline } from './online.js';
+import { makeDaily } from './daily.js';
 import { $, show, text, make, store, calm, tune, move, cascade, slide, roll, grab } from './ui.js';
 
 const MAUL = 0, WAR = 1, BATH = 2, DEMO = 3, TOGETHER = 4, VERSUS = 5, NONE = 99, OUT = 999;
@@ -24,7 +25,10 @@ const boot = async saved => {
   let stainAt = -9, ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0], party = null, table = new Float32Array(80);
   const fights = () => mode === WAR || mode === VERSUS, solo = () => !party, nameOf = s => party ? (s === me ? 'You' : party.names[s]) : s === me ? 'You' : 'Rival';
 
-  const open = (m, s, hd, run, team) => {
+  // Which day's maze this is, or 0 for any other game.
+  let day = 0;
+  const open = (m, s, hd, run, team, d = 0) => {
+    if (day && !d) hd = store.get('hard') ?? 2; day = d;
     if (h) e.bm_close(h); mode = m; seed = s; hard = hd; party = team ?? null; h = team ? blood.party(m, s, hd, team.seat, team.joining, team.seats) : run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = team?.seat ?? 0;
     ghost = NONE; picked = OUT; cell = -1; acc = 0; hurt = 0; speed = 1; tab = 'build'; shopKey = selKey = ''; overSeen = 0; stainAt = -9; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; doneSeen = hud[20];
     const play = m !== DEMO; for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR || !!team); $('fields').replaceChildren(); show($('tabs'), fights()); show($('speed'), m !== BATH && !team); show($('chatB'), !!team); $('chatB').classList.remove('new'); $('menu').setAttribute('aria-label', team ? 'Menu' : 'Pause'); $('menu').classList.toggle('lines', !!team); closeSheet(); text($('speed'), '1x');
@@ -38,7 +42,7 @@ const boot = async saved => {
     box.append(el); move(el, { transform: 'translateY(0) scale(1)', opacity: 1 }, 'snap', { from: { transform: 'translateY(-22px) scale(.9)', opacity: 0 } });
     clearTimeout(toast.t); toast.t = setTimeout(() => move(el, { transform: 'translateY(-14px) scale(.96)', opacity: 0 }, 'quick', { done: () => el.remove() }), 2000 + s.length * 14);
   };
-  const save = () => { if (mode !== MAUL || hud[1] === 2 || hud[3] < 1) return; store.set('run', { v: 3, seed, hard, tick: hud[2], level: hud[3], lives: hud[4], log: blood.log(h) }); };
+  const save = () => { if (day) { daily.save(); return; } if (mode !== MAUL || hud[1] === 2 || hud[3] < 1) return; store.set('run', { v: 3, seed, hard, tick: hud[2], level: hud[3], lives: hud[4], log: blood.log(h) }); };
 
   // ── Layout and sharpness ──
   // When frames run long, trade detail before sharpness, and take the trade back if it bought
@@ -62,8 +66,10 @@ const boot = async saved => {
     [...box.children].slice(1).forEach((b, i) => { b.classList.toggle('on', i === hard); b.setAttribute('aria-pressed', i === hard); }); slide(box.firstChild, box.children[hard + 1]);
     let run = store.get('run'); if (run && run.v !== 3) { store.set('run', null); run = null; } const b = $('resume'), first = document.querySelector('[data-mode="0"]'); show(b, !!run); first.classList.toggle('main', !run);
     if (run) b.replaceChildren(make('b', { textContent: 'Continue at level ' + run.level }), make('small', { textContent: `${HARD[run.hard][0]}, ${run.lives} ${run.lives === 1 ? 'life' : 'lives'} left` }));
+    daily.title();
     if (enter) { cascade($('modes').children, 40, 40); move(document.querySelector('#title header'), { transform: 'translateY(0) scale(1)', opacity: 1 }, 'glide', { from: { transform: 'translateY(-24px) scale(1.06)', opacity: 0 } }); }
   };
+  const daily = makeDaily({ blood, sound, card: (...a) => card(...a), big: (...a) => big(...a), open: (d, s, run) => { open(MAUL, s, 2, run, null, d); if (run?.tick && !run.done) pause(); }, home: () => open(DEMO, fresh(), hard), state: () => ({ h, hud, day }) });
   const fresh = () => (Math.random() * 1e9) >>> 0;
   $('resume').onclick = () => { sound.start(); const run = store.get('run'); if (!run) return; text($('waitS'), 'Loading'); show($('wait'), true); setTimeout(() => { open(MAUL, run.seed, run.hard, run); show($('wait'), false); pause(); }, 60); };
   $('online').onclick = () => { sound.start(); sound.play(40); online.open(); };
@@ -100,6 +106,7 @@ const boot = async saved => {
   };
   const finish = () => {
     if (party) { finishParty(); return; }
+    if (day) { daily.finish(); return; }
     const won = hud[1] === 1, lv = hud[3]; if (mode === MAUL) { store.set('run', null); const best = store.get('best') ?? {}; if (lv > (best[hard] ?? 0)) { best[hard] = lv; store.set('best', best); } }
     const best = (store.get('best') ?? {})[hard];
     card('over', make('h2', { textContent: won ? (mode === WAR ? 'Their Heart stopped' : 'The Heart still beats') : 'The Heart has stopped' }),
@@ -267,7 +274,7 @@ const boot = async saved => {
   const hot = window.claude?.hot; hot?.snapshot(() => { save(); return mode === MAUL && hud[3] > 0 ? { v: 3, seed, hard, tick: hud[2], log: blood.log(h) } : {}; });
   if (saved?.log && saved.v === 3) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);
   move($('wait'), { opacity: 0 }, 'glide', { from: { opacity: 1 }, done: () => { show($('wait'), false); $('wait').style.opacity = 1; } }); requestAnimationFrame(t => { last = t; frame(t); }); if (window.claude?.use || store.get('match')) online.warm();
-  window.bloodmaul = { online, get table() { return table; }, get party() { return party; }, gfx, sound, step, open, blood, command, get h() { return h; }, get hud() { return hud; }, arm, refresh, stop() { window.requestAnimationFrame = () => 0; }, pick: c => { picked = c; refresh(); }, choose, closeSheet, set side(v) { lookAt(v); }, pause };
+  window.bloodmaul = { online, daily, get table() { return table; }, get party() { return party; }, gfx, sound, step, open, blood, command, get h() { return h; }, get hud() { return hud; }, arm, refresh, stop() { window.requestAnimationFrame = () => 0; }, pick: c => { picked = c; refresh(); }, choose, closeSheet, set side(v) { lookAt(v); }, pause };
 };
 const go = d => boot(d).catch(err => { console.error(err); text($('waitS'), 'The game could not start: ' + err.message); show($('wait'), true); });
 window.claude?.hot?.ready ? window.claude.hot.ready(go) : go(window.claude?.hot?.data);

@@ -1,0 +1,182 @@
+/// The daily maze: one seed for everyone, a score that page and server work out the same way, and
+/// the judge that plays a run again before it counts.
+namespace maul
+
+/// The version of the rules. Raise it with any change that makes an old log play out differently.
+pub const RULES: u32 = 1
+
+/// Always Normal.
+pub const DAILY_HARD: u32 = 2
+/// The longest run the judge will sit through: 90 minutes of play, and 20,000 moves.
+pub const LONGEST: u32 = 60 * 60 * 90
+pub const MOVES: u64 = 20_000
+/// How long after midnight, in seconds, yesterday's maze still counts.
+pub const LATE: u64 = 3600
+
+pub fn daily_seed(day: u32) -> u32 { (std.rand.splitmix_word(0x426c6f6f64, day.to_u64()) & 0x3fffffff).to_u32() }
+
+/// How a run ended. Levels cleared come first; then a finished run is ranked by lives left and by
+/// time, and a lost one by kills.
+@derive(Copy)
+pub struct Score { won: bool, levels: u32, lives: u32, kills: u32, seconds: u32 }
+
+/// The score as two words to compare in order. Higher is better.
+pub fn Score.key(s: Score) -> (u32, u32) {
+    let next: u32 = std.num.min(if s.won { s.lives } else { s.kills }, 4095)
+    ((s.levels << 1) | (if s.won { 1 } else { 0 }), (next << 20) | (0xfffff - std.num.min(s.seconds, 0xfffff)))
+}
+
+pub fn Score.write(s: Score, mut out: [u32]) {
+    let k = s.key()
+    let all: [u32; 7] = [if s.won { 1 } else { 0 }, s.levels, s.lives, s.kills, s.seconds, k.0, k.1]
+    for i in 0..std.num.min(all.len(), out.len()) { out[i] = all[i] }
+}
+
+/// Why a run does not count.
+pub enum Foul {
+    /// Not a log at all.
+    Garbled
+    /// Another day's maze.
+    Closed
+    /// Played by other rules.
+    Stale
+    TooLong
+    /// Moves out of order.
+    Backward
+    /// A move the rules turn down, which a real log never holds.
+    Refused
+    Unfinished
+}
+pub fn Foul.code(f: Foul) -> u32 {
+    match f { .Garbled => 1, .Closed => 2, .Stale => 3, .TooLong => 4, .Backward => 5, .Refused => 6, .Unfinished => 7 }
+}
+
+/// The score of a finished run. Going on after a win leaves the daily maze.
+pub fn Game.score(g: Game) -> Score fails { Foul } {
+    if g.over == 0 || g.endless || g.mode != MAUL { fail Foul.Unfinished }
+    let b = g.boards[0]
+    Score { won: g.over == 1, levels: if g.over == 1 { b.wave } else { b.done }, lives: std.num.max(b.lives, 0).to_u32(), kills: b.kills, seconds: g.ended / 60 }
+}
+
+/// Is this day's maze open at `now`, in seconds since 1970?
+pub fn is_open(day: u32, now: u64) -> bool {
+    let d: u64 = day.to_u64()
+    now >= d * 86400 && now < (d + 1) * 86400 + LATE
+}
+
+/// Play a run again, move for move, up to the moment it ends. What comes after does not count.
+pub fn judge_run(day: u32, rules: u32, log: [u32], now: u64) -> Score fails { Foul } {
+    if rules != RULES { fail Foul.Stale }
+    if !is_open(day, now) { fail Foul.Closed }
+    if log.len() % 3 != 0 { fail Foul.Garbled }
+    if log.len() / 3 > MOVES { fail Foul.TooLong }
+    let i: u64 = 0
+    let last: u32 = 0
+    while i < log.len() {
+        if log[i] < last { fail Foul.Backward }
+        last = log[i]
+        // A lone player's own moves: build, upgrade, sell, aim, call and pick.
+        let op: u32 = log[i + 1] & 255
+        if op == 0 || op > 6 || log[i + 2] >> 16 != 0 { fail Foul.Garbled }
+        i += 3
+    }
+    let g = Game.new(MAUL, daily_seed(day).to_u64(), DAILY_HARD)
+    provide { Show.None } {
+        i = 0
+        while g.over == 0 {
+            while i < log.len() && log[i] == g.tick {
+                if (try g.act(0, log[i + 1] & 255, log[i + 1] >> 8, log[i + 2])) is .Err(_) { fail Foul.Refused }
+                i += 3
+            }
+            // Nothing starts until the first level is called, so without it nothing will.
+            if i >= log.len() && g.boards[0].wave == 0 { fail Foul.Unfinished }
+            if g.tick >= LONGEST { fail Foul.TooLong }
+            g.step()
+        }
+    }
+    g.score()?
+}
+
+/// Let a bot play a day's maze by hand, so to speak: every move it makes goes in the log.
+pub fn sample_run(day: u32, pace: f32) -> Game {
+    let g = Game.new(MAUL, daily_seed(day).to_u64(), DAILY_HARD)
+    let m = Brain.new(day.to_u64(), 0, pace)
+    provide { Show.None } {
+        while g.over == 0 && g.tick < LONGEST {
+            g.step()
+            if g.over != 0 { break }
+            let had = g.boards[0].towers.clone()
+            let elem = g.boards[0].elem
+            let _ = m.think(mut g.boards[0], false)
+            for e: u32 in 0..6 { if g.boards[0].elem[e.to_u64()] != elem[e.to_u64()] { g.note(6 | (e << 8), 0) } }
+            for i in 0..g.boards[0].towers.len() {
+                let t = g.boards[0].towers[i]
+                if i >= had.len() || had[i].kind != t.kind { g.note(1 | (t.kind << 8), t.cell) } else if had[i].level != t.level { g.note(2, t.cell) }
+            }
+            if g.boards[0].wave == 0 && g.tick > 60 * 20 { let _ = try g.act(0, 5, 0, 0) }
+        }
+    }
+    g
+}
+priv fn Game.note(mut g: Game, what: u32, c: u32) {
+    g.log.push(g.tick)
+    g.log.push(what)
+    g.log.push(c)
+}
+
+priv fn foul(r: Result<Score, Foul>) -> u32 { match r { .Ok(_) => 0, .Err(f) => f.code() } }
+
+test "an honest run is judged exactly as it was played, whatever was done after it" {
+    for day: u32 in 20800..20803 {
+        let g = sample_run(day, 0.5)
+        let s = g.score()?
+        let noon: u64 = day.to_u64() * 86400 + 43200
+        let v = judge_run(day, RULES, g.log, noon)?
+        assert v.key() == s.key() && v.seconds == s.seconds && v.kills == s.kills
+        let more = g.log.clone()
+        for x in [g.ended + 5, 3u32, g.boards[0].towers[0].cell] { more.push(x) }
+        assert judge_run(day, RULES, more, noon)?.key() == s.key()
+    }
+}
+
+test "a run that was tampered with does not count" {
+    let day: u32 = 20805
+    let g = sample_run(day, 0.5)
+    let noon: u64 = day.to_u64() * 86400 + 43200
+    assert foul(try judge_run(day, RULES + 1, g.log, noon)) == 3
+    assert foul(try judge_run(day, RULES, g.log, noon + 86400)) == 2 && foul(try judge_run(day, RULES, g.log, noon - 86400)) == 2
+    assert foul(try judge_run(day, RULES, g.log, (day.to_u64() + 1) * 86400 + 60)) == 0
+    assert foul(try judge_run(day, RULES, g.log[1..], noon)) == 1
+    assert foul(try judge_run(day, RULES, [], noon)) == 7
+    // Another day's moves don't fit this day's maze: sooner or later one can't be paid for.
+    let other = sample_run(day + 1, 0.5)
+    assert foul(try judge_run(day, RULES, other.log, noon)) != 0 || other.log == g.log
+    let bad = g.log.clone()
+    bad[g.log.len() - 3] = 1
+    assert foul(try judge_run(day, RULES, bad, noon)) == 5
+    // A tower that was never paid for.
+    bad = g.log.clone()
+    bad[4] = 1 | (38 << 8)
+    assert foul(try judge_run(day, RULES, bad, noon)) == 6
+    // A bot asked to take the seat.
+    bad = g.log.clone()
+    bad[4] = 10 | (3 << 8)
+    assert foul(try judge_run(day, RULES, bad, noon)) == 1
+    let long: Vec<u32> = []
+    for _ in 0..MOVES + 1 { for x in [0u32, 6, 0] { long.push(x) } }
+    assert foul(try judge_run(day, RULES, long, noon)) == 4
+}
+
+priv fn up(x: Score, y: Score) -> bool {
+    let p = x.key()
+    let q = y.key()
+    p.0 > q.0 || (p.0 == q.0 && p.1 > q.1)
+}
+
+test "more levels beat everything, then lives, then time" {
+    let a = Score { won: true, levels: 30, lives: 5, kills: 900, seconds: 2000 }
+    let more = Score { lives: 6, seconds: 3000, ..a }
+    let quick = Score { seconds: 1999, ..a }
+    let lost = Score { won: false, levels: 29, lives: 0, kills: 4000, seconds: 10 }
+    assert up(more, a) && up(quick, a) && up(a, lost) && up(lost, Score { levels: 28, ..lost }) && up(lost, Score { kills: 3999, ..lost })
+}

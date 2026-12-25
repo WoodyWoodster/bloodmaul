@@ -28,6 +28,8 @@ pub struct Game {
     tick: u32
     /// 0 while playing, then 1 for a win and 2 for a loss, or 10 and up for the team that won.
     over: u32
+    /// The tick it was first decided.
+    ended: u32
     endless: bool
     log: Vec<u32>
     flood: f32
@@ -47,7 +49,7 @@ pub fn Game.new(mode: u32, seed: u64, hard: u32) -> Game {
 pub fn Game.party(mode: u32, seed: u64, hard: u32, seats: [u32]) -> Game {
     let n: u64 = seats.len()
     let g = Game {
-        mode, seed, hard, boards: [], minds: [], seats: [], tick: 0, over: 0, endless: false, log: [], flood: 1.0
+        mode, seed, hard, boards: [], minds: [], seats: [], tick: 0, over: 0, ended: 0, endless: false, log: [], flood: 1.0
     }
     for s in 0..n {
         g.boards.push(Board.new(seed, s.to_u32()))
@@ -288,6 +290,7 @@ pub fn Game.step(mut g: Game) needs { Show } {
             if g.minds[i].think(mut g.boards[s], g.fights()) is .Some(p) { let _ = try g.pack(s, p) }
         }
         g.judge()
+        if g.over != 0 && g.ended == 0 { g.ended = g.tick }
     }
     Show.tick()
 }

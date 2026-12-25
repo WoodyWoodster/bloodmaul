@@ -1,0 +1,16 @@
+/// `echo 20811 | blood run --release maul.sample.main`: a bot plays that day's maze and prints the
+/// run as the page would send it, for testing the board.
+namespace maul.sample
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let b = std.bytes.Bytes.new()
+        let _ = std.sys.Stdio.read_in_max(mut b, 64)?
+        let day: u32 = 0
+        for c in b.view_of() { if c >= 48 && c < 58 { day = day * 10 + (c - 48).to_u32() } }
+        let g = maul.sample_run(day, 0.5)
+        let out: str = "{\"rules\":${maul.RULES},\"log\":["
+        for i in 0..g.log.len() { out.push(if i == 0 { "${g.log[i]}" } else { ",${g.log[i]}" }) }
+        std.sys.Stdio.write_out("$out]}\n")?
+    }
+}

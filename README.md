@@ -46,6 +46,7 @@ input to the server fails with a `Fault`, which shows out that player and no one
 | `src/board.blood` | One field: creeps, towers, shots, money |
 | `src/brain.blood` | The rival, which also plays the title screen and the balance runs |
 | `src/game.blood` | A match for up to eight, its modes, and the log that can replay it |
+| `src/daily.blood`, `src/judge.blood`, `server/board.js` | The daily maze: its score, and the judge that plays every run again before it reaches the board. Raise `RULES` with any change to how a match plays out |
 | `src/sync.blood`, `src/storm.blood` | Playing one match on many machines, and a soak test over a terrible network |
 | `src/sculpt.blood` | Digital clay: soft shapes that melt together, meshed with exact normals, baked shade and bones |
 | `src/rig.blood` | Skeletons, walks that plant their feet, and deaths worked out by simulation |
@@ -63,9 +64,10 @@ input to the server fails with a `Fault`, which shows out that player and no one
 
 ## Check it
 
-    blood test                             # 41 tests, some over many random cases
+    blood test                             # 44 tests, some over many random cases
     blood run --release maul.tune.main     # twelve full matches by the bot, leaks per level
     blood run --release maul.duel.main     # bot against bot in War mode
     blood run --release maul.storm.main    # sixty network matches with loss, lag and dropouts
     node tools/fuzz.mjs                    # random play for a minute, then checks every replay matches
+    node tools/daily.mjs                   # with `npm run dev` going: honest and doctored runs of today's maze
     node tools/online.mjs                  # with `npm run dev` going: cut lines, a sleeping room, and what everyone sees

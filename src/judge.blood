@@ -1,0 +1,25 @@
+/// The judge on the server: the rules alone, without a single model or sound.
+namespace maul.judge
+
+@export("jd_rules")
+pub fn jd_rules() -> u32 { maul.RULES }
+
+@export("jd_open")
+pub fn jd_open(day: u32, now: f64) -> bool { maul.is_open(day, now.to_u64()) }
+
+/// Judge a run. Returns 0 and fills `out` with won, levels, lives, kills, seconds and the two
+/// words of the key, or returns why it doesn't count.
+@export("jd_judge")
+pub fn jd_judge(day: u32, rules: u32, now: f64, log: [u32], mut out: [u32]) -> u32 {
+    if out.len() < 7 { return 1 }
+    match try maul.judge_run(day, rules, log, now.to_u64()) {
+        .Err(why) => why.code(),
+        .Ok(s) => {
+            s.write(mut out)
+            0
+        }
+    }
+}
+
+@export("jd_root")
+pub fn main() -> u32 { 1 }

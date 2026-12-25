@@ -36,6 +36,8 @@ export async function wake(bytes) {
     stain(h, side) { e.bm_stain(h, side, pStain, 197600); return u8(pStain, 197600); },
     cues(h) { const n = e.bm_cues(h, pCue, 256), a = f32(pCue, 256), r = []; for (let i = 0; i < n; i++) r.push([a[i * 4], a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3]]); return r; },
     wave(seed, n) { e.bm_wave(seed, n, pWave, 16); const a = f32(pWave, 4); return { kind: a[0], elem: a[1], count: a[2], hp: a[3] }; },
+    // How a finished run is scored, or null while it is still going.
+    score: h => scratch(32, p => { if (!e.bm_score(h, p, 7)) return null; const [won, levels, lives, kills, seconds] = u32(p, 7); return { won, levels, lives, kills, seconds }; }),
     log: h => scratch(4 * 60000, p => Array.from(u32(p, e.bm_log(h, p, 60000)))),
     replay: (mode, seed, hard, tick, log) => scratch(4 * Math.max(log.length, 1), p => { u32(p, log.length).set(log); return e.bm_replay(mode, seed, hard, tick, p, log.length); }),
     effect: (id, sr) => scratch(4 * sr * 5, p => { const n = e.bm_effect(id, sr, p, sr * 5); return f32(p, n).slice(); }),

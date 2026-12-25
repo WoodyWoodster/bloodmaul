@@ -2,6 +2,8 @@
 // room/room.blood, which this file runs as WebAssembly.
 import { DurableObject } from 'cloudflare:workers';
 import code from './room.wasm';
+import { daily } from './board.js';
+export { Board } from './board.js';
 
 const FRAME = 8192, NAME = /^\/room\/([a-z0-9-]{1,40})$/;
 
@@ -49,6 +51,7 @@ export class Room extends DurableObject {
 export default {
   fetch(req, env) {
     const url = new URL(req.url), room = NAME.exec(url.pathname);
+    if (url.pathname.startsWith('/daily/')) return daily(req, env, url);
     if (!room) return new Response('Not found', { status: 404 });
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     // Only this site's own pages.
