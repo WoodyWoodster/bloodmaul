@@ -160,7 +160,7 @@ void main() {
   // Old paving under the snow. Wind has bared some of it, more on slabs that stand proud and less
   // in the joints; feet and falling stone bare the rest.
   float trod = smoothstep(0.04, 0.95, m.g * (1.0 + (s2.r - 0.47) * 1.5 + (sn.r - 0.47) * 2.6)), stone = fl.r * 2.0, floored = max(field, road * (0.42 + (broad.r - 0.47) * 4.0));
-  float cover = 0.35 + (broad.r - 0.47) * 13.0 + (sn.r - 0.47) * 5.0 - (stone - 0.62) * 0.5 - (two - 0.45) * 0.13 * inner + smoothstep(0.12, 0.02, joint) * 0.10 + (s2.r - 0.47) * 1.7 - trod * 0.8 - smoothstep(0.35, 0.8, m.r) * 0.9 + (1.0 - floored) * 1.6;
+  float cover = 0.35 + (broad.r - 0.47) * 13.0 + (sn.r - 0.47) * 5.0 - (stone - 0.62) * 0.5 - (two - 0.45) * 0.13 * inner + smoothstep(0.12, 0.02, joint) * 0.10 + (s2.r - 0.47) * 1.7 - trod * 0.8 - smoothstep(0.35, 0.8, m.r) * 1.7 + (1.0 - floored) * 1.6;
   float fray = (textureLod(uTile, vec3(w.xz * 1.35, 9.0), log2(max(fr * 345.0, 1.0))).r - 0.47) * 1.5 * smoothstep(0.05, 0.015, fr); float snow = smoothstep(0.22, 0.36, cover + fray), lip = clamp((cover - 0.12) / 0.7, 0.0, 1.0);
   // The wind lays the open snow in long drifts, and ripples it.
   // Each drift climbs slowly and drops away sharply on its lee side.
@@ -169,18 +169,29 @@ void main() {
   float p2 = ph * 5.3 + (s2.r - 0.47) * 3.0, rip = sin(p2 * 6.2832) * 0.085 * tide * smoothstep(0.09, 0.03, fr);
   vec2 dv = vec2(-0.56, 0.83) * (rip - ramp) * bare;
   vec2 bs = ((sn.yz - 0.5) * 0.7 + (s2.zy - 0.5) * 0.45) * mix(0.40, 0.17, floored) + dv, bf = (fl.yz - 0.5) * 1.6 + (vec2(one, two) - 0.5) * 0.13;
-  // Trampled: the prints of many feet, one over another.
-  if (road > 0.02) { vec2 dent = vec2(0.0); for (int i = 0; i < 3; i++) { vec2 g = w.xz * (2.3 + float(i) * 0.55) + float(i) * 17.3, c = floor(g); float k = fract(sin(dot(c, vec2(12.99, 78.23))) * 43758.5), j = fract(k * 57.3), a = (k - 0.5) * 2.4; vec2 d = fract(g) - vec2(0.3 + 0.4 * k, 0.3 + 0.4 * j); d = vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) * vec2(1.75, 1.0); float l = length(d); dent += d / max(l, 0.05) * smoothstep(0.30, 0.17, l) * smoothstep(0.04, 0.15, l) * step(1.0 - road * 0.95, j); } bs += dent * 0.40 * smoothstep(0.1, 0.6, road) * smoothstep(0.09, 0.035, fr); }
+  // Trampled: snow packed and churned, with prints over it that bunch up and thin out.
+  if (road > 0.02) {
+    vec4 lump = texture(uTile, vec3(mat2(0.80, 0.60, -0.60, 0.80) * w.xz * 0.27 + 0.11, 9.0)), clod = texture(uTile, vec3(mat2(0.28, -0.96, 0.96, 0.28) * w.xz * 0.56 + 0.73, 9.0));
+    vec2 dent = vec2(0.0), warp = w.xz + (sn.yz - 0.5) * 2.6 + (broad.yz - 0.5) * 2.0; float crowd = road * clamp(0.42 + (sn.r - 0.47) * 5.0 + (broad.g - 0.5) * 3.0, 0.0, 0.95);
+    for (int i = 0; i < 3; i++) {
+      float t = 0.55 + float(i) * 1.13; mat2 r = mat2(cos(t), sin(t), -sin(t), cos(t)); vec2 g = r * warp * (1.7 + float(i) * 0.47) + float(i) * 17.3, c = floor(g);
+      float k = fract(sin(dot(c, vec2(12.99, 78.23))) * 43758.5), j = fract(k * 57.3), a = (fract(k * 91.7) - 0.5) * 1.5, big = 0.72 + 0.5 * fract(k * 23.9); vec2 d = (fract(g) - vec2(0.32 + 0.36 * k, 0.32 + 0.36 * j)) * r;
+      d = vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) * vec2(1.6, 1.0) / big; float l = length(d); dent += (d / max(l, 0.05)) * smoothstep(0.32, 0.18, l) * smoothstep(0.03, 0.16, l) * step(1.0 - crowd, fract(k * 311.1));
+    }
+    float deep = smoothstep(0.02, 0.9, road) * smoothstep(0.09, 0.035, fr); bs += (dent * 0.34 + ((lump.yz - 0.5) * 1.9 + (clod.yz - 0.5) * 1.1) * clamp(0.75 + (sn.r - 0.47) * 4.0, 0.25, 1.4)) * deep;
+  }
   // Snow has thickness: its edge is a soft lip that catches the moon on one side. The tiles know
   // their own slopes, so how fast it thins out is worked out from those.
   bs += 6.0 * lip * (1.0 - lip) * ((sn.yz - 0.5) * 4.1 + (broad.yz - 0.5) * 2.4 + (s2.zy - 0.5) * 1.1) * 0.34 * smoothstep(0.11, 0.03, fr);
-  float wet = smoothstep(0.10, 0.40, m.r + (s2.r - 0.47) * 2.2 + (0.6 - stone) * 0.10), deep = smoothstep(0.30, 0.95, m.r), soak = smoothstep(0.02, 0.24, m.r + (sn.r - 0.47) * 1.2) * snow;
+  float wet = smoothstep(0.10, 0.40, m.r + (s2.r - 0.47) * 2.2 + (0.6 - stone) * 0.10), deep = smoothstep(0.30, 0.95, m.r), soak = smoothstep(0.02, 0.24, m.r + (sn.r - 0.47) * 1.2) * snow, pool = smoothstep(0.16, 0.03, joint) * field;
+  // Blood fills a joint level with the slabs beside it.
+  bf *= 1.0 - 0.92 * smoothstep(0.02, 0.5, pool) * wet;
   vec3 n = normalize(vM + vec3(mix(bf, bs, snow) * (1.0 - 0.55 * wet * deep), 0.0).xzy * vec3(1.0, 0.0, 1.0) - vec3(slope.x, 0.0, slope.y) * -0.8 * (0.35 + snow));
   vec3 rock = mix(vec3(0.112, 0.112, 0.128), vec3(0.128, 0.114, 0.108), two) * stone * (0.62 + 0.7 * one) * (1.0 - split * 0.62) * (1.0 - 0.45 * smoothstep(-0.05, 0.2, cover)) * (0.62 + 0.8 * textureLod(uTile, vec3(w.xz * 0.83, 0.0), log2(max(fr * 212.0, 1.0))).r);
   vec3 alb = mix(rock, vec3(0.235, 0.262, 0.325) * (0.55 + 0.95 * sn.r), snow); alb = mix(alb, alb * vec3(0.62, 0.66, 0.78), trod * snow);
   alb = mix(alb, alb * vec3(0.62, 0.58, 0.55) * (0.45 + 1.1 * s2.r), road * road * snow * 0.5); alb = mix(alb, vec3(0.36, 0.13, 0.14), soak * 0.38);
   float rough = mix(0.72, 0.68, snow);
-  float fresh = smoothstep(0.32, 0.66, m.r + (sn.r - 0.47) * 1.6), pool = smoothstep(0.16, 0.03, joint) * field;
+  float fresh = smoothstep(0.32, 0.66, m.r + (sn.r - 0.47) * 1.6);
   vec3 gore = mix(vec3(0.078, 0.009, 0.007), mix(vec3(0.23, 0.006, 0.009), vec3(0.090, 0.0015, 0.003), deep), fresh);
   alb = mix(alb, mix(gore, gore * 0.45, pool * 0.8), wet * mix(0.66, 0.94, max(fresh * 0.8, pool))); rough = mix(rough, mix(0.62, mix(0.36, 0.13, deep), fresh), wet);
   vec3 v = normalize(uEye - w); float nl = max(dot(n, uL), 0.0), nv = max(dot(n, v), 0.02), s = shade(w, nl), ao = mix(0.55 + 0.45 * smoothstep(0.1, 0.7, stone), 1.0, max(snow, wet * 0.6)) * near; s *= 0.45 + 0.55 * near;
