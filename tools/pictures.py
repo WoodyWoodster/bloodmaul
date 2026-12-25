@@ -4,8 +4,7 @@
     python3 tools/pictures.py [http://localhost:8000]     # needs playwright and Pillow
 
 The scene is a real field with a lane cleared through it. A cast of creatures is set down in the
-lane, and the camera goes where it never goes in play. FONT=file.woff2 supplies the title's face
-where Google Fonts can't be reached.
+lane, and the camera goes where it never goes in play.
 """
 import base64, io, os, sys
 from pathlib import Path
@@ -25,7 +24,7 @@ CAST = [
 ]
 
 SCENE = """cast => {
-  const e = bloodmaul.blood.e, h = e.bm_open(2, 4, 2), sell = c => e.bm_command(h, 3, 0, c);
+  bloodmaul.gfx.pave(bloodmaul.blood.paving(1, false)); const e = bloodmaul.blood.e, h = e.bm_open(2, 4, 2), sell = c => e.bm_command(h, 3, 0, c);
   for (let z = 0; z < 17; z++) for (let x = 0; x < 11; x++) if ((x > 2 && x < 8) || (x + z * 2) % 3 === 0) sell(z * 11 + x);
   e.bm_window(h, 1200, 630, 0, 0, 0); for (let i = 0; i < 60; i++) { e.bm_step(h, 4); bloodmaul.blood.frame(h, 0, i / 15, .066, 2); }
   const stain = new Uint8Array(260 * 440 * 2); let r = 9; const R = () => (r = r * 16807 % 2147483647) / 2147483647;
@@ -57,15 +56,12 @@ SHOOT = """async ([eye, at, fov, W, H, warm, title]) => {
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get('CHROME'), args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
     page = browser.new_page(viewport={'width': 1200, 'height': 720})
-    if os.environ.get('FONT'):
-        face = base64.b64encode(Path(os.environ['FONT']).read_bytes()).decode()
-        page.route('**/fonts.googleapis.com/**', lambda r: r.fulfill(content_type='text/css', body="@font-face{font-family:'Grenze Gotisch';font-weight:800;src:url(data:font/woff2;base64,%s)}" % face))
     page.goto(AT); page.wait_for_function('window.bloodmaul', timeout=120000); page.evaluate('bloodmaul.stop()'); page.wait_for_timeout(300)
     page.evaluate(SCENE, CAST)
     shoot = lambda *a: Image.open(io.BytesIO(base64.b64decode(page.evaluate(SHOOT, list(a))))).convert('RGB')
     shoot([5.9, .8, 14.6], [5.35, 3.0, 1], .64, 1200, 630, 1, 248).save(WEB / 'preview.jpg', quality=88, optimize=True, progressive=True)
     # For the icon, the big one alone, smaller, so that its head stands before the open gate.
     page.evaluate('cast => { scene.cast = cast; }', [[8, 5.5, 2.6, .05, .3, 1, 0]])
-    face = shoot([5.53, 2.42, 6.2], [5.53, 1.68, 2.6], .25, 1024, 1024, 1.4, 0)
+    face = shoot([5.63, 2.5, 6.2], [5.63, 1.64, 2.6], .285, 1024, 1024, .7, 0)
     for size in (512, 192, 180): face.resize((size, size), Image.LANCZOS).save(WEB / f'icon-{size}.png', optimize=True)
     browser.close()
