@@ -1,0 +1,334 @@
+/// The bosses. Each asks something else of a maze: the Sexton knocks out the towers beside him,
+/// so they should not all stand in one place; the Matron comes apart into a swarm as she is hurt;
+/// and the Knell raises the dead where the snow is bloodiest.
+namespace maul
+
+pub fn is_boss(kind: u32) -> bool { kind >= COLOSSUS }
+
+/// How much larger than it was sculpted a creature walks the field.
+pub fn bulk(kind: u32, last: bool) -> f32 { if !is_boss(kind) { 1.0 } else if last { 1.6 } else if kind == MATRON { 1.28 } else { 1.42 } }
+
+/// What a creature says as it dies, and what a boss says as it comes in.
+pub fn last_words(kind: u32) -> u32 { if kind <= COLOSSUS { 50 + kind } else { 51 + kind } }
+pub fn roar_of(kind: u32) -> u32 { if kind <= COLOSSUS { 59 } else { 54 + kind } }
+
+// Seconds, except where it says otherwise.
+/// The Sexton lifts his maul, and at SLAM_AT it lands on everything within REACH.
+pub const SLAM: f32 = 1.75
+pub const SLAM_AT: f32 = 1.05
+pub const REACH: f32 = 1.75
+pub const DAZE: f32 = 3.0
+const SLAM_REST: f32 = 4.6
+/// The Matron loses a clutch at three quarters, half and a quarter of her health.
+pub const SHED: f32 = 0.95
+pub const SHED_AT: f32 = 0.38
+pub const CLUTCHES: u32 = 3
+const CLUTCH: u32 = 6
+const LAST_CLUTCH: u32 = 8
+/// The Knell tolls, and at TOLL_AT the dead get up, as many as three, no further off than CALL.
+pub const TOLL: f32 = 1.9
+pub const TOLL_AT: f32 = 0.85
+pub const CALL: f32 = 3.2
+const TOLL_REST: f32 = 6.0
+const GRAVE: f32 = 0.6
+
+/// How long the creature's own trick takes, and 0 for those with none.
+pub fn deed_time(kind: u32) -> f32 {
+    match kind {
+        9 => SLAM,
+        10 => SHED,
+        11 => TOLL,
+        _ => 0.0,
+    }
+}
+
+/// How long until a boss first does what it does.
+pub fn first_deed(kind: u32) -> f32 { if kind == SEXTON { 2.5 } else if kind == KNELL { 3.0 } else { 0.0 } }
+
+/// Bring `n` small ones out of a larger one. They have as many mazes left to walk as it had.
+fn Board.spill(mut b: Board, c: Creep, kind: u32, n: u32, hp: f32, bounty: f32) {
+    for k: u32 in 0..n {
+        let a: f32 = k.to_f32() * 2.4
+        let r: f32 = if n < 4 { 0.16 } else { 0.1 + 0.3 * k.to_f32() / n.to_f32() }
+        b.add_creep(kind, c.elem, hp, bounty, c.cell, c.x + a.cos() * r, c.z + a.sin() * r, false)
+        b.creeps[b.newest.to_u64()].hops = c.hops
+    }
+}
+
+/// A boss's own will, once a tick. Returns how fast it walks meanwhile.
+fn Board.scheme(mut b: Board, mut c: Creep) -> f32 needs { Show } {
+    let was: f32 = c.busy
+    if was > 0.0 {
+        c.busy += DT
+        if c.kind == SEXTON && c.busy < SLAM_AT {
+            // He turns to face what he is about to hit.
+            if b.mark_of(c) is .Some(cell) {
+                let turn: f32 = std.f32.atan2(cell_x(cell) - c.x, cell_z(cell) - c.z) - c.yaw
+                while turn > 3.14159 { turn -= 6.28318 }
+                while turn < -3.14159 { turn += 6.28318 }
+                c.yaw += turn * std.f32.min(DT * 7.0, 1.0)
+            }
+        }
+        let at: f32 = if c.kind == SEXTON { SLAM_AT } else if c.kind == MATRON { SHED_AT } else { TOLL_AT }
+        if was < at && c.busy >= at {
+            match c.kind {
+                9 => b.slam(c),
+                10 => b.shed(c),
+                _ => b.toll(c),
+            }
+        }
+        if c.busy >= deed_time(c.kind) {
+            c.busy = 0.0
+            c.act = if c.kind == SEXTON { SLAM_REST } else { TOLL_REST }
+        }
+        return if c.kind == MATRON { 0.25 } else { 0.0 }
+    }
+    if c.kind == MATRON {
+        if c.deed < CLUTCHES && c.hp < c.full * (0.75 - 0.25 * c.deed.to_f32()) {
+            c.deed += 1
+            c.busy = DT
+            c.phase = c.phase.floor()
+            Show.cue(68, c.x, 1.0, b.side)
+        }
+        // The less she carries, the faster she goes.
+        return 1.0 + 0.16 * c.deed.to_f32()
+    }
+    if c.kind == COLOSSUS { return 1.0 }
+    c.act -= DT
+    // Both begin with their feet together.
+    if c.act > 0.0 || c.phase.fract() > 0.04 { return 1.0 }
+    if (c.kind == SEXTON && b.mark_of(c).is_some()) || (c.kind == KNELL && c.rem > 2.5) {
+        c.busy = DT
+        Show.cue(if c.kind == SEXTON { 66 } else { 69 }, c.x, 1.0, b.side)
+    }
+    1.0
+}
+
+/// The nearest tower that shoots, if one is close enough to hit.
+priv fn Board.mark_of(b: Board, c: Creep) -> Option<u32> {
+    let best: Option<u32> = .None
+    let near: f32 = REACH
+    for t in b.towers {
+        let d: f32 = std.f32.hypot(cell_x(t.cell) - c.x, cell_z(t.cell) - c.z)
+        if is_wall(t.kind) || d > near { continue }
+        near = d
+        best = .Some(t.cell)
+    }
+    best
+}
+
+/// Nothing is broken, but nothing near him shoots for a while.
+priv fn Board.slam(mut b: Board, c: Creep) needs { Show } {
+    for i in 0..b.towers.len() {
+        let t = b.towers[i]
+        if std.f32.hypot(cell_x(t.cell) - c.x, cell_z(t.cell) - c.z) > REACH { continue }
+        b.towers[i].daze = DAZE
+        b.towers[i].heat = 0.0
+        if !is_wall(t.kind) { Show.burst(b.side, cell_x(t.cell), 0.9, cell_z(t.cell), 9, 2.4, 0.05, (1.5, 0.55, 0.14), 0.0, false) }
+    }
+    let x: f32 = c.x + c.yaw.sin() * 1.6
+    let z: f32 = c.z + c.yaw.cos() * 1.6
+    Show.shake(0.95)
+    Show.cue(67, c.x, 1.1, b.side)
+    Show.splat(b.side, x, z, 0.9, 0.9, 1)
+    Show.burst(b.side, x, 0.05, z, 46, 4.6, 0.13, (0.66, 0.69, 0.8), 1.0, false)
+    for i: u32 in 0..30 {
+        let a: f32 = i.to_f32() * 0.20944
+        Show.beam(Beam {
+            ax: c.x + a.cos() * 0.6, ay: 0.08, az: c.z + a.sin() * 0.6, bx: c.x + a.cos() * REACH, by: 0.08, bz: c.z + a.sin() * REACH
+            life: 0.3, span: 0.3, size: 0.06, r: 1.5, g: 0.5, b: 0.12, side: b.side
+        })
+    }
+}
+
+priv fn Board.shed(mut b: Board, c: Creep) needs { Show } {
+    let x: f32 = c.x - c.yaw.sin() * 0.9
+    let z: f32 = c.z - c.yaw.cos() * 0.9
+    b.spill(Creep { x, z, ..c }, TICK, CLUTCH, c.full * TICK_SHARE, 0.0)
+    Show.shake(0.3)
+    Show.burst(b.side, x, 1.2, z, 46, 3.6, 0.1, (0.42, 0.016, 0.012), 1.0, true)
+    Show.splat(b.side, x, z, 0.75, 0.9, 0)
+}
+
+/// What is left of the Matron when she falls: her last clutch, and every one she had not lost yet.
+fn Board.burst_open(mut b: Board, c: Creep) needs { Show } {
+    b.spill(c, TICK, LAST_CLUTCH + (CLUTCHES - c.deed) * CLUTCH, c.full * TICK_SHARE, 0.0)
+    Show.burst(b.side, c.x, 0.7, c.z, 60, 4.4, 0.12, (0.42, 0.016, 0.012), 1.0, true)
+}
+const TICK_SHARE: f32 = 0.017
+
+/// The dead get up out of the bloodiest snow near the bell, and that blood is used up.
+priv fn Board.toll(mut b: Board, c: Creep) needs { Show } {
+    for i: u32 in 0..28 {
+        let a: f32 = i.to_f32() * 0.2244
+        Show.beam(Beam {
+            ax: c.x + a.cos() * 0.8, ay: 0.1, az: c.z + a.sin() * 0.8, bx: c.x + a.cos() * CALL, by: 0.1, bz: c.z + a.sin() * CALL
+            life: 0.5, span: 0.5, size: 0.034, r: 0.2, g: 0.72, b: 0.34, side: b.side
+        })
+    }
+    Show.shake(0.3)
+    let x1: u64 = std.f32.clamp(c.x + CALL, 0.0, W.to_f32() - 0.01).to_u64()
+    let z1: u64 = std.f32.clamp(c.z + CALL, 0.0, H.to_f32() - 0.01).to_u64()
+    for _ in 0..3u32 {
+        let best: u64 = CELLS
+        let most: f32 = GRAVE
+        for cz: u64 in std.f32.max(c.z - CALL, 0.0).to_u64()..(z1 + 1) {
+            for cx: u64 in std.f32.max(c.x - CALL, 0.0).to_u64()..(x1 + 1) {
+                let at: u64 = cz * W + cx
+                if b.walls[at] != 0 || at == ENTRY || at == EXIT || b.dist[at] >= FAR || b.soak[at] <= most { continue }
+                if std.f32.hypot(cell_x(at.to_u32()) - c.x, cell_z(at.to_u32()) - c.z) > CALL { continue }
+                best = at
+                most = b.soak[at]
+            }
+        }
+        if best == CELLS { return }
+        b.soak[best] = std.f32.max(b.soak[best] - 1.6, 0.0)
+        let x: f32 = cell_x(best.to_u32())
+        let z: f32 = cell_z(best.to_u32())
+        b.add_creep(THRALL, c.elem, c.full * THRALL_SHARE, 0.0, best.to_u32(), x, z, false)
+        let i: u64 = b.newest.to_u64()
+        b.creeps[i].hops = c.hops
+        b.creeps[i].y = -0.75
+        b.creeps[i].stun = 0.9
+        Show.burst(b.side, x, 0.05, z, 16, 2.0, 0.09, (0.3, 0.02, 0.02), 1.0, true)
+        Show.burst(b.side, x, 0.1, z, 8, 1.6, 0.06, (0.3, 0.95, 0.45), 0.0, false)
+        Show.cue(50, x, 0.6, b.side)
+    }
+}
+const THRALL_SHARE: f32 = 0.055
+
+// ── Tests ──────────────────────────────────────────────────────────────────────────────────
+
+priv fn alone(kind: u32, hp: f32) -> Board {
+    let b = Board.new(3, 0)
+    b.gold = 1.0e5
+    b.elem = [3, 3, 3, 3, 3, 3]
+    b.add_creep(kind, NO_ELEM, hp, 1.0, ENTRY.to_u32(), 5.5, 0.5, false)
+    b
+}
+priv fn Board.count(b: Board, kind: u32) -> u32 {
+    let n: u32 = 0
+    for c in b.creeps { if c.alive && c.kind == kind { n += 1 } }
+    n
+}
+
+test "the Sexton silences what stands beside him, and only for a while" {
+    provide { Show.None } {
+        let b = alone(SEXTON, 1.0e7)
+        // One beside his way, one well off it.
+        b.build(own(FROST, CORE), 3 * 11 + 6)?
+        b.build(own(FROST, CORE), 3 * 11 + 10)?
+        let hit: bool = false
+        for _ in 0..1200 {
+            b.step()
+            assert b.towers[1].daze <= 0.0
+            if b.towers[0].daze > 0.0 {
+                hit = true
+                let shots: u32 = b.towers[0].shots
+                for _ in 0..((DAZE / DT).to_u32() - 2) {
+                    b.step()
+                    assert b.towers[0].shots == shots
+                }
+                break
+            }
+        }
+        assert hit && b.towers.len() == 2 && b.walls[3 * 11 + 6] != 0
+        let shots: u32 = b.towers[0].shots
+        b.creeps[0].act = 99.0
+        b.creeps[0].x = 5.5
+        b.creeps[0].z = 3.5
+        for _ in 0..90 { b.step() }
+        assert b.towers[0].shots > shots
+    }
+}
+
+test "the Matron drops a clutch at each quarter, and the rest when she dies" {
+    provide { Show.None } {
+        let b = alone(MATRON, 1000.0)
+        for _ in 0..30 { b.step() }
+        let slow: f32 = b.creeps[0].z
+        for _ in 0..30 { b.step() }
+        slow = b.creeps[0].z - slow
+        for q: u32 in 1..4 {
+            b.creeps[0].hp = 1000.0 * (1.0 - 0.25 * q.to_f32()) - 1.0
+            for _ in 0..90 { b.step() }
+            assert b.creeps[0].deed == q && b.count(TICK) == q * CLUTCH
+        }
+        let fast: f32 = b.creeps[0].z
+        for _ in 0..30 { b.step() }
+        assert b.creeps[0].z - fast > slow * 1.3
+        b.hurt(0, 1.0e6, 6)
+        assert b.count(MATRON) == 0 && b.count(TICK) == 3 * CLUTCH + LAST_CLUTCH
+        // Killed at one blow, nothing is lost.
+        let one = alone(MATRON, 1000.0)
+        for _ in 0..30 { one.step() }
+        one.hurt(0, 1.0e6, 6)
+        assert one.count(TICK) == 3 * CLUTCH + LAST_CLUTCH
+    }
+}
+
+test "the Knell raises the dead from bloody snow, and uses the blood up" {
+    provide { Show.None } {
+        let b = alone(KNELL, 1.0e7)
+        for _ in 0..900 { b.step() }
+        assert b.count(THRALL) == 0
+        for i in 0..CELLS { b.soak[i] = 1.0 }
+        let before: f32 = 0.0
+        for s in b.soak { before += s }
+        for _ in 0..700 { b.step() }
+        let risen: u32 = b.count(THRALL)
+        assert risen >= 3 && risen % 3 == 0
+        let after: f32 = 0.0
+        for s in b.soak { after += s }
+        assert before - after > 2.0
+        for c in b.creeps { if c.alive && c.kind == THRALL { assert c.bounty == 0.0 && b.walls[c.cell.to_u64()] == 0 } }
+    }
+}
+
+test "every boss level plays out the same way twice" {
+    for n: u32 in [10u32, 20, 25, 30] {
+        let sums: Vec<u64> = []
+        for _ in 0..2u32 {
+            let g = Game.new(MAUL, 77 + n.to_u64(), 2)
+            provide { Show.None } {
+                g.boards[0].gold = 9.0e4
+                g.boards[0].elem = [3, 3, 3, 3, 3, 3]
+                g.boards[0].picks = 0
+                g.boards[0].lives = 100
+                for i in 0..CELLS { g.boards[0].soak[i] = 1.0 }
+                let m = Brain.new(5, 0, 0.0)
+                for i: u64 in 0..34 { let _ = try g.act(0, 1, if i % 3 == 0 { DUALS + (i % 15).to_u32() } else { own((i % 6).to_u32(), CORE) }, m.plan[i]) }
+                g.boards[0].wave = n - 1
+                g.act(0, 5, 0, 0)?
+                assert is_boss(g.boards[0].groups[0].kind)
+                for _ in 0..2400 { g.step() }
+            }
+            sums.push(g.digest())
+        }
+        assert sums[0] == sums[1]
+    }
+}
+
+test "a boss that gets through walks on as it was, and costs its lives once" {
+    provide { Show.None } {
+        let g = Game.party(TOGETHER, 5, 0, [0u32, 0])
+        for s: u64 in 0..2 { g.act(s, 6, FROST, 0)? }
+        g.boards[0].wave = 20
+        g.boards[1].wave = 20
+        g.boards[0].add_creep(MATRON, NO_ELEM, 900.0, 0.0, EXIT.to_u32() - 11, 5.5, 15.5, false)
+        g.boards[0].creeps[0].hp = 440.0
+        g.boards[0].creeps[0].deed = 2
+        let lives: i32 = g.boards[0].lives
+        while g.boards[1].count(MATRON) == 0 && g.tick < 900 { g.step() }
+        let m = g.boards[1].creeps[0]
+        assert m.kind == MATRON && m.deed == 2 && m.hp == 440.0 && m.hops == 0
+        assert g.boards[0].lives == lives && g.boards[0].count(MATRON) == 0
+        // Her last quarter falls in the second maze, and those ticks have nowhere further to go.
+        g.boards[1].creeps[0].hp = 100.0
+        for _ in 0..90 { g.step() }
+        assert g.boards[1].count(TICK) == CLUTCH
+        for c in g.boards[1].creeps { assert !c.alive || c.hops == 0 }
+        while g.boards[1].live > 0 && g.tick < 60 * 90 { g.step() }
+        assert g.boards[0].lives == lives - 5 - CLUTCH.to_i32()
+    }
+}

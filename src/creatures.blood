@@ -17,6 +17,9 @@ pub fn sculpt_of(kind: u32) -> sculpt.Clay {
         5 => clot(mut c, 1.0),
         6 => clot(mut c, 0.62),
         7 => leech(mut c, r),
+        9 => sexton(mut c, r),
+        10 => matron(mut c, r),
+        11 => knell(mut c, r),
         _ => colossus(mut c, r),
     }
     c
@@ -33,6 +36,9 @@ pub fn grain(kind: u32) -> f32 {
         5 => 0.022,
         6 => 0.017,
         7 => 0.0175,
+        9 => 0.032,
+        10 => 0.029,
+        11 => 0.029,
         _ => 0.036,
     }
 }
@@ -834,7 +840,7 @@ fn colossus(mut c: sculpt.Clay, r: rig.Rig) {
 }
 
 test "every creature sculpts cleanly, and only onto bones it has" {
-    for kind: u32 in 0..9 {
+    for kind: u32 in 0..maul.CREEP_KINDS {
         let s = sculpt.Skin.new()
         sculpt_of(kind).bake(grain(kind) * 1.9, mut s)
         let bones: u32 = rig.skeleton(kind).bones.len().to_u32()

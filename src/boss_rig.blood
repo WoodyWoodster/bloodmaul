@@ -1,0 +1,321 @@
+/// The bosses' skeletons, their walks, and the one thing each of them stops to do.
+namespace rig
+
+pub const KINDS: u64 = 12
+/// Frames of a boss's own deed, one more than the gaps between them. They come after every
+/// creature's walk and deaths.
+pub const ACT: u64 = 40
+pub const ACTS: u64 = 1020
+
+/// Which frame shows creature `kind` a share `u` of the way through its deed.
+pub fn act_row(kind: u32, u: f32) -> f32 { (ACTS + (kind.to_u64() - 9) * (ACT + 1)).to_f32() + std.f32.clamp(u, 0.0, 0.999) * ACT.to_f32() }
+
+priv fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t: f32 = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A point fixed to the chest, wherever the chest has got to. Shoulders and spine set its frame.
+priv fn worn(r: Rig, p: Vec<mesh.V3>, i: u64, spine: (u64, u64), arms: (u64, u64)) -> mesh.V3 {
+    let u = basis(mesh.sub(r.rest[spine.1], r.rest[spine.0]), mesh.sub(r.rest[arms.0], r.rest[arms.1]))
+    let w = basis(mesh.sub(p[spine.1], p[spine.0]), mesh.sub(p[arms.0], p[arms.1]))
+    let d = mesh.sub(r.rest[i], r.rest[spine.0])
+    let q = mesh.add(mesh.mul(w.x, mesh.dot(d, u.x)), mesh.add(mesh.mul(w.y, mesh.dot(d, u.y)), mesh.mul(w.z, mesh.dot(d, u.z))))
+    mesh.add(p[spine.0], q)
+}
+
+/// Put a hand somewhere, elbow toward `bend`; the fist carries on along the forearm.
+priv fn reach(r: Rig, mut p: Vec<mesh.V3>, a: u64, to: mesh.V3, bend: mesh.V3) {
+    let l1: f32 = sculpt.len(mesh.sub(r.rest[a + 1], r.rest[a]))
+    let l2: f32 = sculpt.len(mesh.sub(r.rest[a + 2], r.rest[a + 1]))
+    let (elbow, wrist) = solve(p[a], to, l1, l2, bend)
+    p[a + 1] = elbow
+    p[a + 2] = wrist
+    p[a + 3] = mesh.add(wrist, mesh.mul(mesh.unit(mesh.sub(wrist, elbow)), sculpt.len(mesh.sub(r.rest[a + 3], r.rest[a + 2]))))
+}
+
+/// The first frame of the walk with the feet left where they are and the rest of the body bent
+/// over the hips: moved by `shift`, pitched by `lean` and turned by `twist`.
+priv fn braced(r: Rig, kind: u32, shift: mesh.V3, lean: f32, twist: f32) -> Vec<mesh.V3> {
+    let from = walk_two(r, kind, 0.0).at
+    let p: Vec<mesh.V3> = from.clone()
+    for i in 0..p.len() {
+        if i >= 12 && i < 20 { continue }
+        let d = mesh.sub(from[i], from[0])
+        // The upper back bends further than the lower.
+        let k: f32 = if i == 0 || i == 20 { 0.0 } else if i == 1 { 0.6 } else if i > 20 && i < 23 { 0.25 } else { 1.0 }
+        p[i] = mesh.add(mesh.add(from[0], shift), ry(rx(d, lean * k), twist * k))
+    }
+    for s: u64 in 0..2 {
+        let leg: u64 = 12 + s * 4
+        let hip = mesh.add(mesh.add(from[0], shift), mesh.sub(from[leg], from[0]))
+        let l1: f32 = sculpt.len(mesh.sub(r.rest[leg + 1], r.rest[leg]))
+        let l2: f32 = sculpt.len(mesh.sub(r.rest[leg + 2], r.rest[leg + 1]))
+        let (knee, ankle) = solve(hip, from[leg + 2], l1, l2, mesh.v(if s == 0 { 0.3 } else { -0.3 }, 0.0, 1.0))
+        p[leg] = hip
+        p[leg + 1] = knee
+        p[leg + 3] = mesh.add(ankle, mesh.sub(from[leg + 3], from[leg + 2]))
+        p[leg + 2] = ankle
+    }
+    p
+}
+
+priv fn stand(move p: Vec<mesh.V3>) -> Pose {
+    let side = mesh.sub(p[4], p[8])
+    let hip = mesh.sub(p[12], p[16])
+    Pose { at: move p, side, hip }
+}
+
+// ── The Sexton ─────────────────────────────────────────────────────────────────────────────
+
+/// A digger of graves bent double under his load, with a maul as long as he is tall. Joints 23
+/// and 24 are the two ends of it.
+pub fn digger() -> Rig {
+    let r = two_legs(9)
+    r.rest.push(mesh.v(-0.33, 0.86, 0.50))
+    r.rest.push(mesh.v(-0.47, 1.70, -0.42))
+    r.bones.push(Bone { a: 23, b: 24 })
+    // His neck is no longer than his hat, and does not fold.
+    for t in [Bone { a: 23, b: 10 }, Bone { a: 23, b: 9 }, Bone { a: 3, b: 1 }, Bone { a: 3, b: 0 }] { r.ties.push(t) }
+    r
+}
+pub const DIGGER: [mesh.V3; 15] = [
+    mesh.V3 { x: 0.0, y: 0.62, z: -0.08 }, mesh.V3 { x: 0.0, y: 0.86, z: -0.08 }, mesh.V3 { x: 0.0, y: 1.20, z: 0.17 }, mesh.V3 { x: 0.0, y: 1.30, z: 0.44 }
+    mesh.V3 { x: 0.45, y: 1.15, z: 0.08 }, mesh.V3 { x: 0.64, y: 0.82, z: 0.0 }, mesh.V3 { x: 0.64, y: 0.48, z: 0.15 }, mesh.V3 { x: 0.63, y: 0.32, z: 0.2 }
+    mesh.V3 { x: 0.2, y: 0.6, z: -0.05 }, mesh.V3 { x: 0.27, y: 0.36, z: 0.07 }, mesh.V3 { x: 0.25, y: 0.12, z: -0.05 }, mesh.V3 { x: 0.27, y: 0.04, z: 0.16 }
+    mesh.V3 { x: 0.0, y: 0.6, z: 0.2 }, mesh.V3 { x: 0.0, y: 0.4, z: 0.25 }, mesh.V3 { x: 0.0, y: 0.2, z: 0.24 },
+]
+
+fn walk_digger(r: Rig, t: f32) -> Pose {
+    let p = walk_two(r, 9, t).at
+    let w: f32 = t * 6.283185
+    p[23] = worn(r, p, 23, (1, 2), (4, 8))
+    p[24] = worn(r, p, 24, (1, 2), (4, 8))
+    // The load rides up and down a little after he does.
+    let k: f32 = 0.03 * (2.0 * w - 1.2).sin()
+    p[24] = mesh.add(p[24], mesh.v(0.0, k, k))
+    reach(r, mut p, 8, mesh.mix(p[23], p[24], 0.16), mesh.v(-0.8, -0.6, -0.5))
+    stand(move p)
+}
+
+/// Up over his head with both hands, a breath, and down.
+fn slam(r: Rig, u: f32) -> Pose {
+    let s: f32 = u * maul.SLAM
+    let up: f32 = smooth(0.0, 0.72, s) * (1.0 - smooth(maul.SLAM_AT - 0.13, maul.SLAM_AT, s))
+    let drop: f32 = smooth(maul.SLAM_AT - 0.13, maul.SLAM_AT, s)
+    let back: f32 = smooth(maul.SLAM_AT + 0.26, maul.SLAM - 0.02, s)
+    let down: f32 = drop * (1.0 - back)
+    let settle: f32 = up * 0.12 * smooth(0.6, 0.95, s)
+    let p = braced(r, 9, mesh.v(0.0, up * 0.07 - down * 0.17, down * 0.06 - up * 0.07), up * -0.5 + down * 0.62 - settle, up * -0.12)
+    // The head stays on what he is about to hit.
+    p[3] = mesh.add(p[2], rx(mesh.sub(p[3], p[2]), up * 0.42 - down * 0.35))
+    let long: f32 = sculpt.len(mesh.sub(r.rest[24], r.rest[23]))
+    let a0 = worn(r, p, 23, (1, 2), (4, 8))
+    let a1 = worn(r, p, 24, (1, 2), (4, 8))
+    let grip = mesh.v(-0.06, 1.50, 0.16)
+    // Which way the haft points: a quarter turn back from upright, then over and into the ground.
+    let turn: f32 = -0.62 + 2.62 * drop
+    let swung = mesh.add(mesh.mix(grip, mesh.v(0.0, 0.62, 0.60), smooth(0.25, 1.0, drop)), mesh.v(0.0, 0.0, 0.42 * (drop * 3.14159).sin()))
+    let free: f32 = smooth(0.0, 0.6, s) * (1.0 - back)
+    let low = mesh.mix(a0, swung, free)
+    let far = mesh.mix(a1, mesh.add(swung, mesh.v(0.0, turn.cos() * long, turn.sin() * long)), free)
+    p[23] = low
+    p[24] = mesh.add(low, mesh.mul(mesh.unit(mesh.sub(far, low)), long))
+    reach(r, mut p, 8, mesh.mix(p[23], p[24], 0.16 + 0.2 * free), mesh.v(-0.9, -0.3, -0.3))
+    reach(r, mut p, 4, mesh.mix(p[6], mesh.mix(p[23], p[24], 0.05), free), mesh.v(0.9, -0.3, -0.3))
+    stand(move p)
+}
+
+// ── The Knell ──────────────────────────────────────────────────────────────────────────────
+
+/// Tall and starved, with a bell frame grown into his back. Joint 23 is where the bell hangs
+/// from, and 24 its mouth.
+pub fn ringer() -> Rig {
+    let r = two_legs(11)
+    r.rest.push(mesh.v(0.0, 2.50, -0.24))
+    r.rest.push(mesh.v(0.0, 1.92, -0.24))
+    r.bones.push(Bone { a: 23, b: 24 })
+    for t in [Bone { a: 23, b: 4 }, Bone { a: 23, b: 8 }, Bone { a: 23, b: 2 }, Bone { a: 23, b: 1 }, Bone { a: 3, b: 1 }] { r.ties.push(t) }
+    r
+}
+pub const RINGER: [mesh.V3; 15] = [
+    mesh.V3 { x: 0.0, y: 0.96, z: -0.05 }, mesh.V3 { x: 0.0, y: 1.20, z: -0.06 }, mesh.V3 { x: 0.0, y: 1.60, z: 0.08 }, mesh.V3 { x: 0.0, y: 1.74, z: 0.30 }
+    mesh.V3 { x: 0.31, y: 1.54, z: 0.03 }, mesh.V3 { x: 0.47, y: 1.14, z: -0.02 }, mesh.V3 { x: 0.50, y: 0.74, z: 0.18 }, mesh.V3 { x: 0.50, y: 0.54, z: 0.26 }
+    mesh.V3 { x: 0.13, y: 0.94, z: -0.04 }, mesh.V3 { x: 0.18, y: 0.53, z: 0.06 }, mesh.V3 { x: 0.16, y: 0.13, z: -0.06 }, mesh.V3 { x: 0.18, y: 0.04, z: 0.14 }
+    mesh.V3 { x: 0.0, y: 0.92, z: -0.16 }, mesh.V3 { x: 0.0, y: 0.52, z: -0.32 }, mesh.V3 { x: 0.0, y: 0.16, z: -0.50 },
+]
+
+priv fn hang(r: Rig, mut p: Vec<mesh.V3>, side: f32, ahead: f32) {
+    p[23] = worn(r, p, 23, (1, 2), (4, 8))
+    p[24] = mesh.add(p[23], rx(rz(mesh.sub(r.rest[24], r.rest[23]), side), ahead))
+}
+
+fn walk_ringer(r: Rig, t: f32) -> Pose {
+    let p = walk_two(r, 11, t).at
+    let w: f32 = t * 6.283185
+    hang(r, mut p, 0.2 * (w - 0.9).sin(), 0.1 * (2.0 * w).sin())
+    stand(move p)
+}
+
+/// He throws his arms out, and the bell swings right over.
+fn toll(r: Rig, u: f32) -> Pose {
+    let s: f32 = u * maul.TOLL
+    let on: f32 = smooth(0.0, 0.5, s) * (1.0 - smooth(maul.TOLL - 0.45, maul.TOLL, s))
+    let call: f32 = smooth(maul.TOLL_AT - 0.2, maul.TOLL_AT, s) * (1.0 - smooth(maul.TOLL_AT + 0.35, maul.TOLL - 0.2, s))
+    let p = braced(r, 11, mesh.v(0.0, on * 0.03 - call * 0.05, -(on * 0.03)), on * -0.2 + call * 0.12, 0.0)
+    p[3] = mesh.add(p[2], rx(mesh.sub(p[3], p[2]), on * -0.45))
+    for k: u64 in 0..2 {
+        let sign: f32 = if k == 0 { 1.0 } else { -1.0 }
+        let a: u64 = 4 + k * 4
+        reach(r, mut p, a, mesh.mix(p[a + 2], mesh.v(0.86 * sign, 1.62 + 0.22 * call, 0.34), on), mesh.v(0.5 * sign, -1.0, -0.4))
+    }
+    // Drawn back once, then through, and dying away.
+    let swing: f32 = -(1.15 * smooth(0.0, 0.55, s) * (1.0 - smooth(0.55, maul.TOLL_AT, s))) + (if s > 0.55 { 1.25 * ((s - maul.TOLL_AT) * 5.2 + 0.4).sin() * smooth(0.6, maul.TOLL_AT, s) * (1.0 - smooth(maul.TOLL_AT, maul.TOLL, s)) } else { 0.0 })
+    hang(r, mut p, 0.0, swing)
+    stand(move p)
+}
+
+// ── The Matron ─────────────────────────────────────────────────────────────────────────────
+
+/// Sac, haunch, foreparts; then a body that rises out of them: waist, neck, crown; a long bladed
+/// arm to each side; and three pairs of legs.
+pub fn brooder() -> Rig {
+    let rest: Vec<mesh.V3> = [
+        mesh.v(0.0, 0.80, -0.92), mesh.v(0.0, 0.58, -0.30), mesh.v(0.0, 0.56, 0.16), mesh.v(0.0, 0.62, 0.20), mesh.v(0.0, 1.24, 0.20), mesh.v(0.0, 1.46, 0.36),
+    ]
+    let flat: Vec<u32> = [0, 1, 1, 2, 3, 4, 4, 5]
+    for s: u32 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        rest.push(mesh.v(0.19 * k, 1.17, 0.19))
+        rest.push(mesh.v(0.45 * k, 1.02, 0.06))
+        rest.push(mesh.v(0.48 * k, 1.12, 0.46))
+        rest.push(mesh.v(0.36 * k, 0.58, 0.92))
+        let a: u32 = 6 + s * 4
+        for e: u32 in 0..3 {
+            flat.push(a + e)
+            flat.push(a + e + 1)
+        }
+    }
+    for i: u32 in 0..6 {
+        let k: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let row: f32 = (i / 2).to_f32()
+        let z: f32 = 0.16 - row * 0.20
+        let fan: f32 = 0.34 - row * 0.40
+        rest.push(mesh.v(0.15 * k, 0.54, z))
+        rest.push(mesh.v((0.54 + row * 0.02) * k, 1.0 - row * 0.03, z + fan * 0.55))
+        rest.push(mesh.v((0.80 - row * 0.02) * k, 0.02, z + fan * 1.35))
+        for e: u32 in 0..2 {
+            flat.push(14 + i * 3 + e)
+            flat.push(15 + i * 3 + e)
+        }
+    }
+    Rig {
+        rest: move rest, bones: bones_of(flat)
+        ties: bones_of([
+            14, 17, 20, 23, 26, 29, 14, 2, 17, 2, 14, 1, 17, 1, 20, 1, 23, 1, 26, 1, 29, 1, 26, 0, 29, 0, 14, 26, 17, 29, 0, 2
+            3, 2, 3, 14, 3, 17, 3, 1, 4, 14, 4, 17, 4, 1, 6, 10, 6, 4, 10, 4, 6, 3, 10, 3, 6, 5, 10, 5, 5, 3
+        ])
+        stiff: bones_of([14, 16, 17, 19, 20, 22, 23, 25, 26, 28, 29, 31, 6, 8, 7, 9, 10, 12, 11, 13])
+        front: Bone { a: 14, b: 17 }, back: Bone { a: 26, b: 29 }, hind: [0, 18, 19, 20, 21]
+    }
+}
+
+priv fn crept(r: Rig, t: f32, lift: f32, rear: f32, cry: f32) -> Pose {
+    let w: f32 = t * 6.283185
+    let p: Vec<mesh.V3> = r.rest.clone()
+    let sway = mesh.v(0.03 * w.sin(), 0.02 * (2.0 * w).sin() + rear * 0.1, 0.0)
+    // The whole lower body tips back over its hind legs when she rears.
+    let tip: f32 = -rear * 0.42
+    p[1] = mesh.add(r.rest[1], sway)
+    p[2] = mesh.add(p[1], rx(mesh.sub(r.rest[2], r.rest[1]), tip))
+    p[0] = mesh.add(p[1], rx(mesh.sub(r.rest[0], r.rest[1]), tip * 0.3 + 0.05 * (2.0 * w - 1.1).sin() + cry * 0.12))
+    p[0].x += -0.07 * (w - 0.8).sin()
+    p[3] = mesh.add(p[2], rx(mesh.sub(r.rest[3], r.rest[2]), tip))
+    let lean: f32 = 0.06 * (2.0 * w + 0.6).sin() - rear * 0.22 - cry * 0.16
+    p[4] = mesh.add(p[3], rz(rx(mesh.sub(r.rest[4], r.rest[3]), lean), -0.06 * w.sin()))
+    p[5] = mesh.add(p[4], rx(mesh.sub(r.rest[5], r.rest[4]), 0.1 * (2.0 * w - 0.4).sin() - cry * 0.7))
+    for s: u64 in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        let a: u64 = 6 + s * 4
+        let sh = mesh.add(p[3], rz(rx(mesh.sub(r.rest[a], r.rest[3]), lean), -0.06 * w.sin()))
+        // The blades pick at the air by turns; crying out, she spreads them.
+        let pick: f32 = 0.16 * (w + (if s == 0 { 0.0 } else { 3.1 })).sin()
+        p[a] = sh
+        p[a + 1] = mesh.add(sh, rz(rx(mesh.sub(r.rest[a + 1], r.rest[a]), pick * 0.5 + lean), (rear * 0.55 + cry * 0.3) * k))
+        p[a + 2] = mesh.add(p[a + 1], rz(rx(mesh.sub(r.rest[a + 2], r.rest[a + 1]), -pick - rear * 0.75), rear * 0.45 * k))
+        p[a + 3] = mesh.add(p[a + 2], rz(rx(mesh.sub(r.rest[a + 3], r.rest[a + 2]), -(pick * 1.4) - rear * 1.15), (rear * 0.95 + cry * 0.2) * k))
+    }
+    for i: u64 in 0..6 {
+        let a: u64 = 14 + i * 3
+        let k: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let set: f32 = if (i / 2 + i) % 2 == 0 { 0.0 } else { 0.5 }
+        let (ahead, high, _) = step(t + set + (i / 2).to_f32() * 0.04, 0.58, stride_of(10), 0.2)
+        let hip = if i < 4 { mesh.add(p[1], rx(mesh.sub(r.rest[a], r.rest[1]), tip)) } else { mesh.add(r.rest[a], sway) }
+        let l1: f32 = sculpt.len(mesh.sub(r.rest[a + 1], r.rest[a]))
+        let l2: f32 = sculpt.len(mesh.sub(r.rest[a + 2], r.rest[a + 1]))
+        // The front pair comes off the ground.
+        let off = if i < 2 { mesh.v(0.12 * k * rear, (0.62 + cry * 0.12) * rear, 0.22 * rear) } else { mesh.v(0.0, 0.0, 0.0) }
+        let (knee, claw) = solve(hip, mesh.add(mesh.add(r.rest[a + 2], mesh.v(0.0, high * lift, ahead * lift)), off), l1, l2, mesh.v(0.45 * k, 1.0, 0.0))
+        p[a] = hip
+        p[a + 1] = knee
+        p[a + 2] = claw
+    }
+    let side = mesh.sub(p[14], p[17])
+    let hips = mesh.sub(p[26], p[29])
+    Pose { at: move p, side, hip: hips }
+}
+
+/// She rears, screams, and something tears loose behind her.
+fn shed(r: Rig, u: f32) -> Pose {
+    let s: f32 = u * maul.SHED
+    let up: f32 = smooth(0.0, 0.26, s) * (1.0 - smooth(maul.SHED - 0.36, maul.SHED, s))
+    let cry: f32 = smooth(0.2, maul.SHED_AT, s) * (1.0 - smooth(0.6, maul.SHED, s))
+    let p = crept(r, 0.0, 1.0, up, cry)
+    let shake: f32 = cry * (s * 62.0).sin()
+    p.at[5].x += shake * 0.03
+    p.at[0].x += shake * 0.05
+    p
+}
+
+/// Every frame of every boss's deed.
+fn deeds(mut out: Vec<f32>) {
+    for kind: u32 in 9..12 {
+        let r = skeleton(kind)
+        for f: u64 in 0..(ACT + 1) {
+            let u: f32 = f.to_f32() / ACT.to_f32()
+            write_pose(r, match kind {
+                9 => slam(r, u),
+                10 => shed(r, u),
+                _ => toll(r, u),
+            }, mut out)
+        }
+    }
+}
+
+test "a deed starts and ends where the walk begins" {
+    for kind: u32 in 9..12 {
+        let r = skeleton(kind)
+        let from = walk(r, kind, 0.0)
+        for u: f32 in [0.0f32, 1.0] {
+            let p = match kind {
+                9 => slam(r, u),
+                10 => shed(r, u),
+                _ => toll(r, u),
+            }
+            for i in 0..p.at.len() { assert sculpt.len(mesh.sub(p.at[i], from.at[i])) < 0.2 }
+        }
+    }
+}
+
+test "the maul comes down in front of him, and both hands stay on it" {
+    let r = digger()
+    let p = slam(r, (maul.SLAM_AT + 0.05) / maul.SLAM).at
+    assert p[24].y < 0.3 && p[24].z > 1.1
+    let top = slam(r, 0.88 / maul.SLAM).at
+    assert top[24].y > 2.1
+    for q in [6u64, 10] {
+        let d: f32 = 9.0
+        for i: u32 in 0..20 { d = std.f32.min(d, sculpt.len(mesh.sub(p[q], mesh.mix(p[23], p[24], i.to_f32() / 20.0)))) }
+        assert d < 0.12
+    }
+}

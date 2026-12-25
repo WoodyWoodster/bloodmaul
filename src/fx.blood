@@ -106,6 +106,9 @@ pub struct Corpse {
 pub const FALLING: f32 = 0.97
 pub const LYING: f32 = 1.3
 pub const SINKING: f32 = 0.9
+/// Something very large takes its time over both.
+pub fn fall_time(kind: u32) -> f32 { if is_boss(kind) { 1.7 } else { FALLING } }
+pub fn lie_time(kind: u32) -> f32 { if is_boss(kind) { 3.2 } else { LYING } }
 
 pub struct Fx {
     rng: std.rand.Rng
@@ -246,6 +249,28 @@ pub fn Fx.bolt(mut fx: Fx, side: u32, a: (f32, f32, f32), b: (f32, f32, f32), si
     }
 }
 
+/// A boss does not die all at once: it bleeds as it goes down, and the ground feels it land.
+priv fn Fx.throes(mut fx: Fx, c: Corpse, now: f32) {
+    let at: [f32; 6] = [0.18, 0.42, 0.7, 0.98, 1.3, 1.75]
+    for i: u64 in 0..6 {
+        if c.t >= at[i] || now < at[i] { continue }
+        let a: f32 = fx.rng.unit_f32() * 6.2832
+        let r: f32 = 0.15 + fx.rng.unit_f32() * 0.45
+        let x: f32 = c.x + a.cos() * r
+        let z: f32 = c.z + a.sin() * r
+        let y: f32 = std.f32.max(1.5 - c.t * 1.1, 0.15)
+        fx.spray(c.side, x, y, z, a.cos(), a.sin(), 0.62)
+        fx.burst(c.side, x, y, z, 20, 2.8, 0.12, (0.36, 0.006, 0.012), 1.0, true)
+        fx.splat(c.side, x, z, 0.55 + fx.rng.unit_f32() * 0.35, 0.9, 0)
+        fx.cue(12, x, 0.8, c.side)
+        if i == 4 {
+            fx.shake = std.f32.max(fx.shake, 0.8)
+            fx.cue(67, c.x, 0.7, c.side)
+            fx.burst(c.side, c.x, 0.05, c.z, 40, 3.2, 0.12, (0.64, 0.67, 0.78), 1.0, false)
+        }
+    }
+}
+
 pub fn Fx.step(mut fx: Fx, dt: f32) {
     fx.shake = std.f32.max(0.0, fx.shake - dt * 1.6)
     let i: u64 = 0
@@ -283,9 +308,10 @@ pub fn Fx.step(mut fx: Fx, dt: f32) {
     let b: u64 = 0
     while b < fx.corpses.len() {
         let c = fx.corpses[b]
+        if is_boss(c.kind) { fx.throes(c, c.t + dt) }
         c.t += dt
         if c.y > 0.0 { c.y = std.f32.max(c.y - dt * (0.6 + c.t * 9.0), 0.0) }
-        if c.t > FALLING + LYING + SINKING {
+        if c.t > fall_time(c.kind) + lie_time(c.kind) + SINKING {
             let last: u64 = fx.corpses.len() - 1
             fx.corpses[b] = fx.corpses[last]
             fx.corpses.truncate(last)

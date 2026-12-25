@@ -44,9 +44,10 @@ input to the server fails with a `Fault`, which shows out that player and no one
 | `src/defs.blood` | 39 towers (four per element and fifteen duals), elements, creeps and the 30 levels, as pure functions |
 | `src/path.blood` | The maze: distances to the Heart and the way each cell leads |
 | `src/board.blood` | One field: creeps, towers, shots, money |
+| `src/bosses.blood`, `src/boss_rig.blood`, `src/boss_clay.blood`, `src/boss_view.blood`, `src/boss_synth.blood` | The bosses of levels 10, 20 and 25: what each does, how it moves, looks and sounds |
 | `src/brain.blood` | The rival, which also plays the title screen and the balance runs |
 | `src/game.blood` | A match for up to eight, its modes, and the log that can replay it |
-| `src/daily.blood`, `src/judge.blood`, `server/board.js` | The daily maze: its score, and the judge that plays every run again before it reaches the board. Raise `RULES` with any change to how a match plays out |
+| `src/daily.blood`, `src/judge.blood`, `server/board.js` | The daily maze: its score, and the judge that plays every run again before it reaches the board. Raise `rules()` in `src/defs.blood` with any change to how a match plays out |
 | `src/sync.blood`, `src/storm.blood` | Playing one match on many machines, and a soak test over a terrible network |
 | `src/sculpt.blood` | Digital clay: soft shapes that melt together, meshed with exact normals, baked shade and bones |
 | `src/rig.blood` | Skeletons, walks that plant their feet, and deaths worked out by simulation |
@@ -65,7 +66,7 @@ input to the server fails with a `Fault`, which shows out that player and no one
 
 ## Check it
 
-    blood test                             # 44 tests, some over many random cases
+    blood test                             # 58 tests, some over many random cases
     blood run --release maul.tune.main     # twelve full matches by the bot, leaks per level
     blood run --release maul.duel.main     # bot against bot in War mode
     blood run --release maul.storm.main    # sixty network matches with loss, lag and dropouts

@@ -2,7 +2,7 @@
 namespace maul.judge
 
 @export("jd_rules")
-pub fn jd_rules() -> u32 { maul.RULES }
+pub fn jd_rules() -> u32 { maul.rules() }
 
 @export("jd_open")
 pub fn jd_open(day: u32, now: f64) -> bool { maul.is_open(day, now.to_u64()) }

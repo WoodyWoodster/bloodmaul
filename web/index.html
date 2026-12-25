@@ -49,6 +49,10 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
 #toast{position:fixed;left:0;right:0;top:calc(var(--t) + 66px);display:grid;justify-items:center;pointer-events:none;padding:0 20px}
 #toast div{grid-area:1/1;background:var(--snow);color:var(--ink);font-weight:700;padding:10px 17px;border-radius:16px;max-width:430px;text-align:center;text-wrap:balance}
 #fields:not([hidden])~#toast{top:calc(var(--t) + 114px)}
+#boss{position:fixed;left:0;right:0;top:calc(var(--t) + 62px);margin:auto;width:min(280px,72vw);pointer-events:none;text-align:center;text-shadow:0 1px 4px #000,0 0 10px #000}
+#boss b{display:block;font:800 19px/1 "Grenze Gotisch","Alegreya Sans",serif;margin-bottom:5px}#boss span{display:block;height:9px;border-radius:5px;background:var(--ink);padding:2px;overflow:hidden}#boss i{display:block;height:100%;border-radius:3px;background:var(--blood);transform-origin:0 50%;transition:transform .16s linear}
+#herald{position:fixed;left:0;right:0;top:27%;text-align:center;font:800 clamp(46px,14vw,96px)/.95 "Grenze Gotisch","Alegreya Sans",serif;pointer-events:none;text-shadow:0 3px 18px #000,0 0 50px #7d0d1d}
+#fields:not([hidden])~#boss{top:calc(var(--t) + 111px);width:180px}#boss:not([hidden])~#toast{top:calc(var(--t) + 104px)}#fields:not([hidden])~#boss:not([hidden])~#toast{top:calc(var(--t) + 156px)}
 </style>
 <div id="top" hidden>
   <div class="stat" id="lives" title="Lives"><svg viewBox="0 0 24 24" fill="#d42642"><path d="M12 21C5 15.500 2 12 2 8a5.200 5.200 0 0 1 10-2.200A5.200 5.200 0 0 1 22 8c0 4-3 7.500-10 13z"/></svg><span id="livesN"></span></div>
@@ -60,6 +64,8 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
 </div>
 <div id="fields" hidden></div>
 <div id="hold" hidden><i></i><span id="holdS"></span></div>
+<div id="boss" hidden><b id="bossN"></b><span><i id="bossH"></i></span></div>
+<div id="herald" role="status" hidden></div>
 <div id="toast" role="status"></div>
 
 <style>

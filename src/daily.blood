@@ -2,8 +2,6 @@
 /// the judge that plays a run again before it counts.
 namespace maul
 
-/// The version of the rules. Raise it with any change that makes an old log play out differently.
-pub const RULES: u32 = 1
 
 /// Always Normal.
 pub const DAILY_HARD: u32 = 2
@@ -65,8 +63,8 @@ pub fn is_open(day: u32, now: u64) -> bool {
 }
 
 /// Play a run again, move for move, up to the moment it ends. What comes after does not count.
-pub fn judge_run(day: u32, rules: u32, log: [u32], now: u64) -> Score fails { Foul } {
-    if rules != RULES { fail Foul.Stale }
+pub fn judge_run(day: u32, of: u32, log: [u32], now: u64) -> Score fails { Foul } {
+    if of != rules() { fail Foul.Stale }
     if !is_open(day, now) { fail Foul.Closed }
     if log.len() % 3 != 0 { fail Foul.Garbled }
     if log.len() / 3 > MOVES { fail Foul.TooLong }
@@ -131,11 +129,11 @@ test "an honest run is judged exactly as it was played, whatever was done after 
         let g = sample_run(day, 0.5)
         let s = g.score()?
         let noon: u64 = day.to_u64() * 86400 + 43200
-        let v = judge_run(day, RULES, g.log, noon)?
+        let v = judge_run(day, rules(), g.log, noon)?
         assert v.key() == s.key() && v.seconds == s.seconds && v.kills == s.kills
         let more = g.log.clone()
         for x in [g.ended + 5, 3u32, g.boards[0].towers[0].cell] { more.push(x) }
-        assert judge_run(day, RULES, more, noon)?.key() == s.key()
+        assert judge_run(day, rules(), more, noon)?.key() == s.key()
     }
 }
 
@@ -143,28 +141,28 @@ test "a run that was tampered with does not count" {
     let day: u32 = 20805
     let g = sample_run(day, 0.5)
     let noon: u64 = day.to_u64() * 86400 + 43200
-    assert foul(try judge_run(day, RULES + 1, g.log, noon)) == 3
-    assert foul(try judge_run(day, RULES, g.log, noon + 86400)) == 2 && foul(try judge_run(day, RULES, g.log, noon - 86400)) == 2
-    assert foul(try judge_run(day, RULES, g.log, (day.to_u64() + 1) * 86400 + 60)) == 0
-    assert foul(try judge_run(day, RULES, g.log[1..], noon)) == 1
-    assert foul(try judge_run(day, RULES, [], noon)) == 7
+    assert foul(try judge_run(day, rules() + 1, g.log, noon)) == 3
+    assert foul(try judge_run(day, rules(), g.log, noon + 86400)) == 2 && foul(try judge_run(day, rules(), g.log, noon - 86400)) == 2
+    assert foul(try judge_run(day, rules(), g.log, (day.to_u64() + 1) * 86400 + 60)) == 0
+    assert foul(try judge_run(day, rules(), g.log[1..], noon)) == 1
+    assert foul(try judge_run(day, rules(), [], noon)) == 7
     // Another day's moves don't fit this day's maze: sooner or later one can't be paid for.
     let other = sample_run(day + 1, 0.5)
-    assert foul(try judge_run(day, RULES, other.log, noon)) != 0 || other.log == g.log
+    assert foul(try judge_run(day, rules(), other.log, noon)) != 0 || other.log == g.log
     let bad = g.log.clone()
     bad[g.log.len() - 3] = 1
-    assert foul(try judge_run(day, RULES, bad, noon)) == 5
+    assert foul(try judge_run(day, rules(), bad, noon)) == 5
     // A tower that was never paid for.
     bad = g.log.clone()
     bad[4] = 1 | (38 << 8)
-    assert foul(try judge_run(day, RULES, bad, noon)) == 6
+    assert foul(try judge_run(day, rules(), bad, noon)) == 6
     // A bot asked to take the seat.
     bad = g.log.clone()
     bad[4] = 10 | (3 << 8)
-    assert foul(try judge_run(day, RULES, bad, noon)) == 1
+    assert foul(try judge_run(day, rules(), bad, noon)) == 1
     let long: Vec<u32> = []
     for _ in 0..MOVES + 1 { for x in [0u32, 6, 0] { long.push(x) } }
-    assert foul(try judge_run(day, RULES, long, noon)) == 4
+    assert foul(try judge_run(day, rules(), long, noon)) == 4
 }
 
 priv fn up(x: Score, y: Score) -> bool {
