@@ -19,7 +19,7 @@ export async function wake(bytes) {
       }
       const verts = new Uint8Array(nv * 24), index = new Uint32Array(ni); let o = 0; for (const q of vs) { verts.set(q, o); o += q.length; } o = 0; for (const q of is) { index.set(q, o); o += q.length; }
       e.blood_free(pv, V); e.blood_free(pi, I); e.blood_free(pz, 8); this.models = { count: N, first, sizes, verts, index };
-      this.poses = scratch(4 * 72 * 4 * 765, p => f32(p, e.bm_poses(p, 72 * 4 * 765)).slice());
+      this.poses = scratch(4 * 288 * 1400, p => f32(p, e.bm_poses(p, 288 * 1400)).slice());
       for (let l = 0; l < 10; l++) this.surfaces.push(scratch(262144, p => { e.bm_surface(l, p, 262144); return u8(p, 262144).slice(); }));
     },
     // One of Blood's springs as a CSS timing, so the page moves the way the field does.

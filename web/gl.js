@@ -257,7 +257,7 @@ export function makeRenderer(canvas, blood) {
   };
   const LAND = count - 1, SZ = 64;
   const at = off => { for (let i = 0; i < 4; i++) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, SZ, off + i * 16); };
-  const run = (runs, m, g) => { const n = runs[m * 2 + 1]; if (!n || !sizes[m]) return; at(runs[m * 2] * SZ); if (g) gl.uniform1f(g.u.uCheap, m >= 18 && m < 27 ? 1 : 0); gl.drawElementsInstanced(gl.TRIANGLES, sizes[m], gl.UNSIGNED_INT, first[m] * 4, n); };
+  const run = (runs, m, g) => { const n = runs[m * 2 + 1]; if (!n || !sizes[m]) return; at(runs[m * 2] * SZ); if (g) gl.uniform1f(g.u.uCheap, m >= 24 && m < 36 ? 1 : 0); gl.drawElementsInstanced(gl.TRIANGLES, sizes[m], gl.UNSIGNED_INT, first[m] * 4, n); };
   const tex = (u, i, t) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u, i); };
   const common = (g, s) => { gl.useProgram(g.p); if (g.u.uCam) gl.uniformMatrix4fv(g.u.uCam, false, s.mats.subarray(0, 16)); if (g.u.uSun) gl.uniformMatrix4fv(g.u.uSun, false, s.mats.subarray(16, 32));
     if (g.u.uEye) gl.uniform3fv(g.u.uEye, s.mats.subarray(32, 35)); if (g.u.uL) gl.uniform3fv(g.u.uL, s.mats.subarray(35, 38));
@@ -275,7 +275,7 @@ export function makeRenderer(canvas, blood) {
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, shFbo); gl.viewport(0, 0, SH, SH); gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null); common(dark, s);
-      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); for (let m = 0; m < LAND; m++) if (m < 18 || m >= 27 || s.runs[m * 2 + 1] < 700) run(s.runs, m, dark); gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); for (let m = 0; m < LAND; m++) if (m < 24 || m >= 36 || s.runs[m * 2 + 1] < 700) run(s.runs, m, dark); gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.viewport(0, 0, W, H); gl.clearColor(0.045, 0.02, 0.03, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       common(body, s); for (let m = 0; m < LAND; m++) run(s.runs, m, body);
       common(land, s); tex(land.u.uStain, 2, stain); gl.uniform4fv(land.u.uRing, s.ring); gl.uniform3fv(land.u.uCell, s.cell); gl.uniform1f(land.u.uGrid, s.grid); run(s.runs, LAND, land);

@@ -34,7 +34,7 @@ pub fn rz(v: mesh.V3, a: f32) -> mesh.V3 { mesh.v(v.x * a.cos() - v.y * a.sin(),
 @derive(Copy)
 struct Basis { x: mesh.V3, y: mesh.V3, z: mesh.V3 }
 
-priv fn basis(dir: mesh.V3, side: mesh.V3) -> Basis {
+fn basis(dir: mesh.V3, side: mesh.V3) -> Basis {
     let y = mesh.unit(dir)
     let s = mesh.sub(side, mesh.mul(y, mesh.dot(side, y)))
     if mesh.dot(s, s) < 0.0004 { s = mesh.cross(y, mesh.v(0.0, 0.31, 0.95)) }
@@ -115,6 +115,10 @@ pub fn two_legs(k: u32) -> Rig {
             mesh.v(0.27, 0.71, 0.06), mesh.v(0.41, 0.49, 0.04), mesh.v(0.44, 0.27, 0.13), mesh.v(0.44, 0.13, 0.16)
             mesh.v(0.125, 0.37, -0.01), mesh.v(0.155, 0.215, 0.035), mesh.v(0.15, 0.065, -0.015), mesh.v(0.165, 0.025, 0.11)
             mesh.v(0.0, 0.36, 0.12), mesh.v(0.0, 0.25, 0.14), mesh.v(0.0, 0.14, 0.14)]
+    } else if k == 9 {
+        DIGGER
+    } else if k == 11 {
+        RINGER
     } else {
         [mesh.v(0.0, 0.80, -0.03), mesh.v(0.0, 1.02, -0.02), mesh.v(0.0, 1.42, 0.08), mesh.v(0.0, 1.64, 0.22)
             mesh.v(0.42, 1.35, 0.03), mesh.v(0.60, 1.02, -0.01), mesh.v(0.65, 0.70, 0.12), mesh.v(0.655, 0.50, 0.17)
@@ -138,7 +142,7 @@ pub fn two_legs(k: u32) -> Rig {
     }
 }
 
-priv fn bones_of(flat: [u32]) -> Vec<Bone> {
+fn bones_of(flat: [u32]) -> Vec<Bone> {
     let out: Vec<Bone> = []
     for i in 0..flat.len() / 2 { out.push(Bone { a: flat[i * 2], b: flat[i * 2 + 1] }) }
     out
@@ -151,6 +155,8 @@ priv fn gait_of(kind: u32) -> Gait {
     match kind {
         0 => Gait { stride: 0.66, duty: 0.44, lift: 0.075, bob: 0.017, sway: 0.016, lean: 0.24, twist: 0.2, swing: 0.62, flex: 0.95, limp: 0.35, nod: 0.12, crouch: 0.022 },
         3 => Gait { stride: 0.80, duty: 0.56, lift: 0.075, bob: 0.022, sway: 0.04, lean: 0.16, twist: 0.24, swing: 0.42, flex: 0.3, limp: 0.0, nod: 0.05, crouch: 0.02 },
+        9 => Gait { stride: 0.92, duty: 0.62, lift: 0.11, bob: 0.035, sway: 0.085, lean: 0.1, twist: 0.16, swing: 0.3, flex: 0.45, limp: 0.25, nod: 0.05, crouch: 0.035 },
+        11 => Gait { stride: 1.26, duty: 0.61, lift: 0.13, bob: 0.03, sway: 0.05, lean: 0.06, twist: 0.12, swing: 0.2, flex: 0.35, limp: 0.0, nod: 0.06, crouch: 0.03 },
         _ => Gait { stride: 1.30, duty: 0.60, lift: 0.16, bob: 0.04, sway: 0.07, lean: 0.12, twist: 0.2, swing: 0.36, flex: 0.35, limp: 0.0, nod: 0.05, crouch: 0.045 },
     }
 }
@@ -166,11 +172,14 @@ pub fn stride_of(kind: u32) -> f32 {
         5 => 0.55,
         6 => 0.34,
         7 => 0.60,
+        9 => 0.92,
+        10 => 0.84,
+        11 => 1.26,
         _ => 1.30,
     }
 }
 
-priv fn walk_two(r: Rig, kind: u32, t: f32) -> Pose {
+fn walk_two(r: Rig, kind: u32, t: f32) -> Pose {
     let g = gait_of(kind)
     let w: f32 = t * 6.283185
     let p: Vec<mesh.V3> = r.rest.clone()
@@ -458,6 +467,9 @@ pub fn skeleton(kind: u32) -> Rig {
         5 => lumps(1.0),
         6 => lumps(0.62),
         7 => worm(),
+        9 => digger(),
+        10 => brooder(),
+        11 => ringer(),
         _ => two_legs(8),
     }
 }
@@ -470,6 +482,9 @@ pub fn walk(r: Rig, kind: u32, t: f32) -> Pose {
         5 => slop(r, t, 1.0),
         6 => slop(r, t, 0.62),
         7 => crawl(r, t),
+        9 => walk_digger(r, t),
+        10 => crept(r, t, 1.0, 0.0, 0.0),
+        11 => walk_ringer(r, t),
         _ => walk_two(r, kind, t),
     }
 }
@@ -481,7 +496,7 @@ pub fn walk(r: Rig, kind: u32, t: f32) -> Pose {
 priv fn fall(r: Rig, kind: u32, turn: u32, mut out: Vec<f32>) {
     let start = walk(r, kind, if turn == 0 { 0.1 } else { 0.55 })
     let now: Vec<mesh.V3> = start.at.clone()
-    let big: f32 = if kind == 8 { 2.0 } else { 1.0 }
+    let big: f32 = if kind >= 8 { 2.0 } else { 1.0 }
     let top: f32 = 0.01
     for q in now { top = std.f32.max(top, q.y) }
     let rng = std.rand.seeded(kind.to_u64() * 7 + turn.to_u64() + 3)
@@ -496,11 +511,14 @@ priv fn fall(r: Rig, kind: u32, turn: u32, mut out: Vec<f32>) {
         } else {
             mesh.v(1.15 * h + 0.2 - q.z * 1.5, 0.95 + 0.2 * h, 0.35 - 0.6 * h + q.x * 2.0)
         }
-        let v = mesh.mul(mesh.add(push, mesh.mul(j, 0.7)), if kind == 8 { 0.72 } else { 1.0 })
+        let v = mesh.mul(mesh.add(push, mesh.mul(j, 0.7)), if kind == 11 { 1.75 } else if kind >= 8 { 0.72 } else { 1.0 })
         old.push(mesh.sub(q, mesh.mul(v, dt * big.sqrt())))
     }
     let floor: f32 = match kind {
         8 => 0.12,
+        9 => 0.12,
+        10 => 0.06,
+        11 => 0.09,
         3 => 0.075,
         4 => 0.035,
         5 => 0.05,
@@ -557,18 +575,18 @@ priv fn tie(rest: Vec<mesh.V3>, mut now: Vec<mesh.V3>, b: Bone, only_apart: bool
 /// Every frame of every creature, ready for the graphics card.
 pub fn record() -> Vec<f32> {
     let out: Vec<f32> = []
-    for kind: u32 in 0..9 {
+    for kind: u32 in 0..KINDS.to_u32() {
         let r = skeleton(kind)
         for f: u64 in 0..(WALK + 1) { write_pose(r, walk(r, kind, (f % WALK).to_f32() / WALK.to_f32()), mut out) }
         fall(r, kind, 0, mut out)
         fall(r, kind, 1, mut out)
     }
+    deeds(mut out)
     out
 }
 
 test "planted feet never slide" {
-    for kind: u32 in 0..9 {
-        if kind != 0 && kind != 3 && kind != 8 { continue }
+    for kind: u32 in [0u32, 3, 8, 9, 11] {
         let r = skeleton(kind)
         let g = gait_of(kind)
         assert g.stride == stride_of(kind)

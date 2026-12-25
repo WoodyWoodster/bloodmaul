@@ -3,26 +3,30 @@ namespace atlas
 
 // Creatures come in three grades: a few up close, a crowd, and a horde.
 pub const NEAR: u64 = 0
-pub const CROWD: u64 = 9
-pub const HORDE: u64 = 18
-pub const PLINTH: u64 = 27
-pub const TRUNK: u64 = 30
-pub const HEAD: u64 = 54
+pub const CROWD: u64 = 12
+pub const HORDE: u64 = 24
+pub const PLINTH: u64 = 36
+pub const TRUNK: u64 = 39
+pub const HEAD: u64 = 63
 /// The same slabs, trunks and heads again, coarser, for when the whole field is in view.
 pub const FAR: u64 = 51
-pub const SPIKE: u64 = 129
-pub const SKULL: u64 = 130
-pub const HEART: u64 = 131
-pub const PROP: u64 = 132
+pub const SPIKE: u64 = 138
+pub const SKULL: u64 = 139
+pub const HEART: u64 = 140
+pub const PROP: u64 = 141
 /// A bolt standing where it struck.
-pub const STAKE: u64 = 144
-pub const LAND: u64 = 145
-pub const COUNT: u64 = 146
+pub const STAKE: u64 = 153
+/// What the Matron carries on her back.
+pub const CLUTCH: u64 = 154
+/// The Sexton's maul, which moves on his bones.
+pub const MAUL: u64 = 155
+pub const LAND: u64 = 156
+pub const COUNT: u64 = 157
 
 pub fn build(id: u64, mut out: sculpt.Skin) {
     if id < PLINTH {
-        let k: u32 = (id % 9).to_u32()
-        let grade: f32 = [1.25f32, 2.3, 4.0][id / 9]
+        let k: u32 = (id % CROWD).to_u32()
+        let grade: f32 = [1.25f32, 2.3, 4.0][id / CROWD]
         let h: f32 = creatures.grain(k) * grade
         creatures.sculpt_of(k).plain(if id < CROWD { 0.0 } else if id < HORDE { h * 0.3 } else { h * 0.42 }).bake(h, mut out)
         return
@@ -70,6 +74,14 @@ pub fn build(id: u64, mut out: sculpt.Skin) {
             c.web(mesh.v(0.0, 0.45, 0.0), mesh.v(0.0, 0.6, 0.0), mesh.v(a.cos() * 0.085, 0.62, a.sin() * 0.085), 0.008)
         }
         c.bake(0.03, mut out)
+    } else if id == CLUTCH {
+        let c = sculpt.Clay.new()
+        creatures.clutch(mut c)
+        c.bake(0.024, mut out)
+    } else if id == MAUL {
+        let c = sculpt.Clay.new()
+        creatures.great_maul(mut c)
+        c.bake(0.032, mut out)
     } else if id < LAND {
         let k: u32 = (id - PROP).to_u32()
         props.clay(k).bake(props.grain(k), mut out)

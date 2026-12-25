@@ -37,6 +37,14 @@ pub const CLOT: u32 = 5
 pub const CLOTLING: u32 = 6
 pub const LEECH: u32 = 7
 pub const COLOSSUS: u32 = 8
+pub const SEXTON: u32 = 9
+pub const MATRON: u32 = 10
+pub const KNELL: u32 = 11
+pub const CREEP_KINDS: u32 = 12
+
+/// Goes up whenever the same moves would play out differently, so an old recording is never
+/// replayed under new rules.
+pub fn rules() -> u32 { 2 }
 
 @derive(Copy)
 pub struct Def {
@@ -256,23 +264,27 @@ pub fn creep_def(kind: u32) -> CreepDef {
         5 => CreepDef { hp: 0.42, speed: 1.0, count: 15.0, lives: 1, radius: 0.28, gap: 0.62 },
         6 => CreepDef { hp: 0.4, speed: 1.35, count: 1.0, lives: 1, radius: 0.19, gap: 0.3 },
         7 => CreepDef { hp: 0.78, speed: 1.05, count: 18.0, lives: 1, radius: 0.27, gap: 0.5 },
-        _ => CreepDef { hp: 12.5, speed: 0.72, count: 1.0, lives: 5, radius: 0.6, gap: 1.0 },
+        8 => CreepDef { hp: 12.5, speed: 0.72, count: 1.0, lives: 5, radius: 0.6, gap: 1.0 },
+        9 => CreepDef { hp: 12.5, speed: 0.66, count: 1.0, lives: 5, radius: 0.6, gap: 1.0 },
+        10 => CreepDef { hp: 9.5, speed: 0.68, count: 1.0, lives: 5, radius: 0.6, gap: 1.0 },
+        _ => CreepDef { hp: 9.0, speed: 0.7, count: 1.0, lives: 5, radius: 0.55, gap: 1.0 },
     }
 }
 
-pub const CREEP_NAMES: [str; 9] = [
+pub const CREEP_NAMES: [str; 12] = [
     "Thralls", "Hounds", "Ticks", "Brutes", "Bats", "Clots", "Clotlings", "Leeches", "Colossus",
+    "Sexton", "Matron", "Knell",
 ]
 
 @derive(Copy)
 pub struct Wave { kind: u32, elem: u32, count: u32, hp: f32, bounty: f32 }
 
 /// Thirty levels: air at 5, 14, 23 and 27, the wall at 17, and a
-/// boss at 30 who ends the run if he gets through. Guardians hold 10 and 20.
+/// boss at 30 who ends the run if he gets through. Others hold 10, 20 and 25.
 const ORDER: [u32; 30] = [
-    0, 1, 2, 0, 4, 1, 5, 3, 0, 8,
-    1, 7, 2, 4, 3, 0, 3, 5, 1, 8,
-    2, 7, 4, 3, 5, 1, 4, 2, 3, 8,
+    0, 1, 2, 0, 4, 1, 5, 3, 0, 9,
+    1, 7, 2, 4, 3, 0, 3, 5, 1, 10,
+    2, 7, 4, 3, 11, 1, 4, 2, 3, 8,
 ]
 
 pub const LAST_WAVE: u32 = 30
@@ -288,7 +300,7 @@ pub fn wave(seed: u64, n: u32) -> Wave {
     let c = creep_def(k)
     let x: f32 = (n - 1).to_f32()
     let grow: f32 = std.f32.pow(1.172, x) * (1.0 + x * 0.21)
-    let boss: bool = k == COLOSSUS
+    let boss: bool = is_boss(k)
     let pay: f32 = (if boss { 60.0 } else { 32.0 }) + x * 9.0
     let hard: f32 = if n == 17 { 1.25 } else if n == LAST_WAVE { 0.58 } else { 1.0 }
     Wave {
@@ -363,6 +375,7 @@ test "air comes at 5, 14, 23 and 27" {
         assert (wave(1, n).kind == BAT) == air
     }
     assert wave(1, 30).kind == COLOSSUS && wave(1, 30).count == 1
+    for n: u32 in 1..31 { assert is_boss(wave(1, n).kind) == (n == 10 || n == 20 || n == 25 || n == 30) }
 }
 
 test "waves only get harder over a full cycle" {

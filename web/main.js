@@ -18,7 +18,7 @@ const boot = async saved => {
   await blood.cast(p => { $('bar2').firstChild.style.transform = `scaleX(${p})`; });
   const gfx = makeRenderer(canvas, blood); if (!gfx) { text($('waitS'), 'This browser has WebGL 2 turned off, and the game needs it.'); return; }
   const sound = makeSound(blood, async () => { const { TRACK } = await import('./track.js'); return Uint8Array.from(atob(TRACK), c => c.charCodeAt(0)).buffer; }); sound.on = store.get('sound') ?? true; sound.music = store.get('music') ?? true;
-  const pics = {}, pic = (k, l = 1) => pics[k + '.' + l] ??= (() => { const p = blood.portrait(k, l); return gfx.portrait(p.inst, p.runs, k >= 100 ? [1, 0.8, 0.5, 1.2, 1.05, 0.8, 0.55, 0.95, 2.4][k - 100] : [1, 1.2, 1.62, 1.72][cat.towers[k].role] + (k > 23 ? 0.3 : 0), 168); })();
+  const pics = {}, pic = (k, l = 1) => pics[k + '.' + l] ??= (() => { const p = blood.portrait(k, l); return gfx.portrait(p.inst, p.runs, k >= 100 ? [1, 0.8, 0.5, 1.2, 1.05, 0.8, 0.55, 0.95, 2.4, 2.1, 2.15, 2.95][k - 100] : [1, 1.2, 1.62, 1.72][cat.towers[k].role] + (k > 23 ? 0.3 : 0), 168); })();
 
   let h = 0n, mode = DEMO, seed = 1, hard = store.get('hard') ?? 2, hud = new Float32Array(64), speed = 1, sheet = null, tab = 'build', me = 0, looking = 0;
   let stainAt = -9, ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0], party = null, table = new Float32Array(80);
@@ -38,7 +38,7 @@ const boot = async saved => {
     box.append(el); move(el, { transform: 'translateY(0) scale(1)', opacity: 1 }, 'snap', { from: { transform: 'translateY(-22px) scale(.9)', opacity: 0 } });
     clearTimeout(toast.t); toast.t = setTimeout(() => move(el, { transform: 'translateY(-14px) scale(.96)', opacity: 0 }, 'quick', { done: () => el.remove() }), 2000 + s.length * 14);
   };
-  const save = () => { if (mode !== MAUL || hud[1] === 2 || hud[3] < 1) return; store.set('run', { v: 3, seed, hard, tick: hud[2], level: hud[3], lives: hud[4], log: blood.log(h) }); };
+  const save = () => { if (mode !== MAUL || hud[1] === 2 || hud[3] < 1) return; store.set('run', { v: 3, rules: e.bm_rules(), seed, hard, tick: hud[2], level: hud[3], lives: hud[4], log: blood.log(h) }); };
 
   // ── Layout and sharpness ──
   // When frames run long, trade detail before sharpness, and take the trade back if it bought
@@ -60,7 +60,7 @@ const boot = async saved => {
   const titleScreen = enter => {
     const box = $('hard'); if (!box.firstChild) { const bar = make('i'); box.append(bar, ...HARD.map(([n, l], i) => make('button', { onclick() { hard = i; store.set('hard', i); titleScreen(); sound.start(); sound.play(40); } }, make('b', { textContent: l }), n))); }
     [...box.children].slice(1).forEach((b, i) => { b.classList.toggle('on', i === hard); b.setAttribute('aria-pressed', i === hard); }); slide(box.firstChild, box.children[hard + 1]);
-    let run = store.get('run'); if (run && run.v !== 3) { store.set('run', null); run = null; } const b = $('resume'), first = document.querySelector('[data-mode="0"]'); show(b, !!run); first.classList.toggle('main', !run);
+    let run = store.get('run'); if (run && (run.v !== 3 || run.rules !== e.bm_rules())) { store.set('run', null); run = null; } const b = $('resume'), first = document.querySelector('[data-mode="0"]'); show(b, !!run); first.classList.toggle('main', !run);
     if (run) b.replaceChildren(make('b', { textContent: 'Continue at level ' + run.level }), make('small', { textContent: `${HARD[run.hard][0]}, ${run.lives} ${run.lives === 1 ? 'life' : 'lives'} left` }));
     if (enter) { cascade($('modes').children, 40, 40); move(document.querySelector('#title header'), { transform: 'translateY(0) scale(1)', opacity: 1 }, 'glide', { from: { transform: 'translateY(-24px) scale(1.06)', opacity: 0 } }); }
   };
@@ -165,8 +165,8 @@ const boot = async saved => {
     if (!row.firstChild) row.append(...cat.sends.map((s, i) => make('button', { class: 'tile key', onclick() { const r = command(7, i | (party && looking !== me ? looking + 1 << 4 : 0)); r ? nope(2) : (sound.play(40), toast(`Sent to ${nameOf(party && looking !== me ? looking : mode === WAR ? 1 : table[9] - 1)}, +${s.income} income`)); } }, make('img', { src: pic(100 + s.kind), alt: '', draggable: false }), make('b', { textContent: `${s.count} ${cat.creeps[s.kind]}` }), make('span', { textContent: s.cost }))));
     cat.sends.forEach((s, i) => row.children[i].classList.toggle('poor', hud[5] < s.cost)); };
   const drawSel = () => {
-    const k = hud[33], t = cat.towers[k], lv = hud[34], up = hud[38], key = [picked, k, lv, hud[5] >= up, hud[39], hud[40], hud[41], hud[42].toFixed(1), hud[43]].join(); if (key === selKey) return; selKey = key;
-    const el = $('sel'), wall = t.role === 0, locked = up && hud[43] <= lv, stat = wall ? t.text.replace('Wall. ', '') : `Level ${lv}, ${Math.round(hud[35])} damage, reach ${hud[37].toFixed(1)}`, close = make('button', { class: 'x key', onclick() { picked = OUT; refresh(); } }); close.innerHTML = X; close.setAttribute('aria-label', 'Close');
+    const k = hud[33], t = cat.towers[k], lv = hud[34], up = hud[38], key = [picked, k, lv, hud[5] >= up, hud[39], hud[40], hud[41], hud[42].toFixed(1), hud[43], hud[45] > 0].join(); if (key === selKey) return; selKey = key;
+    const el = $('sel'), wall = t.role === 0, locked = up && hud[43] <= lv, stat = wall ? t.text.replace('Wall. ', '') : `Level ${lv}, ${Math.round(hud[35])} damage, reach ${hud[37].toFixed(1)}${hud[45] > 0 ? ', stunned' : ''}`, close = make('button', { class: 'x key', onclick() { picked = OUT; refresh(); } }); close.innerHTML = X; close.setAttribute('aria-label', 'Close');
     el.replaceChildren(make('img', { src: pic(k, lv), alt: '' }), make('div', {}, make('h2', { textContent: t.name }), make('p', { textContent: stat }), wall ? '' : make('p', { textContent: t.text ?? cap1(traits(t)) + '.' })), close,
       make('div', { class: 'acts' }, wall ? '' : make('button', { class: 'act main key', disabled: !up || locked, onclick() { const r = command(2, 0, picked); if (r) nope(r); }, textContent: !up ? 'Fully raised' : locked ? (t.b < 6 ? 'Raise both elements' : `Needs more ${cat.elems[t.a].name}`) : `Upgrade for ${Math.round(up)}` }), wall ? '' : make('button', { class: 'act key', onclick() { command(4, (hud[40] + 1) % 3, picked); }, textContent: ['First', 'Toughest', 'Closest'][hud[40]] }), make('button', { class: 'act key', onclick() { if (command(3, 0, picked) === 0) { picked = OUT; } }, textContent: `Sell for ${Math.round(hud[39])}` })));
   };
@@ -185,11 +185,19 @@ const boot = async saved => {
   $('call').onclick = () => { sound.start(); if (mode === BATH) { command(9, 10, 0); return; } if (command(5)) toast('Still spawning'); };
 
   const label = (el, a, b) => { const k = a + '|' + b; if (el._k === k) return; const first = !el._k; el._k = k; el.replaceChildren(make('b', { textContent: a }), b && make('small', { textContent: b })); };
+  // A boss is announced once, by name, and its health stays in view until it is gone.
+  const bossName = (k, last) => k === 8 && last ? 'Red Duke' : cat.creeps[k]; let guest = '', fell = -9;
+  const drawBoss = () => {
+    const k = hud[48], el = $('boss'), key = k ? k + ':' + hud[3] : ''; show(el, !!k); if (!k) { if (guest) fell = time; guest = ''; return; }
+    if (key !== guest) { guest = key; const n = 'The ' + bossName(k, !!hud[50]); text($('bossN'), n); move(el, { transform: 'translateY(0)', opacity: 1 }, 'settle', { from: { transform: 'translateY(-24px)', opacity: 0 } });
+      const b = $('herald'); text(b, n); show(b, true); move(b, { transform: 'scale(1)', opacity: 1 }, 'glide', { from: { transform: calm.matches ? 'none' : 'scale(1.35)', opacity: 0 } }); clearTimeout(drawBoss.t); drawBoss.t = setTimeout(() => move(b, { transform: 'scale(1)', opacity: 0 }, 'glide', { done: () => show(b, false) }), 2300); }
+    $('bossH').style.transform = `scaleX(${hud[49]})`;
+  };
   const refresh = () => {
-    hud = blood.hud(h, me, picked).slice(); if (mode === DEMO) return;
+    hud = blood.hud(h, me, picked).slice(); if (mode === DEMO) { show($('boss'), false); return; } drawBoss();
     roll($('livesN'), mode === BATH ? '∞' : String(Math.max(0, hud[4]))); if (hud[4] < lastLives) { hurt = 1; const l = $('lives'); l.animate(calm.matches ? [{ background: '#b3122a' }, {}] : [{ background: '#b3122a', transform: 'scale(1.16)' }, { transform: 'scale(.97)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 480, easing: 'ease-out' }); navigator.vibrate?.(30); } lastLives = hud[4];
     roll($('gold'), mode === BATH ? '∞' : Math.floor(hud[5]).toLocaleString('en-US'));
-    const lv = hud[3], next = blood.wave(seed, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = `${next.count} ${next.count === 1 ? (lv + 1 === 30 ? 'Red Duke' : 'Colossus') : cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
+    const lv = hud[3], next = blood.wave(seed, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = `${next.kind > 7 ? 'The ' + bossName(next.kind, lv + 1 === 30) : next.count + ' ' + cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
     if (!party) table = blood.table(h);
     if (mode === BATH) { text($('lvlN'), `${hud[8].toLocaleString()} creeps`); text($('lvlS'), `${hud[9].toLocaleString()} killed`); call.disabled = false; label(call, '1,000 more', ''); }
     else {
@@ -207,7 +215,8 @@ const boot = async saved => {
     if (hud[20] > doneSeen) { doneSeen = hud[20]; if (hud[19] && mode !== BATH) toast(`Level ${hud[20]} clear, +${Math.round(hud[19])} gold`); save(); }
     if (hud[1] && !overSeen) { overSeen = 1; sound.end(); setTimeout(finish, 1500); }
     if (sheet === 'pick' && hud[10] < 1) closeSheet();
-    if (hud[10] > 0 && !sheet && !hud[1] && !hud[46] && mode !== BATH && !(party && performance.now() - (choose.t ?? 0) < 4000)) choose(); 
+    // Let a boss finish falling before anything covers it.
+    if (hud[10] > 0 && !sheet && time - fell > 2.8 && !hud[1] && !hud[46] && mode !== BATH && !(party && performance.now() - (choose.t ?? 0) < 4000)) choose(); 
   };
   const drawFields = () => { const box = $('fields'), n = table[0]; while (box.children.length < n) { const i = box.children.length; box.append(make('button', { class: 'key', onclick() { arm(NONE); lookAt(i); sound.play(40); } }, make('i'), make('span'), make('b'))); }
     for (let i = 0; i < n; i++) { const o = 16 + i * 8, b = box.children[i]; b.classList.toggle('on', i === looking); b.classList.toggle('out', !!table[o + 2]); b.children[0].style.background = mode === VERSUS ? ['#d4213d', '#4f9be8', '#e8b65a', '#5fb87a'][table[o + 5]] : 'none'; b.children[0].hidden = mode !== VERSUS; text(b.children[1], nameOf(i)); text(b.children[2], mode === TOGETHER ? (table[o + 3] ? String(table[o + 3]) : '') : table[o + 2] ? 'out' : String(Math.max(0, table[o]))); } };
@@ -264,8 +273,8 @@ const boot = async saved => {
     spot[2] = 0; if (ghost !== NONE && cell >= 0) { spot[0] = cell % 11; spot[1] = Math.floor(cell / 11); spot[2] = why ? 2 : 1; } else if (picked !== OUT) { spot[0] = picked % 11; spot[1] = Math.floor(picked / 11); spot[2] = 1; }
     hurt = Math.max(0, hurt - dt * 1.6); gfx.draw({ ...f, time, side: f.side, ring, cell: spot, grid: ghost !== NONE ? 1 : 0.16, hurt }); sound.tick(hud[47]); sound.muffle(!!sheet && mode !== DEMO);
   };
-  const hot = window.claude?.hot; hot?.snapshot(() => { save(); return mode === MAUL && hud[3] > 0 ? { v: 3, seed, hard, tick: hud[2], log: blood.log(h) } : {}; });
-  if (saved?.log && saved.v === 3) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);
+  const hot = window.claude?.hot; hot?.snapshot(() => { save(); return mode === MAUL && hud[3] > 0 ? { v: 3, rules: e.bm_rules(), seed, hard, tick: hud[2], log: blood.log(h) } : {}; });
+  if (saved?.log && saved.v === 3 && saved.rules === e.bm_rules()) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);
   move($('wait'), { opacity: 0 }, 'glide', { from: { opacity: 1 }, done: () => { show($('wait'), false); $('wait').style.opacity = 1; } }); requestAnimationFrame(t => { last = t; frame(t); }); if (window.claude?.use || store.get('match')) online.warm();
   window.bloodmaul = { online, get table() { return table; }, get party() { return party; }, gfx, sound, step, open, blood, command, get h() { return h; }, get hud() { return hud; }, arm, refresh, stop() { window.requestAnimationFrame = () => 0; }, pick: c => { picked = c; refresh(); }, choose, closeSheet, set side(v) { lookAt(v); }, pause };
 };

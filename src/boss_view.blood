@@ -1,0 +1,60 @@
+/// What only a boss brings to the picture: the warning on the ground, and what the Matron carries.
+namespace view
+
+/// Light and marks round a boss, and most of all where it is about to strike.
+fn Scene.menace(mut v: Scene, c: maul.Creep, ox: f32, k: f32, near: bool, time: f32, tint: (f32, f32, f32)) {
+    let glow: f32 = 0.75 + 0.2 * (time * 5.0).sin()
+    if near { v.light.add(c.x, c.z + 0.2, 1.9, tint, 0.5 * glow) }
+    match c.kind {
+        9 => {
+            if c.busy <= 0.0 || c.busy > maul.SLAM_AT { return }
+            // Everything in this ring is about to go quiet. It closes as the maul goes up.
+            let u: f32 = c.busy / maul.SLAM_AT
+            let hot: f32 = 0.35 + 0.65 * u * u
+            v.hoop(ox + c.x, c.z, maul.REACH, 0.03 + 0.05 * u, (1.5 * hot, 0.34 * hot, 0.06 * hot), 40)
+            v.hoop(ox + c.x, c.z, maul.REACH * (1.0 - u), 0.03, (1.3 * hot, 0.3 * hot, 0.05 * hot), 24)
+            if near {
+                v.light.add(c.x, c.z, maul.REACH * 1.35, (1.6, 0.36, 0.06), 1.5 * u * u)
+                v.light.add(c.x + c.yaw.sin() * 1.2, c.z + c.yaw.cos() * 1.2, 1.0, (1.6, 0.36, 0.06), 1.2 * u)
+            }
+        }
+        10 => v.brood(ox + c.x, c.z, c.yaw, k, c.deed, tint)
+        11 => {
+            if c.busy <= 0.0 { return }
+            let u: f32 = std.f32.min(c.busy / maul.TOLL_AT, 1.0)
+            let gone: f32 = std.f32.max(1.0 - std.f32.max(c.busy - maul.TOLL_AT, 0.0) / 0.7, 0.0)
+            v.hoop(ox + c.x, c.z, maul.CALL * u, 0.035, (0.18 * gone, 0.68 * gone, 0.32 * gone), 36)
+            if near { v.light.add(c.x, c.z, 2.6, (0.25, 0.95, 0.42), 1.2 * u * gone) }
+        }
+        _ => {}
+    }
+}
+
+/// A ring of light lying on the snow.
+priv fn Scene.hoop(mut v: Scene, x: f32, z: f32, r: f32, wide: f32, rgb: (f32, f32, f32), n: u32) {
+    if r < 0.05 { return }
+    let step: f32 = 6.28318 / n.to_f32()
+    for i: u32 in 0..n {
+        let a: f32 = i.to_f32() * step
+        v.mark((x + a.cos() * r, 0.07, z + a.sin() * r), (x + (a + step).cos() * r, 0.07, z + (a + step).sin() * r), wide, 0.0, rgb, 1.0)
+    }
+}
+
+/// The clutches the Matron has not lost yet, riding on her sac.
+fn Scene.brood(mut v: Scene, x: f32, z: f32, yaw: f32, k: f32, lost: u32, tint: (f32, f32, f32)) {
+    for i: u64 in lost.to_u64()..3 {
+        let p = [mesh.v(0.0, 1.10, -0.98), mesh.v(-0.27, 0.96, -0.66), mesh.v(0.27, 0.97, -0.70)][i]
+        let q = rig.ry(p, yaw)
+        v.put(atlas.CLUTCH, Put { x: x + q.x * k, y: p.y * k, z: z + q.z * k, yaw: yaw + i.to_f32() * 1.3, scale: k * 1.15, r: tint.0, g: tint.1, b: tint.2 })
+    }
+}
+
+/// Sparks going round a tower that has been knocked senseless.
+fn Scene.stars(mut v: Scene, x: f32, y: f32, z: f32, left: f32, time: f32) {
+    let k: f32 = std.f32.min(left * 2.0, 1.0)
+    for i: u32 in 0..4 {
+        let a: f32 = time * 5.0 + i.to_f32() * 1.5708
+        let p = (x + a.cos() * 0.3, y + 0.03 * (time * 7.0 + i.to_f32()).sin(), z + a.sin() * 0.3)
+        v.mark(p, (x + (a - 0.55).cos() * 0.3, y, z + (a - 0.55).sin() * 0.3), 0.045 * k, 0.0, (1.5 * k, 0.75 * k, 0.2 * k), 1.0)
+    }
+}

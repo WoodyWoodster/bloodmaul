@@ -277,10 +277,21 @@ pub fn bm_hud(h: u64, me: u32, picked: u32, mut out: [f32]) {
     // How hard the score should press.
     let near: f32 = 40.0
     let boss: bool = false
+    let first: f32 = 999.0
     for c in a.game.boards[me.to_u64()].creeps {
         if c.alive {
             near = std.f32.min(near, c.rem)
-            if c.kind == maul.COLOSSUS { boss = true }
+            if maul.is_boss(c.kind) {
+                boss = true
+                // The one furthest on: which it is, what is left of it, and whether it is the last.
+                if out[48] == 0.0 || c.rem < first {
+                    first = c.rem
+                    out[48] = c.kind.to_f32()
+                    out[49] = std.f32.clamp(c.hp / c.full, 0.0, 1.0)
+                    out[50] = if c.prize { 1.0 } else { 0.0 }
+                    out[51] = c.elem.to_f32()
+                }
+            }
         }
     }
     let heat: f32 = std.f32.min(a.game.boards[me.to_u64()].live.to_f32() / 34.0, 0.62) + (if near < 9.0 { 0.25 } else { 0.0 })
@@ -306,6 +317,7 @@ pub fn bm_hud(h: u64, me: u32, picked: u32, mut out: [f32]) {
         out[40] = t.mode.to_f32()
         out[41] = t.kills.to_f32()
         out[42] = t.power
+        out[45] = t.daze
         out[43] = a.game.boards[me.to_u64()].cap(t.kind).to_f32()
         out[44] = if t.level < 3 { maul.def(t.kind, t.level + 1).dmg } else { 0.0 }
     }
@@ -332,7 +344,7 @@ pub fn bm_catalog(mut out: [u8]) -> u32 {
         s.push_str("{\"name\":\"${maul.ELEM_NAMES[e]}\",\"text\":\"${maul.ELEM_TEXT[e]}\"}")
     }
     s.push_str("],\"creeps\":[")
-    for c: u64 in 0..9 {
+    for c: u64 in 0..maul.CREEP_KINDS.to_u64() {
         if c > 0 { s.push_str(",") }
         s.push_str("\"${maul.CREEP_NAMES[c]}\"")
     }
@@ -347,6 +359,10 @@ pub fn bm_catalog(mut out: [u8]) -> u32 {
     for i in 0..n { out[i] = s.view_of()[i] }
     n.to_u32()
 }
+
+/// Which rules these are. A recording made under others is of no use.
+@export("bm_rules")
+pub fn bm_rules() -> u32 { maul.rules() }
 
 /// What level `n` brings: creep, element, count, health each.
 @export("bm_wave")
@@ -467,6 +483,7 @@ pub fn main(flag: u32) -> u32 {
         bm_wave(1, 1, mut f)
         let _ = bm_log(h, mut u)
         let _ = bm_models()
+        let _ = bm_rules()
         let q: [u32; 4] = [0; 4]
         let z: [u32; 4] = [0; 4]
         bm_cast(0, mut q, mut z, mut u)
