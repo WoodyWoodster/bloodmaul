@@ -31,16 +31,28 @@ export function makeSound(blood, loadTrack) {
     // Some phones only open up once something has been played from inside a touch.
     const tick0 = ac.createBufferSource(); tick0.buffer = ac.createBuffer(1, 1, sr); tick0.connect(ac.destination); tick0.start();
     loadTrack().then(b => ac.decodeAudioData(b)).then(b => { track = b; zero = ac.currentTime + 0.1; }).catch(err => console.warn('No soundtrack:', err));
-    const ids = [20, 15, 12, 50, 1, 3, 4, 5, 6, 7, 8, 40, 11, 30, 23, 21, 22, 51, 52, 53, 54, 55, 56, 57, 14, 41, 42, 70, 71, 72, 73, 74, 75, 17, 2, 16, 26, 59, 31, 58, 13]; const warm = () => { const id = ids.shift(); if (id === undefined) return; get(id); setTimeout(warm, 60); }; setTimeout(warm, 500);
+    const ids = [20, 15, 12, 50, 40, 11, 30, 23, 21, 22, 51, 52, 53, 54, 55, 56, 57, 14, 41, 42, 17, 16, 26, 59, 31, 58, 13]; const warm = () => { const id = ids.shift(); if (id === undefined) return; get(id); setTimeout(warm, 60); }; setTimeout(warm, 500);
   };
   const stereo = d => { const n = d.length / 2, b = ac.createBuffer(2, n, ac.sampleRate); b.copyToChannel(d.subarray(0, n), 0); b.copyToChannel(d.subarray(n), 1); return b; };
+  // An attack comes in several takes. The first is made when it is needed and the rest soon after.
+  const attack = id => id >= 100, takes = id => id >= 140 ? 4 : id === 11 || (id < 124 && id % 4 === 3) ? 3 : 5, many = id => attack(id) || id === 11 || id === 12, last = {};
+  const next = id => { if (!many(id)) return id; const n = takes(id); let k = last[id] === undefined ? 0 : (last[id] + 1 + Math.floor(Math.random() * (n - 1))) % n; if (last[id] === undefined) for (let i = 1; i < n; i++) setTimeout(() => get(id | i << 8), 120 * i); else if (!bufs[id | k << 8]) k = 0; last[id] = k; return id | k << 8; };
   const get = id => { if (bufs[id]) return bufs[id]; const d = blood.effect(id, ac.sampleRate), b = ac.createBuffer(1, d.length, ac.sampleRate); b.copyToChannel(d, 0); return bufs[id] = b; };
-  const LOUD = { 1: 0.24, 2: 0.5, 3: 0.24, 4: 0.3, 5: 0.24, 6: 0.24, 7: 0.24, 8: 0.32, 11: 0.55, 12: 0.4, 13: 0.8, 14: 0.9, 15: 0.62, 16: 0.7, 17: 0.62, 20: 0.4, 21: 0.6, 22: 0.6, 23: 0.5, 24: 0.7, 25: 0.6, 26: 0.7, 30: 0.62, 31: 0.75, 32: 0.6, 33: 0.8, 34: 0.8, 40: 0.35, 41: 0.8, 42: 0.8, 50: 0.4, 51: 0.38, 52: 0.4, 53: 0.55, 54: 0.4, 55: 0.42, 56: 0.36, 57: 0.42, 58: 0.8, 59: 0.75, 70: 0.42, 71: 0.6, 72: 0.55, 73: 0.5, 74: 0.45, 75: 0.5 };
-  const GAP = id => id < 10 ? 0.055 : id === 12 ? 0.045 : id === 17 ? 0.09 : id >= 50 && id < 58 ? 0.11 : id >= 70 ? 0.09 : 0.02;
+  // How loud, and how much of the room it is heard in, for lights, cores, heavies and hits.
+  const SIZE = id => id >= 140 ? 3 : id === 119 ? 0 : id >= 124 ? 1 : [1, 0, 1, 2][id % 4], FORCE = [0.5, 0.8, 1.25, 0.42], ROOM = [0.1, 0.3, 0.75, 0.12];
+  const LOUD = { 11: 0.75, 12: 0.4, 13: 0.8, 14: 0.9, 15: 0.62, 16: 0.7, 17: 0.62, 20: 0.4, 21: 0.6, 22: 0.6, 23: 0.5, 24: 0.7, 25: 0.6, 26: 0.7, 30: 0.62, 31: 0.75, 32: 0.6, 33: 0.8, 34: 0.8, 40: 0.35, 41: 0.8, 42: 0.8, 50: 0.4, 51: 0.38, 52: 0.4, 53: 0.55, 54: 0.4, 55: 0.42, 56: 0.36, 57: 0.42, 58: 0.8, 59: 0.75 };
+  const GAP = id => id >= 140 ? 0.07 : id === 119 ? 0.16 : id >= 100 ? 0.05 : id === 12 ? 0.045 : id === 17 ? 0.09 : id >= 50 && id < 58 ? 0.11 : 0.02;
+  let crowd = 0, crowdAt = 0;
   const play = (id, x = 5.5, gain = 1) => {
-    if (!ac || !on || !id) return; const t = ac.currentTime; if (t - (lastAt[id] ?? -1) < GAP(id) || voices > 26) return; lastAt[id] = t;
-    const s = ac.createBufferSource(), g = ac.createGain(), v = id < 20 || id >= 50; s.buffer = get(id); s.playbackRate.value = v ? 0.88 + Math.random() * 0.24 : 1; g.gain.value = (LOUD[id] ?? 0.5) * Math.min(gain, 1.2) * (v ? 0.85 + Math.random() * 0.3 : 1);
-    s.connect(g); let o = g; if (ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = Math.max(-0.75, Math.min(0.75, (x - 5.5) / 7.5)); g.connect(p); o = p; } o.connect(dry); o.connect(wet); voices++; s.onended = () => voices--; s.start();
+    if (!ac || !on || !id) return; const t = ac.currentTime, a = attack(id), z = a ? SIZE(id) : 0;
+    // When there is too much to hear, the small and the many give way first.
+    if (t - (lastAt[id] ?? -1) < GAP(id) || voices > (!a ? 30 : [16, 22, 28, 12][z])) return; lastAt[id] = t; crowd = crowd * Math.exp((crowdAt - t) * 5) + (a && z !== 2 ? 1 : 0); crowdAt = t;
+    const s = ac.createBufferSource(), g = ac.createGain(), v = !a && (id < 20 || id >= 50); s.buffer = get(next(id));
+    // Bigger towers sound a little lower. The takes differ by themselves, so a small shift is enough.
+    s.playbackRate.value = a ? 1.08 - Math.min(gain, 0.6) * 0.22 + (Math.random() - 0.5) * 0.08 : v ? 0.88 + Math.random() * 0.24 : 1;
+    g.gain.value = (a ? FORCE[z] / Math.sqrt(1 + (z === 2 ? 0 : crowd) * 0.3) : LOUD[id] ?? 0.5) * Math.min(gain, 1.2) * (a || v ? 0.85 + Math.random() * 0.3 : 1);
+    s.connect(g); let o = g; if (ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = Math.max(-0.75, Math.min(0.75, (x - 5.5) / 7.5)); g.connect(p); o = p; } o.connect(dry); if (a) { const w = ac.createGain(); w.gain.value = ROOM[z]; o.connect(w); w.connect(wet); } else o.connect(wet);
+    voices++; s.onended = () => voices--; s.start(a && z !== 2 ? t + Math.random() * 0.014 : 0);
     // Big moments push the music back for a breath.
     if (id === 13 || id === 14 || id === 59 || id === 34) { duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(id === 14 ? 0.5 : 0.35, t, 0.03); duck.gain.setTargetAtTime(1, t + (id === 14 ? 0.35 : 1.3), 0.35); }
   };

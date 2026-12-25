@@ -437,10 +437,12 @@ pub fn bm_ease(id: u32, mut out: [f32]) -> f32 {
     whole
 }
 
+/// Effect `id`; for the attacks, which come in several takes, the take is in the bits above 8.
 @export("bm_effect")
 pub fn bm_effect(id: u32, sr: f32, mut out: [f32]) -> u32 {
-    let n: u64 = std.num.min((synth.length(id) * sr).to_u64(), out.len())
-    synth.effect(id, sr, mut out[0..n])
+    let k: u32 = id & 255
+    let n: u64 = std.num.min(((if forge.owns(k) { forge.length(k) } else { synth.length(k) }) * sr).to_u64(), out.len())
+    if forge.owns(k) { forge.effect(k, id >> 8, sr, mut out[0..n]) } else { synth.effect(k, sr, mut out[0..n]) }
     n.to_u32()
 }
 

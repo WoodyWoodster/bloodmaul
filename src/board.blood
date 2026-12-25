@@ -619,6 +619,7 @@ priv fn Board.land(mut b: Board, kind: u32, level: u32, tower: u32, i: u64, hit:
         b.towers[(b.walls[(tower - 1).to_u64()] - 1).to_u64()].kills += kills
     }
     let c = tint_of(kind)
+    if d.speed > 0.0 && kind != SKULLTHROWER { Show.cue(140 + elems_of(kind).0, x, if role(kind) == LIGHT { 0.24 } else { 0.42 }, b.side) }
     if kind == SKULLTHROWER {
         Show.burst(b.side, x, 0.1, z, 14, 3.0, 0.1, (0.85, 0.87, 0.95), 1.0, false)
         Show.cue(11, x, 0.55, b.side)
@@ -694,7 +695,7 @@ priv fn Board.fire(mut b: Board, ti: u64, slot: u32) needs { Show } {
     t.cd = d.cd / (1.0 + b.pylons[t.cell.to_u64()].to_f32() * 0.06)
     b.towers[ti] = t
     let hy: f32 = c.y + c.radius
-    Show.cue(if t.kind == SKULLTHROWER { 2 } else if t.kind == BARB { 1 } else if role(t.kind) == HEAVY && !d.ramp { 70 + elems_of(t.kind).0 } else { 3 + elems_of(t.kind).0 }, x, (if role(t.kind) == LIGHT || d.ramp { 0.16 } else { 0.3 }) + t.level.to_f32() * 0.08, b.side)
+    Show.cue(100 + t.kind, x, (if role(t.kind) == LIGHT || d.ramp { 0.16 } else { 0.3 }) + t.level.to_f32() * 0.08, b.side)
     if d.speed > 0.0 {
         let far: f32 = std.f32.hypot(c.x - x, c.z - z)
         b.shots.push(Shot {
