@@ -156,6 +156,7 @@ pub fn length(id: u32) -> f32 {
         32 => 1.3,
         33 => 4.0,
         34 => 4.0,
+        35 => 5.4,
         14 => 1.0,
         21 => 0.9,
         15 => 0.6,
@@ -294,8 +295,43 @@ pub fn effect(id: u32, sr: f32, mut out: [f32]) {
         }
         33 => chord(mut out, sr, [146.8, 220.0, 293.7, 370.0], 0.16, 2.6),
         34 => chord(mut out, sr, [73.4, 87.3, 110.0, 103.8], 0.3, 2.8),
+        35 => burst_heart(mut out, sr),
         _ => play(mut out, sr, Layer { wave: TRI, f0: 880.0, f1: 660.0, glide: 0.03, decay: 0.05, gain: 0.3 }, 1),
     }
+}
+
+/// A Heart gives out: it races, there is half a breath of nothing, and then it bursts. The burst
+/// falls one second in, to meet the picture.
+priv fn burst_heart(mut out: [f32], sr: f32) {
+    let beats: [f32; 10] = [0.0, 0.2, 0.37, 0.51, 0.62, 0.71, 0.78, 0.835, 0.88, 0.915]
+    for i: u64 in 0..10 {
+        let k: f32 = 0.7 + i.to_f32() * 0.05
+        play(mut out, sr, Layer { wave: SINE, f0: 96.0 + i.to_f32() * 7.0, f1: 40.0 + i.to_f32() * 3.0, at: beats[i], glide: 0.06, decay: 0.13, gain: k, drive: 2.4 }, 1)
+        play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: beats[i] + 0.01, decay: 0.05, cut0: 900.0 + i.to_f32() * 160.0, cut1: 260.0, gain: 0.35 }, i.to_u32() + 70)
+    }
+    play(mut out, sr, Layer { wave: SAW, f0: 46.0, f1: 138.0, glide: 0.92, attack: 0.86, decay: 0.05, cut0: 260.0, cut1: 1500.0, gain: 0.5, drive: 2.0, wobble: 0.05 }, 5)
+    play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, glide: 0.92, attack: 0.88, decay: 0.03, cut0: 200.0, cut1: 3400.0, gain: 0.55 }, 81)
+    // The burst: a blow below hearing, a tear, and meat.
+    play(mut out, sr, Layer { wave: SINE, f0: 128.0, f1: 25.0, at: 1.0, glide: 0.32, attack: 0.001, decay: 1.7, gain: 1.5, drive: 3.2 }, 1)
+    play(mut out, sr, Layer { wave: SINE, f0: 61.0, f1: 30.0, at: 1.02, glide: 0.8, decay: 1.9, gain: 0.9, drive: 2.0 }, 2)
+    play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: 1.0, glide: 0.5, attack: 0.001, decay: 0.9, cut0: 8200.0, cut1: 170.0, gain: 1.5, drive: 2.2 }, 82)
+    play(mut out, sr, Layer { wave: SQUARE, f0: 240.0, f1: 38.0, at: 1.0, glide: 0.12, decay: 0.24, cut0: 2600.0, cut1: 240.0, gain: 0.8, drive: 1.8 }, 3)
+    for i: u32 in 0..22 {
+        // Wet pieces, each with its own mouthful of noise.
+        let h: f32 = mesh.hash(i * 7 + 1)
+        let at: f32 = 1.03 + h * h * 1.25
+        let low: f32 = 240.0 + mesh.hash(i * 5 + 2) * 700.0
+        play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at, glide: 0.07, attack: 0.012, decay: 0.1 + h * 0.1, cut0: low, cut1: low * (2.2 + h * 2.0), gain: 0.75 * (1.0 - h * 0.45), drive: 2.0 }, i + 90)
+        play(mut out, sr, Layer { wave: SINE, f0: 190.0 + low * 0.2, f1: 60.0, at, glide: 0.05, decay: 0.08, gain: 0.4 }, 1)
+    }
+    for i: u32 in 0..60 {
+        // And then it rains.
+        let h: f32 = mesh.hash(i * 3 + 500)
+        let at: f32 = 1.5 + mesh.hash(i * 11 + 9) * 2.4
+        play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at, decay: 0.03, cut0: 1700.0 + h * 2600.0, cut1: 600.0, gain: 0.2 * (1.0 - (at - 1.5) * 0.3) }, i + 130)
+        if i % 3 == 0 { play(mut out, sr, Layer { wave: SINE, f0: 420.0 + h * 500.0, f1: 900.0 + h * 600.0, at: at + 0.01, glide: 0.03, decay: 0.04, gain: 0.07 }, 1) }
+    }
+    for i in 0..out.len() { out[i] = soft(out[i] * 0.72) * 0.72 }
 }
 
 priv fn horn(mut out: [f32], sr: f32, f: f32, g: f32) {

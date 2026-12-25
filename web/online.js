@@ -8,7 +8,7 @@ import { makeHolds, isViewer } from './watch.js';
 export const TOGETHER = 4, VERSUS = 5;
 const TEAM = ['#d4213d', '#4f9be8', '#e8b65a', '#5fb87a'], HARD = ['Very easy', 'Easy', 'Normal', 'Hard', 'Perfection'], BOT = { 11: 'Easy bot', 12: 'Bot', 13: 'Hard bot' }, MOST = 9;
 // Pages with other rules can't share a match, so they don't share a list of games either.
-const RULES = 3, ROOM = 'g' + RULES + '-';
+const RULES = 4, ROOM = 'g' + RULES + '-';
 const OPEN = 0, SHUT = 1, MAN = 2, isBot = t => t > 10;
 const str = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f]/g, '').slice(0, n) : '', int = (v, a, b, d = a) => Number.isInteger(v) && v >= a && v <= b ? v : d;
 

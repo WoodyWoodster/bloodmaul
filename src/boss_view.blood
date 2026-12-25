@@ -31,7 +31,7 @@ fn Scene.menace(mut v: Scene, c: maul.Creep, ox: f32, k: f32, near: bool, time: 
 }
 
 /// A ring of light lying on the snow.
-priv fn Scene.hoop(mut v: Scene, x: f32, z: f32, r: f32, wide: f32, rgb: (f32, f32, f32), n: u32) {
+fn Scene.hoop(mut v: Scene, x: f32, z: f32, r: f32, wide: f32, rgb: (f32, f32, f32), n: u32) {
     if r < 0.05 { return }
     let step: f32 = 6.28318 / n.to_f32()
     for i: u32 in 0..n {

@@ -175,7 +175,7 @@ priv fn Board.toll(mut b: Board, c: Creep) needs { Show } {
         for cz: u64 in std.f32.max(c.z - CALL, 0.0).to_u64()..(z1 + 1) {
             for cx: u64 in std.f32.max(c.x - CALL, 0.0).to_u64()..(x1 + 1) {
                 let at: u64 = cz * W + cx
-                if b.walls[at] != 0 || at == ENTRY || at == b.door || at == EXIT || b.dist[at] >= FAR || b.soak[at] <= most { continue }
+                if b.walls[at] != 0 || at == ENTRY || b.way_in(at) || at == EXIT || b.dist[at] >= FAR || b.soak[at] <= most { continue }
                 if std.f32.hypot(cell_x(at.to_u32()) - c.x, cell_z(at.to_u32()) - c.z) > CALL { continue }
                 best = at
                 most = b.soak[at]

@@ -33,7 +33,7 @@ const boot = async saved => {
     if (day && !d) hd = store.get('hard') ?? 2; day = d;
     if (h) e.bm_close(h); mode = m; seed = s; hard = hd; party = team ?? null; h = team?.watch ? blood.watch(m, s, hd, team.seats) : team ? blood.party(m, s, hd, team.seat, team.joining, team.seats) : run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = sight.s = team?.seat ?? 0; sight.t = time + 0.5; const fields = team ? team.seats.length : m === WAR ? 2 : 1; for (let s = 0; s < fields; s++) gfx.stain(blood.stain(h, s), s); if (m === TOGETHER) gfx.pave(blood.paving(fields));
     ghost = NONE; picked = OUT; cell = -1; acc = 0; hurt = 0; speed = 1; tab = 'build'; shopKey = selKey = ''; overSeen = 0; stainAt = -9; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; doneSeen = hud[20];
-    const play = m !== DEMO; for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR || !!team); $('fields').replaceChildren(); show($('tabs'), fights()); show($('speed'), m !== BATH && !team); show($('chatB'), !!team); $('chatB').classList.remove('new'); $('menu').setAttribute('aria-label', team ? 'Menu' : 'Pause'); $('menu').classList.toggle('lines', !!team); closeSheet(); text($('speed'), '1x');
+    const play = m !== DEMO; for (const id of ['dock', 'fields', 'top']) { $(id)._go?.cancel(); $(id).style.opacity = ''; } for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR || !!team); $('fields').replaceChildren(); show($('tabs'), fights()); show($('speed'), m !== BATH && !team); show($('chatB'), !!team); $('chatB').classList.remove('new'); $('menu').setAttribute('aria-label', team ? 'Menu' : 'Pause'); $('menu').classList.toggle('lines', !!team); closeSheet(); text($('speed'), '1x');
     if (team?.watch) show($('dock'), false); watchLabel(0, !!team?.watch);
     if (m === BATH) command(9, 10, 0); layout();
     if (play) { move($('top'), { transform: 'translateY(0)', opacity: 1 }, 'settle', { from: { transform: 'translateY(-60px)', opacity: 0 } }); move($('dock'), { transform: 'translateY(0)', opacity: 1 }, 'settle', { from: { transform: 'translateY(170px)', opacity: 0 } }); } else titleScreen(true);
@@ -107,12 +107,15 @@ const boot = async saved => {
     card('pause', make('h2', { textContent: party ? 'Menu' : 'Paused' }), make('div', { class: 'modes' }, big('Resume', '', closeSheet, true), make('div', { class: 'two' }, flip('on', 'Sound'), flip('music', 'Music')),
       make('claude-share', { style: 'justify-self:center' }), big(party ? 'Leave match' : 'Leave to title', mode === MAUL ? 'Saved' : '', () => { save(); if (party?.watch) { stopWatching(); return; } if (party) online.leave(); open(DEMO, fresh(), hard); })));
   };
+  // A Heart takes a while to die, and nothing should cover it: clear the screen, and hit the end
+  // of the music as it bursts.
+  const ruined = () => { if (hud[1] === 1 && mode !== WAR || mode === DEMO) return false; if (mode !== TOGETHER && mode !== VERSUS && mode !== WAR && hud[1] !== 2) return false; const was = h; arm(NONE); for (const id of ['dock', 'fields', 'top']) move($(id), { opacity: 0 }, 'settle'); setTimeout(() => { if (h === was) { sound.end(); if (!calm.matches) navigator.vibrate?.([90, 40, 160]); } }, 960); return true; };
   const finish = () => {
     if (party) { finishParty(); return; }
     if (day) { daily.finish(); return; }
     const won = hud[1] === 1, lv = hud[3]; if (mode === MAUL) { store.set('run', null); const best = store.get('best') ?? {}; if (lv > (best[hard] ?? 0)) { best[hard] = lv; store.set('best', best); } }
     const best = (store.get('best') ?? {})[hard];
-    card('over', make('h2', { textContent: won ? (mode === WAR ? 'Their Heart stopped' : 'The Heart still beats') : 'The Heart has stopped' }),
+    card('over', make('h2', { textContent: won ? (mode === WAR ? 'Victory' : 'The Heart still beats') : 'Defeat' }),
       make('p', { textContent: mode === WAR ? `Level ${lv}` : `Level ${lv}, ${HARD[hard][0]}` }),
       make('dl', {}, ...[['Killed', hud[9]], ['Leaked', hud[22]], mode === MAUL && best ? ['Best level', best] : null].filter(Boolean).flatMap(([a, b]) => [make('dt', { textContent: a }), make('dd', { textContent: b.toLocaleString() })])),
       make('div', { class: 'modes' }, won && mode === MAUL ? big('Keep going', 'Endless levels', () => { command(8); overSeen = 0; closeSheet(); }, true) : '', big('Play again', '', () => open(mode, fresh(), hard), !(won && mode === MAUL)), big('Title', '', () => open(DEMO, fresh(), hard))));
@@ -210,7 +213,7 @@ const boot = async saved => {
     hud = blood.hud(h, me, picked).slice(); if (mode === DEMO) { show($('boss'), false); return; } drawBoss();
     roll($('livesN'), mode === BATH ? '∞' : String(Math.max(0, hud[4]))); if (hud[4] < lastLives) { hurt = 1; const l = $('lives'); l.animate(calm.matches ? [{ background: '#b3122a' }, {}] : [{ background: '#b3122a', transform: 'scale(1.16)' }, { transform: 'scale(.97)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 480, easing: 'ease-out' }); navigator.vibrate?.(30); } lastLives = hud[4];
     roll($('gold'), mode === BATH ? '∞' : Math.floor(hud[5]).toLocaleString('en-US'));
-    const lv = hud[3], next = blood.wave(h, me, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = `${next.kind > 7 ? 'The ' + bossName(next.kind, lv + 1 === 30) : next.count + ' ' + cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
+    const lv = hud[3], next = blood.wave(h, me, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = !next.count ? 'Leaks only' : `${next.kind > 7 ? 'The ' + bossName(next.kind, lv + 1 === 30) : next.count + ' ' + cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
     if (!party) table = blood.table(h);
     if (mode === BATH) { text($('lvlN'), `${hud[8].toLocaleString()} creeps`); text($('lvlS'), `${hud[9].toLocaleString()} killed`); call.disabled = false; label(call, '1,000 more', ''); }
     else {
@@ -223,13 +226,13 @@ const boot = async saved => {
       call.disabled = busy || asked; label(call, asked && waits ? `Waiting for ${waits}` : mode === VERSUS && lv < 1 && !asked ? 'Ready' : fights() ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : lv < 1 ? (party && waits > 1 ? 'Ready for level 1' : 'Start level 1') : hud[7] > 0 ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : busy ? `Level ${lv + 1} is next` : `Call level ${lv + 1} early`, desc + (early && !busy && lv > 0 ? `, +${early} gold` : ''));
     }
     if (mode === WAR || party) drawFields();
-    if (party?.watch) { const p = party; if (hud[1] && !overSeen) { overSeen = 1; sound.end(); setTimeout(() => party === p && finish(), 1500); } return; }
+    if (party?.watch) { const p = party; if (hud[1] && !overSeen) { overSeen = 1; const slow = ruined(); if (!slow) sound.end(); setTimeout(() => party === p && finish(), slow ? 4600 : 1500); } return; }
     const gone = !!table[16 + me * 8 + 2] || !!table[16 + me * 8 + 1] && !!party, ally = looking !== me && !(fights() && table[16 + looking * 8 + 5] !== table[16 + me * 8 + 5]) && !!party; hud[46] = gone ? 1 : 0; if (gone && ghost !== NONE) arm(NONE);
     if (picked !== OUT && !hud[32]) picked = OUT; const sel = picked !== OUT;
     if (fights()) { for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.t === (looking !== me ? 'send' : tab)); slide($('tabs').firstChild, $('tabs').querySelector('.on')); }
     const foeField = looking !== me && fights() && !ally, sends = tab === 'send' || foeField; if (ally) drawAlly(); else if (sel) drawSel(); else { selKey = ''; sends ? drawSends() : drawShop(); } flipTo(ally ? 'ally' : sel ? 'sel' : sends ? 'sends' : 'shop');
     if (hud[20] > doneSeen) { doneSeen = hud[20]; if (hud[19] && mode !== BATH) toast(`Level ${hud[20]} clear, +${Math.round(hud[19])} gold`); save(); }
-    if (hud[1] && !overSeen) { overSeen = 1; sound.end(); setTimeout(finish, 1500); }
+    if (hud[1] && !overSeen) { overSeen = 1; const slow = ruined(), was = h; if (!slow) sound.end(); setTimeout(() => { if (h === was) finish(); }, slow ? 4600 : 1500); }
     if (sheet === 'pick' && hud[10] < 1) closeSheet();
     // Let a boss finish falling before anything covers it.
     if (hud[10] > 0 && !sheet && time - fell > 2.8 && !hud[1] && !hud[46] && mode !== BATH && !(party && performance.now() - (choose.t ?? 0) < 4000)) choose(); 
@@ -290,7 +293,7 @@ const boot = async saved => {
     const r = ghost !== NONE && cell >= 0 ? [cell, cat.towers[ghost].range] : picked !== OUT ? [picked, hud[37]] : null;
     if (r) { ring[0] = r[0] % 11 + 0.5; ring[1] = Math.floor(r[0] / 11) + 0.5; ring[2] = r[1]; ring[3] = 1; } else ring[2] = 0;
     spot[2] = 0; if (ghost !== NONE && cell >= 0) { spot[0] = cell % 11; spot[1] = Math.floor(cell / 11); spot[2] = why ? 2 : 1; } else if (picked !== OUT) { spot[0] = picked % 11; spot[1] = Math.floor(picked / 11); spot[2] = 1; }
-    hurt = Math.max(0, hurt - dt * 1.6); gfx.draw({ ...f, time, side: f.side, ring, cell: spot, grid: ghost !== NONE ? 1 : 0.16, hurt }); sound.tick(hud[47]); sound.muffle(!!sheet && mode !== DEMO);
+    hurt = Math.max(0, hurt - dt * 1.6, f.mats[54] ? 0.8 - f.mats[55] * 0.7 : 0); gfx.draw({ ...f, time, side: f.side, ring, cell: spot, grid: ghost !== NONE ? 1 : 0.16, hurt }); sound.tick(hud[47]); sound.muffle(!!sheet && mode !== DEMO);
   };
   const hot = window.claude?.hot; hot?.snapshot(() => { save(); return mode === MAUL && hud[3] > 0 ? { v: 3, rules: e.bm_rules(), seed, hard, tick: hud[2], log: blood.log(h) } : {}; });
   if (saved?.log && saved.v === 3 && saved.rules === e.bm_rules()) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);

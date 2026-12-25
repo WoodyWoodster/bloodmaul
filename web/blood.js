@@ -5,7 +5,7 @@ export async function wake(bytes) {
   const P = n => { const p = e.blood_alloc(n, 16) >>> 0; if (!p) throw new Error('out of memory'); return p; };
   const f32 = (p, n) => new Float32Array(e.memory.buffer, p, n), u32 = (p, n) => new Uint32Array(e.memory.buffer, p, n), u8 = (p, n) => new Uint8Array(e.memory.buffer, p, n);
   const MAX = 14000, N = e.bm_models(), LIGHT = 60 * 92 * 3;
-  const pInst = P(MAX * 64), pRuns = P(N * 8), pMarks = P(6000 * 48), pMats = P(512), pHud = P(256), pCue = P(1024), pStain = P(260 * 380 * 2), pWave = P(64), pLight = P(LIGHT * 4);
+  const pInst = P(MAX * 64), pRuns = P(N * 8), pMarks = P(6000 * 48), pMats = P(512), pHud = P(256), pCue = P(1024), pStain = P(260 * 440 * 2), pWave = P(64), pLight = P(LIGHT * 4);
   const scratch = (bytes, f) => { const p = P(bytes), r = f(p); e.blood_free(p, bytes); return r; };
   return {
     e, models: null, surfaces: [], poses: null,
@@ -35,14 +35,14 @@ export async function wake(bytes) {
     // Packets travel as text.
     pack(h) { this.pp ??= P(2400); const n = e.bm_pack(h, this.pp, 600); let s = ''; for (const c of u8(this.pp, n * 4)) s += String.fromCharCode(c); return btoa(s); },
     hear(h, seat, d) { let s; try { s = atob(d); } catch { return; } const n = s.length >> 2; if (!n || n > 600) return; this.ph ??= P(2400); const b = u8(this.ph, n * 4); for (let i = 0; i < n * 4; i++) b[i] = s.charCodeAt(i); e.bm_hear(h, seat, this.ph, n); },
-    stain(h, side) { e.bm_stain(h, side, pStain, 197600); return u8(pStain, 197600); },
+    stain(h, side) { e.bm_stain(h, side, pStain, 228800); return u8(pStain, 228800); },
     cues(h) { const n = e.bm_cues(h, pCue, 256), a = f32(pCue, 256), r = []; for (let i = 0; i < n; i++) r.push([a[i * 4], a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3]]); return r; },
     wave(h, who, n) { e.bm_wave(h, who, n, pWave, 16); const a = f32(pWave, 4); return { kind: a[0], elem: a[1], count: a[2], hp: a[3] }; },
     // How a finished run is scored, or null while it is still going.
     score: h => scratch(32, p => { if (!e.bm_score(h, p, 7)) return null; const [won, levels, lives, kills, seconds] = u32(p, 7); return { won, levels, lives, kills, seconds }; }),
     log: h => scratch(4 * 60000, p => Array.from(u32(p, e.bm_log(h, p, 60000)))),
     replay: (mode, seed, hard, tick, log) => scratch(4 * Math.max(log.length, 1), p => { u32(p, log.length).set(log); return e.bm_replay(mode, seed, hard, tick, p, log.length); }),
-    effect: (id, sr) => scratch(4 * sr * 5, p => { const n = e.bm_effect(id, sr, p, sr * 5); return f32(p, n).slice(); }),
+    effect: (id, sr) => scratch(4 * sr * 6, p => { const n = e.bm_effect(id, sr, p, sr * 6); return f32(p, n).slice(); }),
     room: sr => { const n = Math.floor(sr * 2.2) * 2; return scratch(4 * n, p => { e.bm_room(sr, p, n); return f32(p, n).slice(); }); },
 bed: sr => { const n = Math.floor(sr * 9) * 2; return scratch(4 * n, p => { e.bm_bed(sr, p, n); return f32(p, n).slice(); }); },
   };

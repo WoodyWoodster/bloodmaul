@@ -28,7 +28,7 @@ SCENE = """cast => {
   const e = bloodmaul.blood.e, h = e.bm_open(2, 4, 2), sell = c => e.bm_command(h, 3, 0, c);
   for (let z = 0; z < 17; z++) for (let x = 0; x < 11; x++) if ((x > 2 && x < 8) || (x + z * 2) % 3 === 0) sell(z * 11 + x);
   e.bm_window(h, 1200, 630, 0, 0, 0); for (let i = 0; i < 60; i++) { e.bm_step(h, 4); bloodmaul.blood.frame(h, 0, i / 15, .066, 2); }
-  const stain = new Uint8Array(260 * 380 * 2); let r = 9; const R = () => (r = r * 16807 % 2147483647) / 2147483647;
+  const stain = new Uint8Array(260 * 440 * 2); let r = 9; const R = () => (r = r * 16807 % 2147483647) / 2147483647;
   const splash = (x, z, size, a) => { const cx = (x + 1) * 20, cz = (z + 1) * 20, p = size * 20; for (let j = Math.max(0, cz - p | 0); j < cz + p; j++) for (let i = Math.max(0, cx - p | 0); i < cx + p; i++) { const d = ((i - cx) ** 2 + (j - cz) ** 2) / p / p, k = (j * 260 + i) * 2; if (d < 1) stain[k] = Math.min(255, stain[k] + a * (1 - d) * 255); } };
   for (let i = 0; i < 150; i++) { const x = 5.5 + (R() - .5) * 4.6, z = R() * 17; splash(x, z, .08 + R() * .35, .5 + R() * .4); for (let k = 0; k < 6; k++) splash(x + (R() - .5) * 1.2, z + (R() - .5) * 1.2, .03 + R() * .07, .9); }
   window.scene = { h, cast, stain };

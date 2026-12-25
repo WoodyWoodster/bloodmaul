@@ -122,9 +122,9 @@ void main() {
   // Whose field this is, and where on it. Fields lie on a grid, some squares of it empty.
   vec3 w = vW; vec2 sq = floor((w.xz + uPlan.zw) / uPlan.xy), q = w.xz - sq * uPlan.xy; float who = sq.x >= 0.0 && sq.x < uCols && sq.y >= 0.0 && sq.y < 5.0 ? uAt[int(min(sq.y * uCols + sq.x, 14.0))] : -1.0;
   vec2 fq = fwidth(w.xz); float fr = max(fq.x, fq.y);
-  vec2 st = (q + 1.0) * 20.0 / vec2(260.0, 380.0), px = 1.5 / vec2(260.0, 380.0); vec2 m = vec2(0.0), slope = m; float field = 0.0;
+  vec2 st = (q + 1.0) * 20.0 / vec2(260.0, 440.0), px = 1.5 / vec2(260.0, 440.0); vec2 m = vec2(0.0), slope = m; float field = 0.0;
   bool own = who >= 0.0, mine = own && abs(who - uMine) < 0.5; bool spots = own && all(greaterThan(st, vec2(0.0))) && all(lessThan(st, vec2(1.0)));
-  if (spots) { m = texture(uStain, vec3(st, who)).rg; vec2 k = vec2(0.34, 0.5);
+  if (spots) { m = texture(uStain, vec3(st, who)).rg; m *= smoothstep(20.95, 19.7, q.y); vec2 k = vec2(0.34, 0.5);
     slope = clamp(vec2(dot(k, texture(uStain, vec3(st + vec2(px.x, 0), who)).rg - texture(uStain, vec3(st - vec2(px.x, 0), who)).rg), dot(k, texture(uStain, vec3(st + vec2(0, px.y), who)).rg - texture(uStain, vec3(st - vec2(0, px.y), who)).rg)), -0.45, 0.45); }
   if (uFoc.w < 0.5) field = lie(w.xz).r; else { vec2 a = smoothstep(vec2(-0.7, -1.2), vec2(0.5, 0.3), q) * smoothstep(vec2(11.7, 18.6), vec2(10.5, 16.8), q); field = a.x * a.y; }
   vec4 sn = texture(uTile, vec3(w.xz * 0.13, 9.0)), s2 = texture(uTile, vec3(w.zx * 0.41 + 0.37, 9.0)), fl = texture(uTile, vec3(w.xz * vec2(0.25, 0.2) + vec2(0.02, 0.1), 8.0)), broad = texture(uTile, vec3(w.xz * 0.029 + 0.21, 9.0));
@@ -189,8 +189,16 @@ void main() { vec2 p = 1.0 / vec2(textureSize(uT, 0)); vec3 c = texture(uT, uv).
   c += (texture(uT, uv + vec2(p.x, 0)).rgb + texture(uT, uv - vec2(p.x, 0)).rgb + texture(uT, uv + vec2(0, p.y)).rgb + texture(uT, uv - vec2(0, p.y)).rgb) * 2.0;
   c += texture(uT, uv + p).rgb + texture(uT, uv - p).rgb + texture(uT, uv + vec2(p.x, -p.y)).rgb + texture(uT, uv + vec2(-p.x, p.y)).rgb; o = vec4(c / 16.0, 1.0); }`;
 const F_LAST = COMMON + `
-in vec2 uv; out vec4 o; uniform sampler2D uT, uB; uniform float uHurt;
+in vec2 uv; out vec4 o; uniform sampler2D uT, uB; uniform float uHurt; uniform vec2 uGore;
+float rnd(float n) { return fract(sin(n * 91.345) * 47453.5453); }
+// Blood on the glass: blots round the edges, ragged, and running down as time goes on.
+float blots(vec2 q, float asp) { float m = 0.0; vec2 s = vec2(q.x * asp, q.y), p = s + 0.0045 * vec2(sin(s.y * 190.0 + sin(s.x * 130.0) * 2.0), sin(s.x * 210.0 + sin(s.y * 110.0) * 2.0)) + 0.004 * vec2(sin(s.y * 61.0), cos(s.x * 67.0));
+  for (int i = 0; i < 34; i++) { float f = float(i), a = rnd(f + 1.0) * 6.2832, e = 0.33 + 0.24 * rnd(f + 40.0), r = 0.004 + 0.044 * pow(rnd(f + 80.0), 3.0); vec2 c = vec2((0.5 + cos(a) * e) * asp, 0.5 + sin(a) * e * 1.05), d = p - c;
+    m = max(m, smoothstep(1.0, 0.88, length(d * vec2(1.0, 0.84)) / r)); float run = min(uGore.y * (0.03 + 0.15 * rnd(f + 120.0)), 0.5) * step(0.012, r), w = 0.0016 + r * 0.10; d = s - c + vec2(sin(s.y * 23.0 + f) * 0.0022, 0.0);
+    if (d.y < 0.0 && d.y > -run - w * 2.0) m = max(m, smoothstep(1.0, 0.7, length(vec2(d.x, min(d.y + run, 0.0) * 0.6)) / (w * (1.0 + 0.9 * smoothstep(-run + 0.02, -run, d.y))))); }
+  return m; }
 void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * 0.42; vec2 d = uv - 0.5; float v = dot(d, d);
+  if (uGore.x > 0.0) { float asp = float(textureSize(uT, 0).x) / float(textureSize(uT, 0).y), m = blots(uv, asp), up = blots(uv + vec2(0.0, 0.004), asp); c = mix(c, c * vec3(0.22, 0.008, 0.010) + vec3(0.085, 0.001, 0.003), m * 0.94 * uGore.x) + vec3(0.30, 0.10, 0.10) * max(m - up, 0.0) * uGore.x; }
   c *= 1.0 - v * 1.05; c = mix(c, vec3(0.9, 0.01, 0.03), smoothstep(0.12, 0.55, v) * uHurt); c = tone(c * 1.12);
   float g = dot(c, vec3(0.3, 0.59, 0.11)); c = mix(c * vec3(0.94, 0.98, 1.08), c * vec3(1.05, 0.99, 0.93), smoothstep(0.1, 0.6, g));   c = mix(c, c * c * (3.0 - 2.0 * c), 0.35); o = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23))) * 43758.5) - 0.5) / 255.0, 1.0); }`;
 
@@ -242,7 +250,7 @@ export function makeRenderer(canvas, blood) {
   const poses = texture(72, blood.poses.length / 288, gl.RGBA32F, gl.RGBA, gl.FLOAT, blood.poses, gl.NEAREST, gl.CLAMP_TO_EDGE);
   const light = texture(60, 92, gl.R11F_G11F_B10F, gl.RGB, gl.FLOAT, new Float32Array(60 * 92 * 3), gl.LINEAR, gl.CLAMP_TO_EDGE);
   // Blood and tracks, a layer for each player's field, and the paving of a joined map.
-  const stain = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RG8, 260, 380, 9);
+  const stain = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RG8, 260, 440, 9);
   for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.CLAMP_TO_EDGE);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); const pave = texture(192, 456, gl.RG8, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(192 * 912), gl.LINEAR, gl.CLAMP_TO_EDGE); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   const SH = Math.min(innerWidth, innerHeight) < 700 ? 1536 : 2048;
@@ -276,7 +284,7 @@ export function makeRenderer(canvas, blood) {
 
   return {
     gl, resize, hdr,
-    stain(d, who = 0) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, who, 260, 380, 1, gl.RG, gl.UNSIGNED_BYTE, d); },
+    stain(d, who = 0) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, who, 260, 440, 1, gl.RG, gl.UNSIGNED_BYTE, d); },
     pave(d) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, pave); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 192, 456, gl.RG, gl.UNSIGNED_BYTE, d); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); },
     draw(s) {
       let n = 0; for (let m = 0; m < count; m++) n += s.runs[m * 2 + 1];
@@ -298,7 +306,7 @@ export function makeRenderer(canvas, blood) {
       chain.forEach((c, i) => { tex(down.u.uT, 0, src.t); gl.uniform1f(down.u.uCut, i ? 0 : (hdr ? 1.0 : 0.8)); fill(down, c.f, c.w, c.h); src = c; });
       gl.useProgram(up.p); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
       for (let i = chain.length - 1; i > 0; i--) { tex(up.u.uT, 0, chain[i].t); fill(up, chain[i - 1].f, chain[i - 1].w, chain[i - 1].h); }
-      gl.disable(gl.BLEND); gl.useProgram(last.p); tex(last.u.uT, 0, main.t); tex(last.u.uB, 1, chain[0].t); gl.uniform1f(last.u.uHurt, s.hurt || 0); fill(last, null, W, H);
+      gl.disable(gl.BLEND); gl.useProgram(last.p); tex(last.u.uT, 0, main.t); tex(last.u.uB, 1, chain[0].t); gl.uniform1f(last.u.uHurt, s.hurt || 0); gl.uniform2f(last.u.uGore, s.mats[54] || 0, s.mats[55] || 0); fill(last, null, W, H);
     },
     // Small pictures of towers and creeps for the interface, drawn from the same models.
     portrait(inst, runs, tall, px) {

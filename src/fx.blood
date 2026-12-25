@@ -56,7 +56,7 @@ pub fn Fx.lend(mut fx: Fx) -> std.sync.Mutex<Fx> { std.sync.Mutex.new(std.mem.re
 pub fn Fx.settle(mut fx: Fx, move on: std.sync.Mutex<Fx>) { fx = std.sync.Mutex.into_inner(move on) }
 
 pub const SX: u64 = 260
-pub const SZ: u64 = 380
+pub const SZ: u64 = 440
 pub const STAIN_PER: f32 = 20.0
 
 @derive(Copy)
@@ -217,6 +217,15 @@ pub fn Fx.spray(mut fx: Fx, side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32,
     }
     // The mouth of it, at once.
     for k: u32 in 0..4 { fx.splat(side, x + dx * (0.12 + k.to_f32() * 0.17), z + dz * (0.12 + k.to_f32() * 0.17), 0.17 - k.to_f32() * 0.025, 0.7, 0) }
+}
+
+/// One drop of blood, on its way down.
+pub fn Fx.rain(mut fx: Fx, side: u32, x: f32, y: f32, z: f32) {
+    if fx.bits.len() > 2400 { return }
+    fx.bits.push(Bit {
+        x, y, z, vx: 0.0, vy: -5.0, vz: 0.0, life: 1.6, span: 1.6, size: 0.05 + fx.rng.unit_f32() * 0.05
+        r: 0.36, g: 0.006, b: 0.012, solid: 1.0, grav: 9.0, wet: true, side
+    })
 }
 
 /// One rising ember or mote.

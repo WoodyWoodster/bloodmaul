@@ -1,0 +1,166 @@
+/// The end of a Heart. It races, swells and bursts, and everything on the field feels it. All of
+/// this is only for show: by now the match has been decided.
+namespace view
+
+/// Seconds from the last life to the burst.
+pub const BLAST: f32 = 1.0
+const PIECES: u32 = 20
+const PULL: f32 = 13.0
+
+/// Has this field's Heart been lost?
+fn lost(g: maul.Game, s: u64) -> bool {
+    match g.mode {
+        0 => g.over == 2,
+        1 => g.boards[s].lives <= 0,
+        4 => g.over == 2 && s + 1 == g.boards.len(),
+        5 => g.boards[s].fallen,
+        _ => false,
+    }
+}
+
+/// How far the shock has got, `u` seconds in.
+fn shock(u: f32) -> f32 { if u < BLAST { -1.0 } else { (u - BLAST) * 21.0 } }
+
+/// One piece of the Heart: where it is `t` seconds after the burst, and whether it has landed.
+fn piece(i: u32, t: f32) -> (f32, f32, f32, bool) {
+    let a: f32 = i.to_f32() * 2.399 + mesh.hash(i * 7 + 3) * 0.8
+    let out: f32 = 1.6 + mesh.hash(i * 5 + 1) * 5.2
+    let up: f32 = 4.2 + mesh.hash(i * 3 + 2) * 5.0
+    let land: f32 = (up + (up * up + 2.0 * PULL * 1.0).sqrt()) / PULL
+    let u: f32 = std.f32.min(t, land)
+    (5.5 + a.cos() * out * u, std.f32.max(1.0 + up * u - 0.5 * PULL * u * u, 0.02), 18.25 + a.sin() * out * u * 0.9 - 1.2 * u, t >= land)
+}
+
+/// Watch every Heart, and carry on with the ones that are going.
+fn Scene.mourn(mut v: Scene, g: maul.Game, mut fx: maul.Fx, dt: f32) {
+    for s in 0..g.boards.len() {
+        if v.ruin[s] < 0.0 {
+            if !lost(g, s) { continue }
+            // A match opened after its end shows only what was left.
+            v.ruin[s] = if v.fresh { 99.0 } else { 0.0 }
+            if v.fresh { continue }
+            fx.cue(35, 5.5, 1.0, s.to_u32())
+        }
+        let was: f32 = v.ruin[s]
+        let now: f32 = was + dt
+        v.ruin[s] = now
+        if was > 30.0 { continue }
+        let side: u32 = s.to_u32()
+        let mine: bool = v.joined || s == v.mine || g.mode == maul.WAR
+        if mine {
+            // Everyone looks at it, whatever they were doing, and then at what it did.
+            v.held = false
+            let near: bool = now < BLAST + 0.35
+            v.wx.to = v.at[s].0 + 5.5
+            v.wz.to = v.at[s].1 + (if v.still { 11.0 } else if near { 17.0 } else { 10.6 })
+            v.zoom.to = if v.still { 1.0 } else if near { 1.9 } else { 1.06 }
+            v.hx.to = v.wx.to
+            v.gore = if now < BLAST { 0.0 } else { 1.0 }
+            v.gore_t = std.f32.max(now - BLAST, 0.0)
+        }
+        if now < BLAST {
+            if mine && !v.still { fx.shake = std.f32.max(fx.shake, 0.25 * now * now) }
+            continue
+        }
+        let t: f32 = now - BLAST
+        if was < BLAST {
+            if mine { fx.shake = if v.still { 0.0 } else { 1.7 } }
+            fx.burst(side, 5.5, 1.0, 18.1, 330, 8.4, 0.15, (0.42, 0.006, 0.012), 1.0, true)
+            fx.burst(side, 5.5, 1.3, 18.1, 150, 4.6, 0.26, (0.3, 0.004, 0.01), 1.0, true)
+            fx.burst(side, 5.5, 1.0, 18.1, 90, 9.0, 0.09, (1.6, 0.2, 0.12), 0.0, false)
+            for i: u32 in 0..16 {
+                let a: f32 = i.to_f32() * 0.3927 + mesh.hash(i) * 0.3
+                fx.spray(side, 5.5, 1.1, 18.0, a.cos(), a.sin(), 1.25)
+            }
+            for i: u32 in 0..90 {
+                let k: f32 = mesh.hash(i * 11 + 5)
+                fx.splat(side, 5.5 + (mesh.hash(i * 3 + 9) - 0.5) * (4.0 + k * 9.0), 19.6 - k * k * 14.5, 0.25 + mesh.hash(i * 13) * 0.95 * (1.0 - k * 0.6), 0.75, 0)
+            }
+        }
+        // What is left of it keeps pumping for a moment, and the rest comes back down as rain.
+        if t < 1.5 { fx.burst(side, 5.5, 0.5, 18.25, 7, 3.4 * (1.0 - t * 0.5), 0.13, (0.4, 0.006, 0.012), 1.0, true) }
+        if t > 0.35 && t < 2.6 {
+            for i: u32 in 0..9 {
+                let h: u32 = (now * 977.0).to_u32() * 9 + i
+                fx.rain(side, mesh.hash(h) * 11.0, 5.5 + mesh.hash(h + 5) * 2.5, 2.0 + mesh.hash(h + 9) * 15.5)
+            }
+        }
+        for i: u32 in 0..PIECES {
+            let a = piece(i, std.f32.max(was - BLAST, 0.0))
+            let b = piece(i, t)
+            if !b.3 { fx.burst(side, b.0, b.1, b.2, 2, 0.7, 0.07, (0.38, 0.006, 0.012), 1.0, true) }
+            if b.3 && !a.3 {
+                fx.splat(side, b.0, b.2, 0.5 + mesh.hash(i) * 0.4, 0.95, 0)
+                fx.burst(side, b.0, 0.1, b.2, 12, 1.7, 0.08, (0.38, 0.006, 0.012), 1.0, true)
+            }
+        }
+        // The shock runs up the field. Towers bend away from it, and nothing else is left standing.
+        let from: f32 = shock(was)
+        let to: f32 = shock(now)
+        if from > 26.0 { continue }
+        for b in g.boards[s].towers {
+            let dx: f32 = maul.cell_x(b.cell) - 5.5
+            let dz: f32 = maul.cell_z(b.cell) - 18.25
+            let d: f32 = std.f32.hypot(dx, dz)
+            if d <= from || d > to { continue }
+            let k: f32 = 9.0 - d * 0.28
+            v.bodies[s][b.cell.to_u64()].lean_x.v += dx / d * k
+            v.bodies[s][b.cell.to_u64()].lean_z.v += dz / d * k
+            v.bodies[s][b.cell.to_u64()].squash.v -= 2.5
+        }
+        for c in g.boards[s].creeps {
+            if !c.alive { continue }
+            let d: f32 = std.f32.hypot(c.x - 5.5, c.z - 18.25)
+            if d <= from || d > to { continue }
+            fx.burst(side, c.x, c.y + c.radius, c.z, 16, 3.2, 0.08 + c.radius * 0.12, (0.36, 0.006, 0.012), 1.0, true)
+            fx.splat(side, c.x, c.z, 0.2 + c.radius, 0.9, 0)
+        }
+    }
+    v.fresh = false
+}
+
+/// Has the shock already been over this spot of the field?
+fn Scene.swept(v: Scene, s: u64, x: f32, z: f32) -> bool { v.ruin[s] >= BLAST && std.f32.hypot(x - 5.5, z - 18.25) < shock(v.ruin[s]) }
+
+/// How bloody the end of the Heart left a tower.
+fn Scene.soaked(v: Scene, s: u64, cell: u32) -> f32 {
+    let d: f32 = std.f32.hypot(maul.cell_x(cell) - 5.5, maul.cell_z(cell) - 18.25)
+    if v.ruin[s] < BLAST || d > shock(v.ruin[s]) { 0.0 } else { std.f32.clamp(1.15 - d * 0.055, 0.0, 1.0) }
+}
+
+/// Draw a dying Heart, or the pieces of a dead one.
+fn Scene.remains(mut v: Scene, s: u64, ox: f32, oz: f32, time: f32) {
+    let u: f32 = v.ruin[s]
+    if u < BLAST {
+        // Faster and faster, and larger with every beat.
+        let k: f32 = u / BLAST
+        let beat: f32 = (k * k * 34.0 + time * 0.0).sin().abs()
+        let jx: f32 = if v.still { 0.0 } else { (time * 91.0).sin() * 0.07 * k }
+        v.put(atlas.HEART, Put { x: ox + 5.5 + jx, y: 0.36 + k * 0.12, z: oz + 18.25 + jx * 0.7, scale: 1.08 + 0.5 * k * k + beat * 0.12 * k, tall: 1.0 + beat * 0.1, row: -10.0 - beat * 2.6 - k * 1.8, flash: k * k * 0.45 })
+        v.light.add(ox + 5.5, oz + 18.0, 5.0 + k * 3.0, (1.4, 0.06, 0.05), 0.8 + beat * 1.3 + k)
+        return
+    }
+    let t: f32 = u - BLAST
+    if t < 0.5 {
+        let k: f32 = 1.0 - t * 2.0
+        v.light.add(ox + 5.5, oz + 16.5, 15.0, (1.8, 0.32, 0.2), k * k * 5.0)
+        v.mark((ox + 5.5, 1.1, oz + 18.2), (ox + 5.5, 1.1, oz + 18.2), 1.6 * (0.4 + t * 3.0), 0.0, (2.2 * k, 0.5 * k, 0.3 * k), 1.0)
+    }
+    let r: f32 = shock(u)
+    if r < 22.0 {
+        let k: f32 = 1.0 - r / 22.0
+        v.hoop(ox + 5.5, oz + 18.25, r, 0.1 + 0.14 * k, (1.7 * k, 0.14 * k, 0.1 * k), 64)
+        v.hoop(ox + 5.5, oz + 18.25, r * 0.86, 0.06, (0.9 * k, 0.05 * k, 0.05 * k), 48)
+    }
+    for i: u32 in 0..PIECES {
+        let p = piece(i, t)
+        let h: f32 = mesh.hash(i * 17 + 4)
+        let spin: f32 = if p.3 { h * 9.0 } else { h * 9.0 + t * (6.0 + h * 9.0) }
+        // The big ones have a little life in them yet.
+        let twitch: f32 = if t < 6.0 { std.f32.max((t * (7.0 + h * 5.0) + h * 20.0).sin(), 0.0) * (1.0 - t / 6.0) } else { 0.0 }
+        v.put(atlas.HEART, Put { x: ox + p.0, y: p.1 - 0.05, z: oz + p.2, yaw: spin, scale: 0.17 + h * 0.24, tall: if p.3 { 0.55 } else { 0.85 }, row: -10.0 - twitch * 1.5, lean_x: (spin * 1.3).sin() * 0.5, lean_z: (spin * 0.9).cos() * 0.4 })
+    }
+}
+
+/// How bloody the altar is: soaked, once the Heart has burst on it.
+fn Scene.drenched(v: Scene, s: u64) -> f32 { if v.ruin[s] >= BLAST { -1.0 } else { 0.0 } }

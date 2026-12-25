@@ -62,7 +62,7 @@ export const makeDaily = ({ blood, sound, card, big, open, home, state }) => {
       const who = make('input', { placeholder: 'Your name', maxLength: 14, autocomplete: 'off', enterKeyHint: 'done' }), f = make('form', { class: 'sayer' }, who, make('button', { class: 'key', type: 'submit', textContent: 'Join the board' })); who.setAttribute('aria-label', 'Your name');
       f.onsubmit = ev => { ev.preventDefault(); const n = clean(who.value); if (!n) return; store.set('name', n); who.blur(); send(n); }; box.append(f);
     }
-    card('over', make('h2', { textContent: s.won ? 'The Heart still beats' : 'The Heart has stopped' }), make('p', { textContent: 'Daily maze, ' + date(day) }),
+    card('over', make('h2', { textContent: s.won ? 'The Heart still beats' : 'Defeat' }), make('p', { textContent: 'Daily maze, ' + date(day) }),
       make('dl', {}, ...[['Levels cleared', s.levels], s.won ? ['Lives left', s.lives] : ['Killed', s.kills], ['Time', clock(s.seconds)]].flatMap(([a, b]) => [make('dt', { textContent: a }), make('dd', { textContent: b.toLocaleString() })])), box,
       make('div', { class: 'modes' }, make('div', { class: 'two' }, big('Play again', '', () => { store.set('daily', null); start({ day, tick: 0, log: [] }); }), big('Title', '', home))));
   };

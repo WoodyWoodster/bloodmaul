@@ -120,10 +120,13 @@ pub struct Board {
     away: Vec<Creep>
     /// How many have been passed on, which says who gets the next one where the way forks.
     forks: u32
-    /// The last maze before the Heart: few creeps of its own, and paid for standing there.
+    /// The last maze before the Heart: no creeps of its own, and paid for standing there.
     guard: bool
-    /// The cell where its own creeps come in.
+    /// The cell where its own creeps come in, and whether anything comes through the left and right
+    /// walls.
     door: u64
+    west: bool
+    east: bool
     fallen: bool
     newest: u32
 }
@@ -139,7 +142,7 @@ pub fn Board.new(seed: u64, side: u32) -> Board {
         elem: [0, 0, 0, 0, 0, 0]
         picks: 1, gold: 120.0, income: 0.0, lives: 20, wave: 0, clock: -1.0, live: 0, kills: 0, leaks: 0
         uid: 1, tick: 0, beat: 0.0, last_bonus: 0.0, payday: PAYDAY, war: false, done: 0, doomed: false, endless_gold: false
-        paced: false, relay: 0, away: [], forks: 0, guard: false, door: ENTRY, fallen: false, newest: 0
+        paced: false, relay: 0, away: [], forks: 0, guard: false, door: ENTRY, west: false, east: false, fallen: false, newest: 0
     }
     b.reroute()
     b
@@ -237,10 +240,13 @@ pub fn Refusal.code(r: Refusal) -> u32 {
     match r { .Taken => 1, .Poor => 2, .Locked => 3, .Sealed => 4, .Blocked => 5 }
 }
 
+/// Is this cell a way in through a side wall?
+pub fn Board.way_in(b: Board, c: u64) -> bool { (b.west && c == LEFT_DOOR) || (b.east && c == RIGHT_DOOR) }
+
 /// Could this tower go here right now?
 pub fn Board.allow(mut b: Board, kind: u32, cell: u32) fails { Refusal } {
     let c: u64 = cell.to_u64()
-    if c >= CELLS || c == ENTRY || c == b.door || c == EXIT || kind >= TOWER_KINDS { fail Refusal.Taken }
+    if c >= CELLS || c == ENTRY || b.way_in(c) || c == EXIT || kind >= TOWER_KINDS { fail Refusal.Taken }
     if b.cap(kind) == 0 { fail Refusal.Locked }
     let cost: f32 = def(kind, 1).cost
     if b.walls[c] != 0 {
@@ -251,7 +257,7 @@ pub fn Board.allow(mut b: Board, kind: u32, cell: u32) fails { Refusal } {
     }
     if b.gold < cost { fail Refusal.Poor }
     flood(b.walls, c, mut b.trial, mut b.queue)
-    if b.trial[ENTRY] >= FAR || b.trial[b.door] >= FAR { fail Refusal.Sealed }
+    if b.trial[ENTRY] >= FAR || (b.west && b.trial[LEFT_DOOR] >= FAR) || (b.east && b.trial[RIGHT_DOOR] >= FAR) { fail Refusal.Sealed }
     for i in 0..b.creeps.len() {
         let k = b.creeps[i]
         if k.alive && k.kind != BAT {
@@ -358,24 +364,17 @@ pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32,
     }
 }
 
-/// The Heart's own share of a level, and the gold for holding it, as a part of what a level pays.
-const GUARD_SHARE: f32 = 0.6
-const GUARD_PAY: f32 = 0.4
+/// What the Heart's keeper is paid for a level, as a part of what one of a gate's own is worth.
+const GUARD_PAY: f32 = 0.9
 /// How much tougher creeps are for every maze that still lies below them.
 const DEEPER: f32 = 0.15
 
-/// Level `n` as it comes to this field: tougher higher up, and fewer at the Heart, which never has
-/// a boss of its own. Thralls come there instead.
+/// Level `n` as it comes to this field: tougher higher up, and nothing at all at the Heart.
 pub fn Board.level(b: Board, n: u32) -> Wave {
     let w = wave(b.seed, n)
     w.hp = w.hp * (1.0 + b.relay.to_f32() * DEEPER)
-    if !b.guard { return w }
-    if !is_boss(w.kind) {
-        w.count = (w.count.to_f32() * GUARD_SHARE).ceil().to_u32()
-        return w
-    }
-    let pay: f32 = w.bounty * w.count.to_f32() * GUARD_SHARE
-    Wave { kind: THRALL, elem: w.elem, count: 8, hp: w.hp * creep_def(THRALL).hp / creep_def(w.kind).hp, bounty: pay / 8.0 }
+    if b.guard { w.count = 0 }
+    w
 }
 
 /// Start the next level. Calling it early pays for the seconds given up.
@@ -383,6 +382,11 @@ pub fn Board.call_wave(mut b: Board) needs { Show } {
     if b.clock > 0.0 && b.wave > 0 && !b.war { b.gold += (b.clock * 0.6).floor() }
     b.wave += 1
     let w = b.level(b.wave)
+    if b.guard {
+        b.clock = 0.0
+        Show.cue(30, 5.5, 1.0, b.side)
+        return
+    }
     let gap: f32 = creep_def(w.kind).gap
     let count: u32 = w.count
     if w.kind == LEECH {
@@ -999,10 +1003,15 @@ priv fn Board.spawn(mut b: Board) {
     }
 }
 
-/// A creep that got through a neighbor's maze comes in at the gate, as hurt as it was.
-pub fn Board.receive(mut b: Board, c: Creep) {
-    b.add_creep(c.kind, c.elem, c.full, c.bounty, ENTRY.to_u32(), cell_x(ENTRY.to_u32()), 0.0, c.prize)
+/// A creep that got through a neighbor's maze comes in at `cell`, as hurt as it was.
+pub fn Board.receive(mut b: Board, c: Creep, cell: u64) {
+    let x: f32 = if cell == LEFT_DOOR { -0.4 } else if cell == RIGHT_DOOR { W.to_f32() + 0.4 } else { cell_x(cell.to_u32()) }
+    b.add_creep(c.kind, c.elem, c.full, c.bounty, cell.to_u32(), x, if cell == ENTRY { 0.0 } else { cell_z(cell.to_u32()) }, c.prize)
     let i: u64 = b.newest.to_u64()
+    if cell != ENTRY {
+        b.creeps[i].z += b.creeps[i].lane * 0.8
+        b.creeps[i].yaw = if cell == LEFT_DOOR { 1.5708 } else { -1.5708 }
+    }
     b.creeps[i].hp = c.hp
     b.creeps[i].hops = c.hops - 1
     b.creeps[i].deed = c.deed

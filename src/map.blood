@@ -26,14 +26,8 @@ fn stretches(n: u64) -> Vec<(f32, f32, f32, f32)> {
     for a in 0..n {
         for right in [false, true] {
             let .Some(b) = maul.below(n, a, right) else { continue }
-            let p = maul.corner_of(n, a)
-            let q = maul.corner_of(n, b)
-            let bend: f32 = p.1 + maul.H.to_f32() + maul.ASIDE
-            let x0: f32 = p.0 + 5.5
-            let x1: f32 = q.0 + 5.5
-            out.push((x0, p.1 + 16.0, x0, bend))
-            if x0 != x1 { out.push((std.f32.min(x0, x1), bend, std.f32.max(x0, x1), bend)) }
-            out.push((x1, bend, x1, q.1))
+            let c = maul.corners(n, a, b)
+            for i in 1..c.len() { out.push((std.f32.min(c[i - 1].0, c[i].0), std.f32.min(c[i - 1].1, c[i].1), std.f32.max(c[i - 1].0, c[i].0), std.f32.max(c[i - 1].1, c[i].1))) }
         }
     }
     out
@@ -62,7 +56,9 @@ pub fn road_fires(n: u64) -> Vec<(f32, f32)> {
             let q = maul.corner_of(n, b)
             let bend: f32 = p.1 + maul.H.to_f32() + maul.ASIDE
             let list: Vec<(f32, f32)> = []
-            if p.0 == q.0 {
+            if maul.beside(n, a, b) {
+                list.push((p.0 + 5.5 + (if q.0 < p.0 { -3.6 } else { 3.6 }), bend + 1.7))
+            } else if p.0 == q.0 {
                 list.push((p.0 + 3.7, bend))
                 list.push((p.0 + 7.3, bend))
             } else {
@@ -91,15 +87,24 @@ pub fn map_stands(n: u64) -> Vec<Stand> {
         right = std.f32.max(right, c.0 + 11.0)
         foot = std.f32.max(foot, c.1 + 17.0)
         let door: u64 = maul.door_of(n, s)
-        let edge: f32 = if door == maul.LEFT_DOOR { -0.45 } else { 11.45 }
-        if door != maul.ENTRY {
+        let west: bool = door == maul.LEFT_DOOR
+        let east: bool = door == maul.RIGHT_DOOR
+        for a in 0..n {
+            if maul.below(n, a, false) == .Some(s) {
+                if maul.arrival(n, a, s) == maul.LEFT_DOOR { west = true }
+                if maul.arrival(n, a, s) == maul.RIGHT_DOOR { east = true }
+            }
+        }
+        if door == maul.LEFT_DOOR || door == maul.RIGHT_DOOR {
             // A smaller gate let into the side wall, turned a little toward the viewer.
             let turn: f32 = if door == maul.LEFT_DOOR { 1.08 } else { -1.08 }
             let x: f32 = if door == maul.LEFT_DOOR { -0.95 } else { 11.95 }
             for id in [GATE, PORTAL] { out.push(Stand { id, x: x + c.0, y: 0.0, z: 3.5 + c.1, yaw: turn, scale: 0.62 }) }
         }
         for d in stands() {
-            if door != maul.ENTRY && (d.id == GATE || d.id == PORTAL || (d.x - edge).abs() < 0.3 && d.z > 1.7 && d.z < 5.5) { continue }
+            if door != maul.ENTRY && (d.id == GATE || d.id == PORTAL) { continue }
+            // An opening wherever something comes through a wall.
+            if d.z > 1.7 && d.z < 5.5 && ((west && (d.x + 0.45).abs() < 0.3) || (east && (d.x - 11.45).abs() < 0.3)) { continue }
             let part: bool = d.id == GATE || d.id == PORTAL || d.id == POST || d.id == WALL || d.id == WALL_LOW || (d.id == ALTAR && s == n - 1)
             if part { out.push(Stand { x: d.x + c.0, z: d.z + c.1, ..d }) }
         }

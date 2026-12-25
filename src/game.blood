@@ -74,6 +74,14 @@ pub fn Game.party(mode: u32, seed: u64, hard: u32, seats: [u32]) -> Game {
             g.boards[s].paced = true
             g.boards[s].relay = steps_down(n, s)
             g.boards[s].door = door_of(n, s)
+            g.boards[s].west = g.boards[s].door == LEFT_DOOR
+            g.boards[s].east = g.boards[s].door == RIGHT_DOOR
+            for a in 0..n {
+                if below(n, a, false) == .Some(s) {
+                    if arrival(n, a, s) == LEFT_DOOR { g.boards[s].west = true }
+                    if arrival(n, a, s) == RIGHT_DOOR { g.boards[s].east = true }
+                }
+            }
             g.boards[s].guard = n > 1 && spot_of(n, s) == LAST_STAND
         }
     }
@@ -351,7 +359,7 @@ priv fn Game.travel(mut g: Game) {
         c.busy = 0.0
         w.c = c
         if w.d >= w.long {
-            g.boards[w.to].receive(c)
+            g.boards[w.to].receive(c, arrival(g.boards.len(), w.from, w.to))
             // In order, so that every machine agrees on who comes in first.
             for k in (i + 1)..g.road.len() { g.road[k - 1] = g.road[k] }
             g.road.truncate(g.road.len() - 1)
@@ -374,7 +382,6 @@ priv fn Game.judge(mut g: Game) needs { Show } {
         for s in 0..g.boards.len() {
             if g.boards[s].lives <= 0 && !g.boards[s].fallen {
                 g.boards[s].fall()
-                Show.cue(34, 5.5, 0.8, s.to_u32())
             }
             if !g.boards[s].fallen {
                 if last != 99 && last != g.seats[s].team { many = true }
@@ -391,7 +398,8 @@ priv fn Game.judge(mut g: Game) needs { Show } {
             if done { g.over = 1 }
         }
     }
-    if g.over != 0 { Show.cue(if g.over == 2 { 34 } else { 33 }, 5.5, 1.0, 0) }
+    // The end of a Heart has a sound of its own, and whoever draws it plays that.
+    if g.over != 0 && g.over != 2 && g.mode != WAR { Show.cue(33, 5.5, 1.0, 0) }
 }
 
 /// How the match stands for one player: 0 still on, 1 won, 2 lost.
