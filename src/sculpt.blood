@@ -32,6 +32,8 @@ const POST: u32 = 4
 const WEB: u32 = 5
 const GEM: u32 = 6
 const CAP: u32 = 7
+const MEAT: u32 = 8
+const DOME: u32 = 9
 
 @derive(Copy)
 pub struct Part {
@@ -50,6 +52,9 @@ pub struct Part {
     bone: u32
     reach: f32
     mid: mesh.V3
+    layer: u32
+    fine: f32
+    swell: f32
 }
 
 pub struct Clay {
@@ -62,10 +67,12 @@ pub struct Clay {
     rough: f32
     bone: u32
     cut: bool
+    layer: u32
+    fine: f32
 }
 
 pub fn Clay.new() -> Clay {
-    Clay { parts: [], mat: STONE, r: 0.5, g: 0.5, bl: 0.5, glow: 0.0, k: 0.03, rough: 0.0, bone: 0, cut: false }
+    Clay { parts: [], mat: STONE, r: 0.5, g: 0.5, bl: 0.5, glow: 0.0, k: 0.03, rough: 0.0, bone: 0, cut: false, layer: 0, fine: 1.0 }
 }
 
 /// Choose a material and color, with no light of its own.
@@ -84,11 +91,17 @@ pub fn Clay.soft(mut c: Clay, k: f32, rough: f32) {
     c.rough = rough
 }
 pub fn Clay.on(mut c: Clay, bone: u32) { c.bone = bone }
+/// Start on another piece. Shapes only melt into others of the same piece, so a plate lies on the
+/// skin instead of running into it. `fine` is its grid against the model's: under 1 for a face.
+pub fn Clay.piece(mut c: Clay, layer: u32, fine: f32) {
+    c.layer = layer
+    c.fine = fine
+}
 
 priv fn Clay.push(mut c: Clay, kind: u32, a: mesh.V3, b: mesh.V3, w: mesh.V3, r0: f32, r1: f32, mid: mesh.V3, reach: f32) {
     c.parts.push(Part {
         kind, cut: c.cut, a, b, c: w, r0, r1, k: c.k, rough: c.rough, mat: c.mat, r: c.r, g: c.g, bl: c.bl
-        glow: c.glow, bone: c.bone, mid, reach: reach + c.rough
+        glow: c.glow, bone: c.bone, mid, reach: reach + c.rough, layer: c.layer, fine: c.fine, swell: 0.0
     })
     c.cut = false
 }
@@ -100,6 +113,13 @@ pub fn Clay.limb(mut c: Clay, a: mesh.V3, b: mesh.V3, r0: f32, r1: f32) {
 }
 pub fn Clay.ball(mut c: Clay, a: mesh.V3, x: f32, y: f32, z: f32) {
     c.push(BALL, a, mesh.v(x, y, z), a, 0.0, 0.0, a, std.f32.max(x, std.f32.max(y, z)))
+}
+/// A muscle: thin where it is tied down at `a` and `b`, swelling by `swell` between them, and
+/// squashed to `flat` of its thickness along `face`.
+pub fn Clay.meat(mut c: Clay, a: mesh.V3, b: mesh.V3, r0: f32, swell: f32, r1: f32, face: mesh.V3, flat: f32) {
+    let l: f32 = len(mesh.sub(b, a)) * 0.5
+    c.push(MEAT, a, b, mesh.mul(mesh.unit(face), 1.0 / flat - 1.0), r0, r1, mesh.mix(a, b, 0.5), l + std.f32.max(r0, r1) + swell)
+    c.parts[c.parts.len() - 1].swell = swell
 }
 /// A block with worn edges: half sizes, wear, and a turn about the upright.
 pub fn Clay.box(mut c: Clay, a: mesh.V3, x: f32, y: f32, z: f32, wear: f32, turn: f32) {
@@ -127,6 +147,11 @@ pub fn Clay.gem(mut c: Clay, a: mesh.V3, b: mesh.V3, r: f32) {
 /// carving, it leaves whatever it covers whole.
 pub fn Clay.cap(mut c: Clay, a: mesh.V3, x: f32, y: f32, z: f32, under: mesh.V3, wide: f32) {
     c.push(CAP, a, mesh.v(x, y, z), mesh.add(a, under), wide, 0.0, a, std.f32.max(x, std.f32.max(y, z)))
+}
+/// Beaten plate: a ball cut off flat, kept only where it stands `from` or more along `way`. It is
+/// solid, and whatever it is worn over fills it.
+pub fn Clay.dome(mut c: Clay, a: mesh.V3, x: f32, y: f32, z: f32, way: mesh.V3, from: f32) {
+    c.push(DOME, a, mesh.v(x, y, z), mesh.unit(way), 0.0, from, a, std.f32.max(x, std.f32.max(y, z)))
 }
 /// The next shape is carved away instead of added.
 pub fn Clay.carve(mut c: Clay) { c.cut = true }
@@ -164,6 +189,24 @@ pub fn len(a: mesh.V3) -> f32 { mesh.dot(a, a).sqrt() }
 @inline
 priv fn clamp01(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
 
+/// Grow a shape by `k` about `o`.
+pub fn Part.scale(mut q: Part, o: mesh.V3, k: f32) {
+    q.a = mesh.add(o, mesh.mul(mesh.sub(q.a, o), k))
+    q.mid = mesh.add(o, mesh.mul(mesh.sub(q.mid, o), k))
+    match q.kind {
+        0 | 4 | 5 | 6 | 8 => { q.b = mesh.add(o, mesh.mul(mesh.sub(q.b, o), k)) }
+        1 | 2 | 7 | 9 => { q.b = mesh.mul(q.b, k) }
+        _ => {}
+    }
+    if q.kind == WEB || q.kind == CAP { q.c = mesh.add(o, mesh.mul(mesh.sub(q.c, o), k)) }
+    if q.kind != CAP { q.r0 = q.r0 * k }
+    if q.kind != BOX { q.r1 = q.r1 * k }
+    q.swell = q.swell * k
+    q.k = q.k * k
+    q.rough = q.rough * k
+    q.reach = q.reach * k
+}
+
 /// Distance from `p` to one shape.
 priv fn Part.dist(q: Part, p: mesh.V3) -> f32 {
     match q.kind {
@@ -199,6 +242,25 @@ priv fn Part.dist(q: Part, p: mesh.V3) -> f32 {
             box_dist(x, y, -1.0) - wear
         }
         5 => web_dist(p, q.a, q.b, q.c) - q.r0,
+        8 => {
+            let ab = mesh.sub(q.b, q.a)
+            let ap = mesh.sub(p, q.a)
+            let t: f32 = clamp01(mesh.dot(ap, ab) / (mesh.dot(ab, ab) + 0.0000001))
+            let v = mesh.sub(ap, mesh.mul(ab, t))
+            // Squash space along the face, then allow for how much it was squashed.
+            let k: f32 = len(q.c)
+            let n = mesh.mul(q.c, 1.0 / (k + 0.0000001))
+            let h: f32 = mesh.dot(v, n)
+            let u = mesh.add(v, mesh.mul(n, h * k))
+            let l: f32 = len(u)
+            let g: f32 = len(mesh.add(u, mesh.mul(n, mesh.dot(u, n) * k)))
+            let e: f32 = l - (q.r0 + (q.r1 - q.r0) * t + q.swell * 4.0 * t * (1.0 - t))
+            if g < 0.0001 { e } else { e * std.f32.max(l / g, 1.0 / (1.0 + k)) }
+        }
+        9 => {
+            let d = mesh.sub(p, q.a)
+            std.f32.max(egg(d, q.b), q.r1 - mesh.dot(d, q.c))
+        }
         7 => std.f32.max(egg(mesh.sub(p, q.a), q.b), -egg(mesh.sub(p, q.c), mesh.mul(q.b, q.r0))),
         _ => {
             let ab = mesh.sub(q.b, q.a)
@@ -322,7 +384,7 @@ pub fn Skin.vertex(mut s: Skin, p: mesh.V3, n: mesh.V3, shade: f32, rgb: (f32, f
 const CELLS: u64 = 5
 
 /// Is this shape too thin or too sharp for the grid? Then it is cut by hand instead.
-priv fn Part.fine(q: Part, h: f32) -> bool {
+priv fn Part.slight(q: Part, h: f32) -> bool {
     if q.cut { return false }
     match q.kind {
         6 => true,
@@ -340,16 +402,21 @@ pub fn Clay.bake(c: Clay, h: f32, mut out: Skin) {
     let body = Clay.new()
     let all: Vec<u32> = []
     for q in c.parts {
-        if !q.fine(h) {
+        if !q.slight(h * q.fine) {
             all.push(body.parts.len().to_u32())
             body.parts.push(q)
         }
     }
-    let solid: bool = false
-    for q in body.parts { if !q.cut { solid = true } }
-    if solid { body.cast(h, mut out) }
+    let done: Vec<u32> = []
+    for i in 0..body.parts.len() {
+        let l: u32 = body.parts[i].layer
+        if body.parts[i].cut || done.contains(l) { continue }
+        done.push(l)
+        body.cast(h * body.parts[i].fine, l, mut out)
+    }
     for q in c.parts {
-        if !q.fine(h) { continue }
+        let h: f32 = h * q.fine
+        if !q.slight(h) { continue }
         match q.kind {
             6 => body.crystal(q, all, mut out),
             3 => body.hoop(q, all, h, mut out),
@@ -370,13 +437,18 @@ pub fn Clay.plain(c: Clay, least: f32) -> Clay {
             3 => q.r1 * 1.4,
             _ => 1.0,
         }
-        if q.cut || r >= least { out.parts.push(q) }
+        if q.cut || r >= least {
+            // Nobody sees a crowd's faces.
+            let w = q
+            if least > 0.0 { w.fine = 1.0 }
+            out.parts.push(w)
+        }
     }
     out
 }
 
 priv fn Clay.dab(c: Clay, q: Part, near: Vec<u32>, p: mesh.V3, n: mesh.V3, mut out: Skin) {
-    let shade: f32 = if near.len() == 0 { 1.0 } else { c.shade(near.view_of()[0..near.len()], p, n) }
+    let shade: f32 = if near.len() == 0 { 1.0 } else { c.shade(near.view_of()[0..near.len()], near.view_of()[0..0], p, n) }
     out.vertex(p, n, shade, (q.r, q.g, q.bl), q.glow, q.mat, q.bone, q.bone, 0.0)
 }
 
@@ -442,20 +514,28 @@ priv fn Clay.hoop(c: Clay, q: Part, near: Vec<u32>, h: f32, mut out: Skin) {
     }
 }
 
-/// A small ball: eyes, rivets, knuckles.
+/// A small ball: eyes, rivets, knuckles. Whatever shines gets more sides, since it is looked at.
 priv fn Clay.bead(c: Clay, q: Part, near: Vec<u32>, mut out: Skin) {
     let o: u32 = out.count().to_u32()
-    for k: u32 in 0..4 {
-        let a: f32 = k.to_f32() * 1.047198
-        for i: u32 in 0..(if k == 0 || k == 3 { 1 } else { 6 }) {
-            let b: f32 = (i.to_f32() + k.to_f32() * 0.5) * 1.047198
+    let round: u32 = if q.glow != 0.0 { 10 } else { 6 }
+    let rows: u32 = if q.glow != 0.0 { 5 } else { 3 }
+    for k: u32 in 0..(rows + 1) {
+        let a: f32 = k.to_f32() * 3.1415927 / rows.to_f32()
+        for i: u32 in 0..(if k == 0 || k == rows { 1 } else { round }) {
+            let b: f32 = (i.to_f32() + k.to_f32() * 0.5) * 6.2831855 / round.to_f32()
             let n = mesh.v(a.sin() * b.cos(), a.cos(), a.sin() * b.sin())
             c.dab(q, near, mesh.add(q.a, mesh.v(n.x * q.b.x, n.y * q.b.y, n.z * q.b.z)), n, mut out)
         }
     }
-    for i: u32 in 0..6 {
-        let j: u32 = (i + 1) % 6
-        for k in [0u32, 1 + j, 1 + i, 1 + i, 1 + j, 7 + i, 1 + j, 7 + j, 7 + i, 13, 7 + i, 7 + j] { out.index.push(o + k) }
+    let last: u32 = 1 + (rows - 1) * round
+    for i: u32 in 0..round {
+        let j: u32 = (i + 1) % round
+        for t in [0u32, 1 + j, 1 + i] { out.index.push(o + t) }
+        for k: u32 in 0..(rows - 2) {
+            let a: u32 = 1 + k * round
+            for t in [a + i, a + j, a + round + i, a + j, a + round + j, a + round + i] { out.index.push(o + t) }
+        }
+        for t in [last, last - round + i, last - round + j] { out.index.push(o + t) }
     }
 }
 
@@ -494,11 +574,11 @@ priv fn Clay.spike(c: Clay, q: Part, near: Vec<u32>, h: f32, mut out: Skin) {
 
 /// Mesh the clay on a grid. Space is split into blocks first, and only blocks the surface passes
 /// through are looked at closely.
-priv fn Clay.cast(c: Clay, h: f32, mut out: Skin) {
+priv fn Clay.cast(c: Clay, h: f32, layer: u32, mut out: Skin) {
     let lo = mesh.v(1000.0, 1000.0, 1000.0)
     let hi = mesh.v(-1000.0, -1000.0, -1000.0)
     for q in c.parts {
-        if !q.cut {
+        if !q.cut && q.layer == layer {
             lo = mesh.v(std.f32.min(lo.x, q.mid.x - q.reach), std.f32.min(lo.y, q.mid.y - q.reach), std.f32.min(lo.z, q.mid.z - q.reach))
             hi = mesh.v(std.f32.max(hi.x, q.mid.x + q.reach), std.f32.max(hi.y, q.mid.y + q.reach), std.f32.max(hi.z, q.mid.z + q.reach))
         }
@@ -514,25 +594,46 @@ priv fn Clay.cast(c: Clay, h: f32, mut out: Skin) {
     let field: Vec<f32> = Vec.filled<f32>(nx * ny * nz, 1.0)
     let from: Vec<u32> = []
     let near: Vec<u32> = []
+    // What else stands close, only to be shaded by.
+    let past: Vec<u32> = []
+    let wide: Vec<u32> = []
     let half: f32 = h * CELLS.to_f32() * 0.5
     let diag: f32 = half * 1.7321
     let all: Vec<u32> = []
-    for i in 0..c.parts.len() { all.push(i.to_u32()) }
+    let rest: Vec<u32> = []
+    for i in 0..c.parts.len() {
+        if c.parts[i].layer == layer { all.push(i.to_u32()) } else if !c.parts[i].cut { rest.push(i.to_u32()) }
+    }
     for z in 0..bz {
         for y in 0..by {
             for x in 0..bx {
                 from.push(near.len().to_u32())
+                past.push(wide.len().to_u32())
                 let m = mesh.add(lo, mesh.v((x.to_f32() * 2.0 + 1.0) * half, (y.to_f32() * 2.0 + 1.0) * half, (z.to_f32() * 2.0 + 1.0) * half))
                 let close: f32 = 1000.0
-                for q in c.parts {
-                    if !q.cut { close = std.f32.min(close, len(mesh.sub(m, q.mid)) - q.reach) }
+                for i in all {
+                    let o: u64 = i.to_u64()
+                    if !c.parts[o].cut { close = std.f32.min(close, len(mesh.sub(m, c.parts[o].mid)) - c.parts[o].reach) }
                 }
                 if close > diag + 0.06 { continue }
                 let start: u64 = near.len()
-                for i in 0..c.parts.len() {
-                    if c.parts[i].dist(m) < diag * 2.0 + c.parts[i].k + 0.1 { near.push(i.to_u32()) }
+                for i in all {
+                    let o: u64 = i.to_u64()
+                    // What can shape the surface in this block; anything a little further only shades it.
+                    let far: f32 = diag + c.parts[o].k + c.parts[o].rough + h * 2.0
+                    let reach: f32 = std.f32.max(far, diag + 0.13)
+                    if len(mesh.sub(m, c.parts[o].mid)) - c.parts[o].reach > reach { continue }
+                    let d: f32 = c.parts[o].dist(m)
+                    if d < far { near.push(i) } else if d < reach && !c.parts[o].cut { wide.push(i) }
                 }
-                if near.len() == start { continue }
+                if near.len() == start {
+                    wide.truncate(past[past.len() - 1].to_u64())
+                    continue
+                }
+                for i in rest {
+                    let o: u64 = i.to_u64()
+                    if len(mesh.sub(m, c.parts[o].mid)) - c.parts[o].reach < diag + 0.13 && c.parts[o].dist(m) < diag + 0.13 { wide.push(i) }
+                }
                 for k in 0..(if z + 1 == bz { CELLS + 1 } else { CELLS }) {
                     for j in 0..(if y + 1 == by { CELLS + 1 } else { CELLS }) {
                         for i in 0..(if x + 1 == bx { CELLS + 1 } else { CELLS }) {
@@ -548,6 +649,7 @@ priv fn Clay.cast(c: Clay, h: f32, mut out: Skin) {
         }
     }
     from.push(near.len().to_u32())
+    past.push(wide.len().to_u32())
     // One vertex in every cell the surface crosses.
     let slot: Vec<u32> = Vec.filled<u32>(nx * ny * nz, 0)
     let base: u32 = out.count().to_u32()
@@ -581,7 +683,9 @@ priv fn Clay.cast(c: Clay, h: f32, mut out: Skin) {
                 let f0: u64 = from[block].to_u64()
                 let f1: u64 = from[block + 1].to_u64()
                 slot[o] = base + out.count().to_u32() - base + 1
-                if f1 > f0 { c.finish(near.view_of()[f0..f1], p, h, mut out) } else { c.finish(all.view_of()[0..all.len()], p, h, mut out) }
+                let g0: u64 = past[block].to_u64()
+                let g1: u64 = past[block + 1].to_u64()
+                if f1 > f0 { c.finish(near.view_of()[f0..f1], wide.view_of()[g0..g1], p, h, mut out) } else { c.finish(all.view_of()[0..all.len()], wide.view_of()[g0..g1], p, h, mut out) }
             }
         }
     }
@@ -648,19 +752,22 @@ priv fn join(mut out: Skin, a: u32, b: u32, c: u32, d: u32, flip: bool) {
 }
 
 /// Step off the surface and see how much sooner than expected something is met.
-priv fn Clay.shade(c: Clay, near: [u32], p: mesh.V3, n: mesh.V3) -> f32 {
+priv fn Clay.shade(c: Clay, near: [u32], wide: [u32], p: mesh.V3, n: mesh.V3) -> f32 {
     let shut: f32 = 0.0
     let fall: f32 = 1.0
     for i: u32 in 1..5 {
         let s: f32 = 0.012 + i.to_f32() * 0.026
-        shut += std.f32.max(s - c.dist(near, mesh.add(p, mesh.mul(n, s))), 0.0) * fall
+        let q = mesh.add(p, mesh.mul(n, s))
+        let d: f32 = c.dist(near, q)
+        for i in wide { d = std.f32.min(d, c.parts[i.to_u64()].dist(q)) }
+        shut += std.f32.max(s - d, 0.0) * fall
         fall = fall * 0.62
     }
     clamp01(1.0 - shut * 5.2)
 }
 
 /// Settle a vertex onto the true surface, then ask the clay about the spot.
-priv fn Clay.finish(c: Clay, near: [u32], p0: mesh.V3, h: f32, mut out: Skin) {
+priv fn Clay.finish(c: Clay, near: [u32], wide: [u32], p0: mesh.V3, h: f32, mut out: Skin) {
     let p = p0
     let e: f32 = h * 0.45
     let n = mesh.v(0.0, 1.0, 0.0)
@@ -673,7 +780,7 @@ priv fn Clay.finish(c: Clay, near: [u32], p0: mesh.V3, h: f32, mut out: Skin) {
         n = mesh.unit(mesh.v(a - b - f + g, f - a - b + g, b - a - f + g))
         if turn == 0 { p = mesh.sub(p, mesh.mul(n, std.f32.clamp(d, -h * 0.5, h * 0.5))) }
     }
-    let shade: f32 = c.shade(near, p, n)
+    let shade: f32 = c.shade(near, wide, p, n)
     // Blend color and bones by how close each shape is.
     let best: f32 = 1000.0
     let mat: u32 = 0
@@ -699,7 +806,7 @@ priv fn Clay.finish(c: Clay, near: [u32], p0: mesh.V3, h: f32, mut out: Skin) {
         let d: f32 = std.f32.max(q.dist(p).abs() - best, 0.0)
         if d > 0.12 { continue }
         if q.mat == mat && (q.glow == glow) {
-            let w: f32 = (-d * 90.0).exp()
+            let w: f32 = (-d * 55.0).exp()
             rgb = (rgb.0 + q.r * w, rgb.1 + q.g * w, rgb.2 + q.bl * w)
             all += w
         }
@@ -718,7 +825,37 @@ priv fn Clay.finish(c: Clay, near: [u32], p0: mesh.V3, h: f32, mut out: Skin) {
     for j: u64 in 0..6 { if j != i0 && ws[j] > ws[i1] { i1 = j } }
     let b1: u32 = if ids[i1] >= 200 || ids[i0] >= 200 { ids[i0] } else { ids[i1] }
     let w1: f32 = if b1 == ids[i0] { 0.0 } else { ws[i1] / (ws[i0] + ws[i1]) }
-    out.vertex(p, n, shade, (rgb.0 / all, rgb.1 / all, rgb.2 / all), glow, mat, ids[i0], b1, w1)
+    let ink: (f32, f32, f32) = (rgb.0 / all, rgb.1 / all, rgb.2 / all)
+    if glow == 0.0 {
+        // How far the ground falls away or rises just either side of here: ridges and creases.
+        let e: f32 = std.f32.max(h, 0.008) * 1.3
+        let ridge: f32 = clamp01((c.dist(near, mesh.sub(p, mesh.mul(n, e))) + e) / e * 1.6 - 0.12)
+        let crease: f32 = clamp01((e - c.dist(near, mesh.add(p, mesh.mul(n, e)))) / e * 1.9)
+        ink = paint(mat, ink, p, ridge, crease)
+    }
+    out.vertex(p, n, shade, ink, glow, mat, ids[i0], b1, w1)
+}
+
+/// Paint a spot by hand, as it were: dirt and old blood in the creases, wear along the ridges, and
+/// skin that is never one color for long.
+priv fn paint(mat: u32, c: (f32, f32, f32), p: mesh.V3, ridge: f32, crease: f32) -> (f32, f32, f32) {
+    let big: f32 = noise(mesh.mul(p, 6.3)) * 0.65 + noise(mesh.mul(p, 15.0)) * 0.35
+    let small: f32 = noise(mesh.mul(p, 41.0))
+    // Color in the creases, how strongly, how much the ridges lighten, and the blotches.
+    let (dirt, deep, wear, stain, much): ((f32, f32, f32), f32, f32, (f32, f32, f32), f32) = match mat {
+        FLESH => ((0.030, 0.006, 0.007), 0.86, 0.42, (0.50, 0.40, 0.50), 0.75),
+        BONE => ((0.050, 0.026, 0.014), 0.86, 0.30, (0.60, 0.50, 0.40), 0.62),
+        IRON => ((0.050, 0.020, 0.010), 0.75, 0.90, (0.72, 0.56, 0.46), 0.55),
+        BRASS => ((0.030, 0.030, 0.018), 0.80, 0.60, (0.60, 0.62, 0.55), 0.50),
+        HIDE => ((0.012, 0.008, 0.007), 0.75, 0.50, (0.62, 0.58, 0.58), 0.50),
+        WOOD => ((0.015, 0.009, 0.006), 0.70, 0.45, (0.68, 0.64, 0.62), 0.45),
+        GORE => ((0.025, 0.001, 0.002), 0.60, 0.25, (0.45, 0.40, 0.45), 0.50),
+        _ => ((c.0 * 0.3, c.1 * 0.3, c.2 * 0.3), 0.45, 0.22, (0.80, 0.80, 0.82), 0.30),
+    }
+    let b: f32 = clamp01(big * 1.5 + small * 0.35 + 0.28) * much
+    let k: f32 = crease * deep
+    let up: f32 = 1.0 + ridge * wear + small * 0.10
+    (std.f32.lerp(c.0 * std.f32.lerp(1.0, stain.0, b) * up, dirt.0, k), std.f32.lerp(c.1 * std.f32.lerp(1.0, stain.1, b) * up, dirt.1, k), std.f32.lerp(c.2 * std.f32.lerp(1.0, stain.2, b) * up, dirt.2, k))
 }
 
 test "a baked ball is closed, round and faces outward" {

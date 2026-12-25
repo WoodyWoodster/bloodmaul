@@ -7,8 +7,9 @@ pub const KINDS: u64 = 12
 pub const ACT: u64 = 40
 pub const ACTS: u64 = 1020
 
-/// Which frame shows creature `kind` a share `u` of the way through its deed.
-pub fn act_row(kind: u32, u: f32) -> f32 { (ACTS + (kind.to_u64() - 9) * (ACT + 1)).to_f32() + std.f32.clamp(u, 0.0, 0.999) * ACT.to_f32() }
+/// Which frame shows creature `kind` a share `u` of the way through its deed. The Duke's blow and
+/// his roar come after the others'.
+pub fn act_row(kind: u32, u: f32) -> f32 { (ACTS + (if kind == 8 { 3 } else { kind.to_u64() - 9 }) * (ACT + 1)).to_f32() + std.f32.clamp(u, 0.0, 0.999) * ACT.to_f32() }
 
 priv fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t: f32 = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
@@ -66,6 +67,46 @@ priv fn stand(move p: Vec<mesh.V3>) -> Pose {
     Pose { at: move p, side, hip }
 }
 
+// ── The Red Duke ──
+
+/// He stands on hooves, and carries a maul over his right shoulder. Joints 23 and 24 are the two
+/// ends of its haft.
+fn duke() -> Rig {
+    let r = two_legs(8)
+    r.rest.push(mesh.v(-0.36, 1.02, 0.50))
+    r.rest.push(mesh.v(-0.60, 1.86, -0.30))
+    r.bones.push(Bone { a: 23, b: 24 })
+    r
+}
+
+fn walk_duke(r: Rig, t: f32) -> Pose {
+    let p = walk_two(r, 8, t).at
+    let w: f32 = t * 6.283185
+    p[23] = worn(r, p, 23, (1, 2), (4, 8))
+    p[24] = worn(r, p, 24, (1, 2), (4, 8))
+    // The weight of it drops onto him after each step.
+    let k: f32 = 0.028 * (2.0 * w - 1.3).sin()
+    p[24] = mesh.add(p[24], mesh.v(0.0, k, k * 0.6))
+    reach(r, mut p, 8, mesh.mix(p[23], p[24], 0.20), mesh.v(-0.9, -0.5, -0.4))
+    stand(move p)
+}
+
+/// He throws his head back and lets them all hear him.
+fn roar(r: Rig, u: f32) -> Pose {
+    let s: f32 = u * 2.0
+    let on: f32 = smooth(0.0, 0.45, s) * (1.0 - smooth(1.55, 2.0, s))
+    let shake: f32 = on * 0.014 * (s * 47.0).sin()
+    let p = braced(r, 8, mesh.v(shake, on * 0.05, on * -0.07), on * -0.36, on * -0.10)
+    p[3] = mesh.add(p[2], rx(mesh.sub(p[3], p[2]), on * -0.30 + shake * 2.0))
+    p[23] = worn(r, p, 23, (1, 2), (4, 8))
+    p[24] = worn(r, p, 24, (1, 2), (4, 8))
+    reach(r, mut p, 8, mesh.mix(p[23], p[24], 0.20), mesh.v(-0.9, -0.5, -0.4))
+    // The free hand spreads wide, claws up.
+    reach(r, mut p, 4, mesh.mix(p[6], mesh.v(0.98 + shake, 1.16, 0.42), on), mesh.v(0.3, -1.0, -0.5))
+    p[7] = mesh.add(p[6], mesh.mix(mesh.sub(p[7], p[6]), mesh.v(0.08, 0.15, 0.11), on))
+    stand(move p)
+}
+
 // ── The Sexton ─────────────────────────────────────────────────────────────────────────────
 
 /// A digger of graves bent double under his load, with a maul as long as he is tall. Joints 23
@@ -76,7 +117,7 @@ pub fn digger() -> Rig {
     r.rest.push(mesh.v(-0.47, 1.70, -0.42))
     r.bones.push(Bone { a: 23, b: 24 })
     // His neck is no longer than his hat, and does not fold.
-    for t in [Bone { a: 23, b: 10 }, Bone { a: 23, b: 9 }, Bone { a: 3, b: 1 }, Bone { a: 3, b: 0 }] { r.ties.push(t) }
+    for t in [Bone { a: 3, b: 1 }, Bone { a: 3, b: 0 }] { r.ties.push(t) }
     r
 }
 pub const DIGGER: [mesh.V3; 15] = [
@@ -98,31 +139,32 @@ fn walk_digger(r: Rig, t: f32) -> Pose {
     stand(move p)
 }
 
-/// Up over his head with both hands, a breath, and down.
-fn slam(r: Rig, u: f32) -> Pose {
+/// Up over his head with both hands, a breath, and down. `g` is how big he is beside the Sexton,
+/// and `hold` where along the haft his right hand is shut.
+fn slam(r: Rig, kind: u32, g: f32, hold: f32, u: f32) -> Pose {
     let s: f32 = u * maul.SLAM
     let up: f32 = smooth(0.0, 0.72, s) * (1.0 - smooth(maul.SLAM_AT - 0.13, maul.SLAM_AT, s))
     let drop: f32 = smooth(maul.SLAM_AT - 0.13, maul.SLAM_AT, s)
     let back: f32 = smooth(maul.SLAM_AT + 0.26, maul.SLAM - 0.02, s)
     let down: f32 = drop * (1.0 - back)
     let settle: f32 = up * 0.12 * smooth(0.6, 0.95, s)
-    let p = braced(r, 9, mesh.v(0.0, up * 0.07 - down * 0.17, down * 0.06 - up * 0.07), up * -0.5 + down * 0.62 - settle, up * -0.12)
+    let p = braced(r, kind, mesh.v(0.0, (up * 0.07 - down * 0.17) * g, (down * 0.06 - up * 0.07) * g), up * -0.5 + down * 0.62 - settle, up * -0.12)
     // The head stays on what he is about to hit.
     p[3] = mesh.add(p[2], rx(mesh.sub(p[3], p[2]), up * 0.42 - down * 0.35))
     let long: f32 = sculpt.len(mesh.sub(r.rest[24], r.rest[23]))
     let a0 = worn(r, p, 23, (1, 2), (4, 8))
     let a1 = worn(r, p, 24, (1, 2), (4, 8))
-    let grip = mesh.v(-0.06, 1.50, 0.16)
+    let grip = mesh.v(-0.06 * g, 1.50 * g, 0.16 * g)
     // Which way the haft points: a quarter turn back from upright, then over and into the ground.
     let turn: f32 = -0.62 + 2.62 * drop
-    let swung = mesh.add(mesh.mix(grip, mesh.v(0.0, 0.62, 0.60), smooth(0.25, 1.0, drop)), mesh.v(0.0, 0.0, 0.42 * (drop * 3.14159).sin()))
+    let swung = mesh.add(mesh.mix(grip, mesh.v(0.0, 0.62 * g, 0.60 * g), smooth(0.25, 1.0, drop)), mesh.v(0.0, 0.0, 0.42 * g * (drop * 3.14159).sin()))
     let free: f32 = smooth(0.0, 0.6, s) * (1.0 - back)
     let low = mesh.mix(a0, swung, free)
     let far = mesh.mix(a1, mesh.add(swung, mesh.v(0.0, turn.cos() * long, turn.sin() * long)), free)
     p[23] = low
     p[24] = mesh.add(low, mesh.mul(mesh.unit(mesh.sub(far, low)), long))
-    reach(r, mut p, 8, mesh.mix(p[23], p[24], 0.16 + 0.2 * free), mesh.v(-0.9, -0.3, -0.3))
-    reach(r, mut p, 4, mesh.mix(p[6], mesh.mix(p[23], p[24], 0.05), free), mesh.v(0.9, -0.3, -0.3))
+    reach(r, mut p, 8, mesh.mix(p[23], p[24], hold), mesh.v(-0.9, -0.3, -0.3))
+    reach(r, mut p, 4, mesh.mix(p[6], mesh.mix(p[23], p[24], hold + 0.19), free), mesh.v(0.9, -0.3, -0.3))
     stand(move p)
 }
 
@@ -284,12 +326,15 @@ fn deeds(mut out: Vec<f32>) {
         for f: u64 in 0..(ACT + 1) {
             let u: f32 = f.to_f32() / ACT.to_f32()
             write_pose(r, match kind {
-                9 => slam(r, u),
+                9 => slam(r, 9, 1.0, 0.16, u),
                 10 => shed(r, u),
                 _ => toll(r, u),
             }, mut out)
         }
     }
+    let r = skeleton(8)
+    for f: u64 in 0..(ACT + 1) { write_pose(r, slam(r, 8, 1.24, 0.20, f.to_f32() / ACT.to_f32()), mut out) }
+    for f: u64 in 0..(ACT + 1) { write_pose(r, roar(r, f.to_f32() / ACT.to_f32()), mut out) }
 }
 
 test "a deed starts and ends where the walk begins" {
@@ -298,7 +343,7 @@ test "a deed starts and ends where the walk begins" {
         let from = walk(r, kind, 0.0)
         for u: f32 in [0.0f32, 1.0] {
             let p = match kind {
-                9 => slam(r, u),
+                9 => slam(r, 9, 1.0, 0.16, u),
                 10 => shed(r, u),
                 _ => toll(r, u),
             }
@@ -309,9 +354,9 @@ test "a deed starts and ends where the walk begins" {
 
 test "the maul comes down in front of him, and both hands stay on it" {
     let r = digger()
-    let p = slam(r, (maul.SLAM_AT + 0.05) / maul.SLAM).at
+    let p = slam(r, 9, 1.0, 0.16, (maul.SLAM_AT + 0.05) / maul.SLAM).at
     assert p[24].y < 0.3 && p[24].z > 1.1
-    let top = slam(r, 0.88 / maul.SLAM).at
+    let top = slam(r, 9, 1.0, 0.16, 0.88 / maul.SLAM).at
     assert top[24].y > 2.1
     for q in [6u64, 10] {
         let d: f32 = 9.0

@@ -86,12 +86,13 @@ void main() { vec3 p; mat3 m; pose(p, m); p.xz -= vec2(0.0); vW = p; vL = aPos; 
 const F_BODY = COMMON + `
 in vec3 vW, vL, vX, vY, vM; flat in uint vMat; in vec4 vC; in float vAO; flat in vec4 vI; flat in vec3 vT; flat in float vCast; out vec4 o;
 // Tile size, how deep its relief is, metalness, roughness scale. One row a material, in Blood's order.
-const vec4 STUFF[10] = vec4[10](vec4(1.05, 1.0, 0.0, 1.0), vec4(1.5, 0.8, 0.0, 0.85), vec4(2.2, 0.9, 0.0, 0.8), vec4(1.7, 0.7, 0.85, 0.95), vec4(1.6, 1.0, 0.0, 1.0),
+const vec4 STUFF[10] = vec4[10](vec4(1.05, 1.0, 0.0, 1.0), vec4(1.5, 0.8, 0.0, 0.85), vec4(2.6, 0.75, 0.0, 0.92), vec4(1.7, 0.6, 0.88, 0.85), vec4(1.6, 1.0, 0.0, 1.0),
   vec4(2.1, 0.9, 0.0, 1.0), vec4(1.1, 0.45, 0.0, 1.0), vec4(1.9, 1.0, 0.0, 0.85), vec4(2.3, 0.4, 0.95, 0.7), vec4(0.6, 0.0, 0.0, 0.4));
 void main() {
   if (vI.y < -0.5) { vec2 g = floor(gl_FragCoord.xy); if (mod(g.x + g.y, 2.0) < 0.5) discard; }
   vec4 st = STUFF[vMat]; vec3 rn = normalize(vM), w3 = pow(abs(rn), vec3(5.0)); w3 /= w3.x + w3.y + w3.z;
-  vec3 q = vL * st.x; float lod = log2(max(length(fwidth(q)) * 256.0 * 0.72, 1.0)), lay = float(vMat);
+  // Small creatures have finer skin than their masters.
+  vec3 q = vL * st.x * (vMat == 2u && vI.w >= 0.0 && vI.w < 680.0 ? 2.1 : 1.0); float lod = log2(max(length(fwidth(q)) * 256.0 * 0.72, 1.0)), lay = vMat == 8u ? 3.0 : float(vMat);
   // Wrap the tile on from three sides, bending the surface by its slope.
   vec4 t = vec4(0.0); vec3 bend = vec3(0.0);
   if (w3.x > 0.08) { vec4 s = textureLod(uTile, vec3(q.zy, lay), lod); t += s * w3.x; bend += vec3(0.0, s.z - 0.5, s.y - 0.5) * w3.x; }
@@ -118,17 +119,17 @@ void main() {
   // Light bleeds a little way round flesh.
   float soft = vCast < -0.5 ? 0.8 : vMat == 2u || vMat == 7u || vMat == 1u ? 0.22 : 0.0; float wrap = max((dot(n, uL) + soft) / (1.0 + soft), 0.0);
   // Light that goes in one side and comes out the other: thin and pale things glow against it.
-  float thru = vMat == 6u ? 1.0 : vMat == 7u ? 0.42 : vMat == 2u ? 0.4 : vMat == 1u ? 0.18 : 0.0; vec3 deepc = vec3(0.0);
-  if (thru > 0.0) { float back = pow(clamp(dot(v, -normalize(uL + n * 0.35)) * 0.5 + 0.55, 0.0, 1.0), 2.5) + 0.35 * pow(1.0 - nv, 2.0); vec3 stain = vMat == 6u ? (alb.r > alb.b ? vec3(1.0, 0.16, 0.18) : vec3(0.35, 0.75, 1.0)) : normalize(alb + 0.02) * vec3(1.3, 0.35, 0.3);
+  float thru = vMat == 6u ? 1.0 : vMat == 7u ? 0.42 : vMat == 2u ? 0.17 : vMat == 1u ? 0.14 : 0.0; vec3 deepc = vec3(0.0);
+  if (thru > 0.0) { float back = pow(clamp(dot(v, -normalize(uL + n * 0.35)) * 0.5 + 0.55, 0.0, 1.0), 2.5) + 0.35 * pow(1.0 - nv, 2.0); vec3 stain = vMat == 6u ? (alb.r > alb.b ? vec3(1.0, 0.16, 0.18) : vec3(0.35, 0.75, 1.0)) : normalize(alb + 0.02) * vec3(1.2, 0.42, 0.36);
     deepc = stain * thru * (MOON * back * 0.30 * (0.3 + 0.7 * s) + (uDirect > 0.5 ? vec3(0.35) : lamps(vW - n * 0.5, -n)) * 0.42) * (0.35 + 0.65 * ao) * (vMat == 6u ? 0.8 : 0.9); }
   if (vI.w >= 0.0) { dif *= 1.45; dif += 0.012; }
-  vec3 c = deepc + dif * (MOON * wrap * mix(s, 1.0, soft * 0.4) + (amb + lamp) * ao) + MOON * s * nl * F * min(ggx(nh, nv, max(nl, 0.05), rough), 9.0);
+  vec3 c = deepc + dif * (MOON * wrap * mix(s, 1.0, soft * 0.4) + (amb + lamp) * ao) + MOON * s * nl * F * min(ggx(nh, nv, max(nl, 0.05), rough), vMat == 5u ? 0.8 : 9.0);
   // What the surface reflects: the fires around it, and a slip of sky.
   vec3 r = reflect(-v, n), env; if (uDirect > 0.5) env = SKY * 2.5 * (r.y * 0.5 + 0.5) + vec3(1.0, 0.42, 0.16) * 1.6 * pow(max(dot(r, vec3(0.80, 0.10, 0.58)), 0.0), 4.0);
   else env = lamps(vW + vec3(r.x, 0.0, r.z) * (0.4 + rough * 0.5), r) * 0.75 + mix(BOUNCE, SKY * 1.7, r.y * 0.5 + 0.5);
-  c += env * (f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0)) * ao * (1.0 - rough * 0.55) * 1.5;
-  // A cold edge from the moon behind, so shapes read against the dark.
-  float rim = pow(1.0 - nv, 3.0) * smoothstep(-0.35, 0.6, dot(n, normalize(vec3(uL.x, 0.35, uL.z)))); c += rim * (vec3(0.20, 0.27, 0.42) * (vI.w >= 0.0 ? 2.7 : 0.5) + vec3(0.2, 0.5, 0.8) * chill) * ao;
+  c += env * (f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0)) * ao * (1.0 - rough * 0.55) * (vMat == 5u ? 0.5 : 1.5);
+  // A cold edge from the moon behind, so shapes read against the dark. Hair and cloth hardly take it.
+  float rim = (vMat == 5u ? 0.28 : 1.0) * pow(1.0 - nv, 3.0) * smoothstep(-0.35, 0.6, dot(n, normalize(vec3(uL.x, 0.35, uL.z)))); c += rim * (vec3(0.20, 0.27, 0.42) * (vI.w >= 0.0 ? 2.7 : 0.5) + vec3(0.2, 0.5, 0.8) * chill) * ao;
   if (vI.w >= 0.0) c += vT * pow(1.0 - nv, 2.2) * 0.13;
   c += glow * (1.0 - burnt * 0.6) + vec3(1.2, 0.22, 0.14) * clamp(vI.x, 0.0, 1.4) * 0.42 * (0.3 + 0.7 * pow(1.0 - nv, 1.5)) * step(-0.5, vI.y);
   if (vI.y < -1.5) c = c * 0.3 + vec3(0.75, 0.015, 0.02); else if (vI.y < -0.5) c = c * 1.3 + vec3(0.05, 0.10, 0.18);

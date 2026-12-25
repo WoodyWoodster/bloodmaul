@@ -11,7 +11,7 @@ export async function wake(bytes) {
     e, models: null, surfaces: [], poses: null,
     // Sculpt everything, giving the page a moment to breathe whenever a slice of time is up.
     async cast(progress) {
-      const V = 24 * 40000, I = 4 * 200000, pv = P(V), pi = P(I), pz = P(8), first = [], sizes = [], vs = [], is = []; let nv = 0, ni = 0, t = performance.now();
+      const V = 24 * 80000, I = 4 * 480000, pv = P(V), pi = P(I), pz = P(8), first = [], sizes = [], vs = [], is = []; let nv = 0, ni = 0, t = performance.now();
       for (let m = 0; m < N; m++) {
         e.bm_cast(m, pv, V / 4, pi, I / 4, pz, 2); const [v, n] = u32(pz, 2), x = u32(pi, n).slice(); for (let k = 0; k < n; k++) x[k] += nv;
         vs.push(u8(pv, v * 24).slice()); is.push(x); first.push(ni); sizes.push(n); nv += v; ni += n;

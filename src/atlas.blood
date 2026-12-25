@@ -29,7 +29,7 @@ pub const COUNT: u64 = 201
 pub fn build(id: u64, mut out: sculpt.Skin) {
     if id < PLINTH {
         let k: u32 = (id % CROWD).to_u32()
-        let grade: f32 = [1.25f32, 2.3, 4.0][id / CROWD]
+        let grade: f32 = [1.25f32, 1.9, 4.0][id / CROWD]
         let h: f32 = creatures.grain(k) * grade
         creatures.sculpt_of(k).plain(if id < CROWD { 0.0 } else if id < HORDE { h * 0.3 } else { h * 0.42 }).bake(h, mut out)
         if k == maul.BAT { creatures.wings(if id < HORDE { 4 } else { 2 }, mut out) }

@@ -122,8 +122,8 @@ pub fn two_legs(k: u32) -> Rig {
     } else {
         [mesh.v(0.0, 0.80, -0.03), mesh.v(0.0, 1.02, -0.02), mesh.v(0.0, 1.42, 0.08), mesh.v(0.0, 1.64, 0.22)
             mesh.v(0.42, 1.35, 0.03), mesh.v(0.60, 1.02, -0.01), mesh.v(0.65, 0.70, 0.12), mesh.v(0.655, 0.50, 0.17)
-            mesh.v(0.18, 0.78, -0.02), mesh.v(0.235, 0.46, 0.07), mesh.v(0.215, 0.14, -0.05), mesh.v(0.235, 0.04, 0.16)
-            mesh.v(0.0, 0.78, -0.16), mesh.v(0.0, 0.50, -0.34), mesh.v(0.0, 0.24, -0.56)]
+            mesh.v(0.18, 0.79, -0.02), mesh.v(0.25, 0.53, 0.15), mesh.v(0.225, 0.29, -0.15), mesh.v(0.245, 0.055, 0.02)
+            mesh.v(0.0, 0.80, -0.18), mesh.v(0.0, 0.52, -0.38), mesh.v(0.0, 0.26, -0.62)]
     }
     let rest: Vec<mesh.V3> = []
     for i: u64 in 0..4 { rest.push(p[i]) }
@@ -157,7 +157,7 @@ priv fn gait_of(kind: u32) -> Gait {
         3 => Gait { stride: 0.80, duty: 0.56, lift: 0.075, bob: 0.022, sway: 0.04, lean: 0.16, twist: 0.24, swing: 0.42, flex: 0.3, limp: 0.0, nod: 0.05, crouch: 0.02 },
         9 => Gait { stride: 0.92, duty: 0.62, lift: 0.11, bob: 0.035, sway: 0.085, lean: 0.1, twist: 0.16, swing: 0.3, flex: 0.45, limp: 0.25, nod: 0.05, crouch: 0.035 },
         11 => Gait { stride: 1.26, duty: 0.61, lift: 0.13, bob: 0.03, sway: 0.05, lean: 0.06, twist: 0.12, swing: 0.2, flex: 0.35, limp: 0.0, nod: 0.06, crouch: 0.03 },
-        _ => Gait { stride: 1.30, duty: 0.60, lift: 0.16, bob: 0.04, sway: 0.07, lean: 0.12, twist: 0.2, swing: 0.36, flex: 0.35, limp: 0.0, nod: 0.05, crouch: 0.045 },
+        _ => Gait { stride: 1.30, duty: 0.60, lift: 0.17, bob: 0.045, sway: 0.075, lean: 0.10, twist: 0.17, swing: 0.34, flex: 0.55, limp: 0.0, nod: 0.05, crouch: 0.05 },
     }
 }
 
@@ -467,6 +467,7 @@ pub fn skeleton(kind: u32) -> Rig {
         5 => lumps(1.0),
         6 => lumps(0.62),
         7 => worm(),
+        8 => duke(),
         9 => digger(),
         10 => brooder(),
         11 => ringer(),
@@ -485,6 +486,7 @@ pub fn walk(r: Rig, kind: u32, t: f32) -> Pose {
         9 => walk_digger(r, t),
         10 => crept(r, t, 1.0, 0.0, 0.0),
         11 => walk_ringer(r, t),
+        8 => walk_duke(r, t),
         _ => walk_two(r, kind, t),
     }
 }
@@ -538,6 +540,13 @@ priv fn fall(r: Rig, kind: u32, turn: u32, mut out: Vec<f32>) {
                 for b in r.bones { tie(r.rest, mut now, b, false) }
                 for b in r.ties { tie(r.rest, mut now, b, false) }
                 for b in r.stiff { tie(r.rest, mut now, b, true) }
+                // Whoever carries a maul dies with it in his hand.
+                if kind == 8 || kind == 9 {
+                    let gap = mesh.mul(mesh.sub(now[10], mesh.mix(now[23], now[24], if kind == 8 { 0.20 } else { 0.16 })), 0.5)
+                    now[10] = mesh.sub(now[10], gap)
+                    now[23] = mesh.add(now[23], gap)
+                    now[24] = mesh.add(now[24], gap)
+                }
                 for i in 0..now.len() {
                     if now[i].y < ground + floor {
                         now[i].y = ground + floor

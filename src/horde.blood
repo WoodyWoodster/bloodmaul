@@ -1,0 +1,744 @@
+/// The rank and file: thralls, hounds, brutes and bats.
+namespace creatures
+
+// ── Thrall: a corpse that was given a maul ─────────────────────────────────────────────────
+
+fn ashen(mut c: sculpt.Clay, k: f32) { c.of(sculpt.FLESH, 0.185 * k, 0.142 * k, 0.112 * k) }
+
+fn thrall(mut c: sculpt.Clay, r: rig.Rig) {
+    c.piece(0, 0.72)
+    ashen(mut c, 1.0)
+    trunk_of(mut c, Trunk { hip: at(r, 0), waist: at(r, 1), neck: at(r, 2), arm: at(r, 4), r: 0.074, w: 0.106, lean: 1.0, rough: 0.0008, low: 0, high: 1 })
+    c.on(1)
+    ashen(mut c, 1.15)
+    backbone(mut c, off(at(r, 2), 0.0, -0.01, -0.066), off(at(r, 0), 0.0, 0.03, -0.062), 9, 0.0125)
+    // Ribs that have worn through.
+    c.piece(1, 0.5)
+    bone_ink(mut c, 0.80)
+    c.soft(0.003, 0.0)
+    for i: u32 in 0..4 {
+        let y: f32 = 0.462 + i.to_f32() * 0.022
+        let w: f32 = 0.080 + i.to_f32() * 0.007
+        c.curve([mesh.v(0.040, y + 0.012, -0.052), mesh.v(w, y + 0.010, -0.010), mesh.v(w * 0.93, y - 0.004, 0.046), mesh.v(0.030, y - 0.014, 0.086)], 0.0072, 0.0052)
+    }
+    c.piece(0, 0.72)
+    c.on(2)
+    ashen(mut c, 0.95)
+    let h = off(at(r, 3), 0.0, -0.030, -0.018)
+    c.soft(0.016, 0.0006)
+    c.limb(off(at(r, 2), 0.0, -0.03, -0.012), off(h, 0.0, -0.030, -0.024), 0.036, 0.028)
+    c.soft(0.005, 0.0)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.limb(off(h, 0.034 * k, -0.030, -0.012), mesh.v(0.012 * k, 0.548, 0.076), 0.0085, 0.0075)
+        c.limb(off(h, 0.016 * k, -0.044, 0.010), mesh.v(0.008 * k, 0.552, 0.072), 0.0065, 0.0060)
+    }
+    let from: u64 = c.parts.len()
+    deadface(mut c, h, (0.200, 0.155, 0.120), 4, 0.42)
+    resize(mut c, from, h, 0.66)
+    for s: u64 in 0..2 {
+        let k: f32 = side(s.to_u32())
+        let a: u64 = 4 + s * 4
+        let b: u32 = 3 + (s * 3).to_u32()
+        c.piece(0, 0.72)
+        c.on(b)
+        ashen(mut c, 0.95)
+        upper_arm(mut c, at(r, a), at(r, a + 1), 0.043, k, 0.0008)
+        c.on(b + 1)
+        ashen(mut c, 0.72)
+        forearm(mut c, at(r, a + 1), at(r, a + 2), 0.041, k, 0.0008)
+        c.piece(2, 0.5)
+        if s == 0 {
+            c.on(b + 2)
+            ashen(mut c, 0.42)
+            claw_hand(mut c, at(r, a + 2), at(r, a + 3), 0.040, k, 0.45, (0.07, 0.055, 0.045), 0.0)
+        } else {
+            c.on(8)
+            ashen(mut c, 0.42)
+            fist(mut c, off(at(r, 11), 0.0, 0.012, 0.004), mesh.unit(mesh.v(0.0, 0.08, 0.37)), mesh.v(0.0, 1.0, 0.0), 0.0135, 0.040, (0.07, 0.055, 0.045), 0.0)
+        }
+        let l: u64 = 12 + s * 4
+        let g: u32 = 9 + (s * 3).to_u32()
+        c.piece(0, 0.72)
+        ashen(mut c, 0.88)
+        c.on(g)
+        thigh(mut c, at(r, l), at(r, l + 1), 0.049, k, 0.0008)
+        c.on(g + 1)
+        ashen(mut c, 0.66)
+        shin(mut c, at(r, l + 1), at(r, l + 2), 0.047, k, 0.0008)
+        c.on(g + 2)
+        ashen(mut c, 0.45)
+        c.soft(0.012, 0.0006)
+        c.limb(off(at(r, l + 2), 0.0, -0.012, -0.014), off(at(r, l + 3), 0.0, 0.004, -0.006), 0.021, 0.0165)
+        c.soft(0.004, 0.0)
+        for f: u32 in 0..4 {
+            let x: f32 = (f.to_f32() - 1.5) * 0.0125
+            c.of(sculpt.FLESH, 0.080, 0.062, 0.050)
+            c.limb(off(at(r, l + 3), x, 0.002, -0.006), off(at(r, l + 3), x * 1.45, -0.008, 0.026), 0.0085, 0.0072)
+            c.of(sculpt.BONE, 0.08, 0.06, 0.048)
+            c.limb(off(at(r, l + 3), x * 1.45, -0.005, 0.024), off(at(r, l + 3), x * 1.6, -0.015, 0.044), 0.0062, 0.001)
+        }
+        // Rotten wrappings.
+        c.of(sculpt.HIDE, 0.115, 0.088, 0.062)
+        c.soft(0.002, 0.0008)
+        c.piece(3, 0.5)
+        for i: u32 in 0..5 {
+            c.on(b + 1)
+            let q = mesh.mix(at(r, a + 1), at(r, a + 2), 0.42 + i.to_f32() * 0.115)
+            c.ring(q, plus(mesh.unit(mesh.sub(at(r, a + 2), at(r, a + 1))), mesh.v(1.0, 0.0, 0.0), if i % 2 == 0 { 0.25 } else { -0.22 }), 0.0205 - i.to_f32() * 0.0012, 0.0062)
+            c.on(g + 1)
+            let q2 = mesh.mix(at(r, l + 1), at(r, l + 2), 0.36 + i.to_f32() * 0.12)
+            c.ring(q2, plus(mesh.unit(mesh.sub(at(r, l + 2), at(r, l + 1))), mesh.v(1.0, 0.0, 0.0), if i % 2 == 0 { 0.22 } else { -0.25 }), 0.0265 - i.to_f32() * 0.0022, 0.0068)
+        }
+    }
+    // A kettle helm, dented, rusted through on one side, and somebody else's horns on it.
+    c.on(2)
+    c.piece(10, 0.44)
+    iron_ink(mut c, 0.62)
+    c.soft(0.006, 0.0008)
+    c.dome(off(h, 0.0, 0.016, -0.014), 0.074, 0.072, 0.082, mesh.v(0.0, 1.0, 0.10), 0.006)
+    c.carve()
+    c.ball(off(h, 0.060, 0.058, 0.040), 0.022, 0.026, 0.024)
+    c.limb(off(h, 0.0, 0.086, -0.070), off(h, 0.0, 0.082, 0.050), 0.0085, 0.0085)
+    c.piece(11, 0.42)
+    c.soft(0.003, 0.0)
+    c.ring(off(h, 0.0, 0.024, -0.013), mesh.v(0.0, 1.0, 0.10), 0.079, 0.0095)
+    // The nasal comes down between the eyes.
+    c.meat(off(h, 0.0, 0.030, 0.068), off(h, 0.0, -0.024, 0.082), 0.0085, 0.001, 0.0065, mesh.v(0.0, 0.0, 1.0), 0.5)
+    brass_ink(mut c, 0.8)
+    c.soft(0.001, 0.0)
+    for i: u32 in 0..10 {
+        let a: f32 = i.to_f32() * 0.628 + 0.31
+        c.ball(off(h, a.sin() * 0.088, 0.024 - a.cos() * 0.008, a.cos() * 0.088 - 0.013), 0.0052, 0.0052, 0.0052)
+    }
+    let dark = (0.060f32, 0.044f32, 0.034f32)
+    let pale = (0.36f32, 0.27f32, 0.165f32)
+    c.piece(12, 0.45)
+    great_horn(mut c, [off(h, 0.056, 0.050, -0.012), off(h, 0.098, 0.066, -0.014), off(h, 0.124, 0.108, 0.006), off(h, 0.114, 0.158, 0.034)], 0.0175, 8, dark, pale)
+    c.piece(13, 0.45)
+    great_horn(mut c, [off(h, -0.056, 0.050, -0.012), off(h, -0.096, 0.064, -0.014), off(h, -0.116, 0.092, 0.000)], 0.0175, 5, dark, dark)
+    // One spaulder, three lames, strapped over the ribs.
+    c.on(3)
+    let up = mesh.unit(mesh.v(0.62, 0.78, 0.0))
+    for i: u32 in 0..3 {
+        let u: f32 = i.to_f32()
+        c.piece(14 + i, 0.5)
+        iron_ink(mut c, 0.72 - u * 0.08)
+        c.soft(0.003, 0.0005)
+        let q = plus(off(at(r, 4), 0.004, 0.004, 0.0), up, u * -0.017)
+        c.dome(q, 0.057 - u * 0.004, 0.057 - u * 0.004, 0.061 - u * 0.004, up, if i == 0 { 0.012 } else { -0.002 })
+        c.piece(20 + i, 0.5)
+        iron_ink(mut c, 1.1)
+        c.ring(plus(q, up, if i == 0 { 0.012 } else { -0.002 }), up, 0.0575 - u * 0.004, 0.0040)
+    }
+    c.piece(17, 0.5)
+    iron_ink(mut c, 1.0)
+    c.soft(0.002, 0.0)
+    for i: u32 in 0..3 {
+        let u: f32 = i.to_f32()
+        let q = off(at(r, 4), 0.012 + u * 0.018, 0.052 - u * 0.010, 0.012 - u * 0.010)
+        c.horn([q, off(q, 0.012 + u * 0.010, 0.030 - u * 0.006, 0.002), off(q, 0.026 + u * 0.018, 0.062 - u * 0.016, 0.010)], 0.0105, 0.001)
+    }
+    c.on(1)
+    c.of(sculpt.HIDE, 0.050, 0.030, 0.022)
+    c.curve([mesh.v(0.085, 0.560, 0.055), mesh.v(0.030, 0.520, 0.098), mesh.v(-0.050, 0.470, 0.088), mesh.v(-0.092, 0.430, 0.030)], 0.0085, 0.0085)
+    c.curve([mesh.v(0.085, 0.560, -0.020), mesh.v(0.030, 0.520, -0.062), mesh.v(-0.050, 0.470, -0.062), mesh.v(-0.092, 0.430, -0.010)], 0.0085, 0.0085)
+    // Belt and rags.
+    c.on(0)
+    c.piece(18, 0.55)
+    girdle(mut c, off(at(r, 0), 0.0, 0.016, 0.008), 0.080, 0.070, 0.0120)
+    iron_ink(mut c, 1.0)
+    c.ring(off(at(r, 0), 0.0, 0.016, 0.086), mesh.v(0.0, 0.0, 1.0), 0.017, 0.0045)
+    c.piece(19, 0.5)
+    for i: u32 in 0..11 {
+        let a: f32 = i.to_f32() * 0.5712 + 0.2
+        let d: f32 = 0.075 + mesh.hash(i * 5 + 3) * 0.055
+        let q = off(at(r, 0), a.sin() * 0.076, 0.006, a.cos() * 0.066 + 0.006)
+        let back: bool = a.cos() < -0.3
+        c.on(if back { 15 } else { 0 })
+        c.of(sculpt.HIDE, 0.085 + mesh.hash(i) * 0.03, 0.020, 0.020)
+        c.soft(0.004, 0.0012)
+        c.meat(q, off(q, a.sin() * 0.018, -d, a.cos() * 0.022), 0.0165, 0.004, 0.0065, mesh.v(a.sin(), 0.0, a.cos()), 0.42)
+    }
+    // The maul, in the right fist: a tree's root ball bound in iron.
+    c.on(8)
+    let g0 = off(at(r, 11), 0.0, 0.012, 0.004)
+    c.piece(30, 0.5)
+    c.of(sculpt.WOOD, 0.105, 0.064, 0.040)
+    c.soft(0.003, 0.0016)
+    c.curve([off(g0, 0.0, -0.030, -0.130), off(g0, 0.003, -0.004, -0.010), off(g0, -0.003, 0.022, 0.110), off(g0, 0.0, 0.050, 0.235)], 0.0105, 0.0140)
+    c.piece(31, 0.46)
+    iron_ink(mut c, 0.80)
+    c.soft(0.010, 0.0014)
+    c.post(off(g0, -0.066, 0.050, 0.225), off(g0, 0.066, 0.050, 0.225), 0.036, 0.036)
+    c.post(off(g0, -0.076, 0.050, 0.225), off(g0, -0.050, 0.050, 0.225), 0.044, 0.041)
+    c.post(off(g0, 0.076, 0.050, 0.225), off(g0, 0.050, 0.050, 0.225), 0.044, 0.041)
+    c.piece(32, 0.46)
+    iron_ink(mut c, 1.25)
+    c.soft(0.002, 0.0)
+    for x in [-0.032f32, 0.032] { c.ring(off(g0, x, 0.050, 0.225), mesh.v(1.0, 0.0, 0.0), 0.0375, 0.0065) }
+    for i: u32 in 0..5 {
+        let a: f32 = i.to_f32() * 1.2566
+        for x in [-0.075f32, 0.075] { c.limb(off(g0, x, 0.050 + a.sin() * 0.024, 0.225 + a.cos() * 0.024), off(g0, x * 1.22, 0.050 + a.sin() * 0.027, 0.225 + a.cos() * 0.027), 0.0085, 0.001) }
+    }
+    c.of(sculpt.HIDE, 0.060, 0.038, 0.028)
+    for i: u32 in 0..7 { c.ring(off(g0, 0.0, -0.022 + i.to_f32() * 0.0022, -0.095 + i.to_f32() * 0.0115), mesh.v(0.15, 0.2, 1.0), 0.0118, 0.0042) }
+}
+
+// ── Hound: flayed, with the skull of whatever it was ───────────────────────────────────────
+
+fn pitch(mut c: sculpt.Clay, k: f32) { c.of(sculpt.FLESH, 0.088 * k, 0.040 * k, 0.036 * k) }
+fn flayed(mut c: sculpt.Clay, k: f32) { c.of(sculpt.GORE, 0.200 * k, 0.018 * k, 0.018 * k) }
+
+fn hound(mut c: sculpt.Clay, r: rig.Rig) {
+    c.piece(0, 0.60)
+    // Deep chest, tucked belly.
+    pitch(mut c, 1.0)
+    c.soft(0.035, 0.0010)
+    c.on(1)
+    c.ball(mesh.v(0.0, 0.340, 0.085), 0.082, 0.108, 0.135)
+    c.limb(mesh.v(0.0, 0.355, 0.050), mesh.v(0.0, 0.350, -0.060), 0.080, 0.052)
+    c.on(0)
+    c.limb(mesh.v(0.0, 0.352, -0.050), mesh.v(0.0, 0.340, -0.205), 0.053, 0.060)
+    c.soft(0.010, 0.0008)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.on(1)
+        pitch(mut c, 0.9)
+        // Along the spine, over the shoulder, and the web between leg and chest.
+        c.meat(mesh.v(0.030 * k, 0.420, 0.130), mesh.v(0.026 * k, 0.396, -0.190), 0.020, 0.010, 0.018, mesh.v(0.0, 1.0, 0.0), 0.8)
+        c.meat(mesh.v(0.030 * k, 0.440, 0.170), mesh.v(0.082 * k, 0.330, 0.130), 0.024, 0.024, 0.020, mesh.v(k, 0.3, 0.0), 0.65)
+        c.meat(mesh.v(0.030 * k, 0.260, 0.180), mesh.v(0.070 * k, 0.330, 0.200), 0.022, 0.020, 0.020, mesh.v(k * 0.4, 0.0, 1.0), 0.7)
+        flayed(mut c, 1.0)
+        c.meat(mesh.v(0.074 * k, 0.392, 0.020), mesh.v(0.060 * k, 0.268, 0.090), 0.014, 0.020, 0.010, mesh.v(k, 0.0, 0.0), 0.5)
+        c.on(0)
+        c.meat(mesh.v(0.062 * k, 0.300, 0.010), mesh.v(0.046 * k, 0.330, -0.170), 0.012, 0.013, 0.012, mesh.v(k, -0.4, 0.0), 0.6)
+    }
+    // Bare ribs over wet meat.
+    c.piece(1, 0.5)
+    bone_ink(mut c, 0.95)
+    c.soft(0.003, 0.0)
+    c.on(1)
+    for i: u32 in 0..6 {
+        let z: f32 = 0.105 - i.to_f32() * 0.031
+        let d: f32 = 0.0865 - i.to_f32() * 0.0050
+        for s: u32 in 0..2 {
+            let k: f32 = side(s)
+            c.curve([mesh.v(0.018 * k, 0.432 - i.to_f32() * 0.006, z + 0.006), mesh.v((d - 0.012) * k, 0.408, z), mesh.v(d * k, 0.345, z - 0.012), mesh.v(d * 0.72 * k, 0.268 + i.to_f32() * 0.009, z - 0.006)], 0.0072, 0.0048)
+        }
+    }
+    // Hackles: a crest of quills, longest over the shoulder.
+    c.piece(2, 0.6)
+    for i: u32 in 0..30 {
+        let u: f32 = i.to_f32() / 29.0
+        let z: f32 = 0.235 - u * 0.470
+        let y: f32 = 0.455 - u * 0.062 - (if u < 0.12 { (0.12 - u) * -0.25 } else { 0.0 })
+        let l: f32 = (0.090 - (u - 0.28).abs() * 0.075) * (0.7 + 0.55 * mesh.hash(i * 7 + 2))
+        let x: f32 = (mesh.hash(i * 3 + 1) - 0.5) * 0.030
+        c.on(if z > 0.150 { 2 } else if z > -0.040 { 1 } else { 0 })
+        c.of(sculpt.HIDE, 0.036, 0.024, 0.022)
+        c.soft(0.003, 0.0)
+        c.horn([mesh.v(x, y - 0.034, z), mesh.v(x * 1.6, y + l * 0.45, z - l * 0.40), mesh.v(x * 2.2, y + l * 0.72, z - l * 1.10)], 0.0135, 0.0012)
+    }
+    // Neck.
+    c.piece(0, 0.60)
+    c.on(2)
+    pitch(mut c, 0.95)
+    c.soft(0.024, 0.0008)
+    let h = at(r, 3)
+    c.limb(off(at(r, 2), 0.0, 0.006, 0.010), off(h, 0.0, -0.004, -0.030), 0.070, 0.047)
+    c.soft(0.008, 0.0)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        flayed(mut c, 0.95)
+        c.meat(off(h, 0.036 * k, -0.018, -0.026), mesh.v(0.040 * k, 0.292, 0.196), 0.017, 0.016, 0.017, mesh.v(k, 0.0, 0.4), 0.75)
+        pitch(mut c, 0.9)
+        c.meat(off(h, 0.024 * k, 0.026, -0.036), mesh.v(0.034 * k, 0.420, 0.150), 0.020, 0.014, 0.022, mesh.v(k, 1.0, 0.0), 0.8)
+        c.limb(off(h, 0.012 * k, -0.040, -0.014), mesh.v(0.010 * k, 0.268, 0.218), 0.0095, 0.0095)
+    }
+    // The skull: a long jaw, bare to the bone from the eyes forward.
+    c.on(3)
+    c.piece(4, 0.45)
+    bone_ink(mut c, 1.05)
+    c.soft(0.016, 0.0010)
+    c.ball(off(h, 0.0, 0.010, 0.000), 0.047, 0.043, 0.058)
+    c.limb(off(h, 0.0, 0.002, 0.040), off(h, 0.0, -0.024, 0.150), 0.034, 0.0185)
+    c.soft(0.007, 0.0)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.meat(off(h, 0.008 * k, 0.034, 0.060), off(h, 0.046 * k, 0.034, 0.020), 0.010, 0.005, 0.008, mesh.v(0.0, 1.0, 0.0), 0.7)
+        c.meat(off(h, 0.026 * k, -0.016, 0.074), off(h, 0.056 * k, -0.010, -0.004), 0.009, 0.004, 0.008, mesh.v(0.0, 1.0, 0.0), 0.7)
+        c.meat(off(h, 0.016 * k, -0.024, 0.150), off(h, 0.026 * k, -0.016, 0.070), 0.009, 0.002, 0.010, mesh.v(k, 0.0, 0.0), 0.7)
+        c.carve()
+        c.ball(off(h, 0.036 * k, 0.012, 0.044), 0.0165, 0.0145, 0.0200)
+        c.carve()
+        c.ball(off(h, 0.054 * k, -0.002, 0.012), 0.016, 0.013, 0.024)
+        c.carve()
+        c.limb(off(h, 0.006 * k, -0.008, 0.166), off(h, 0.008 * k, -0.004, 0.138), 0.0060, 0.0045)
+    }
+    c.limb(off(h, 0.0, 0.048, -0.040), off(h, 0.0, 0.040, 0.030), 0.0075, 0.0040)
+    // Lower jaw, hung wide.
+    c.piece(5, 0.45)
+    c.soft(0.006, 0.0006)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.meat(off(h, 0.042 * k, -0.026, 0.002), off(h, 0.012 * k, -0.088, 0.128), 0.0125, 0.0035, 0.0100, mesh.v(k, 0.0, 0.0), 0.6)
+        c.meat(off(h, 0.044 * k, 0.000, -0.012), off(h, 0.040 * k, -0.044, 0.012), 0.0110, 0.002, 0.0110, mesh.v(k, 0.0, 0.0), 0.5)
+    }
+    c.limb(off(h, -0.010, -0.088, 0.130), off(h, 0.010, -0.088, 0.130), 0.0105, 0.0105)
+    c.piece(6, 0.5)
+    flayed(mut c, 0.75)
+    c.soft(0.008, 0.0)
+    c.ball(off(h, 0.0, -0.028, 0.010), 0.034, 0.026, 0.040)
+    // Muscle that works the jaw, and a tongue.
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.meat(off(h, 0.044 * k, 0.026, -0.016), off(h, 0.036 * k, -0.050, 0.034), 0.0105, 0.010, 0.0085, mesh.v(k, 0.0, 0.0), 0.55)
+    }
+    c.curve([off(h, 0.0, -0.040, 0.030), off(h, 0.004, -0.056, 0.080), off(h, 0.012, -0.068, 0.122), off(h, 0.022, -0.100, 0.142)], 0.0110, 0.0055)
+    c.piece(7, 0.40)
+    c.of(sculpt.BONE, 0.46, 0.37, 0.23)
+    c.soft(0.002, 0.0)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        for i: u32 in 0..7 {
+            let u: f32 = i.to_f32() / 6.0
+            let big: f32 = if i == 5 { 2.1 } else { 0.85 + 0.4 * mesh.hash(i * 5 + 1) }
+            let q = off(h, (0.031 - u * 0.014) * k, -0.022 - u * 0.012, 0.058 + u * 0.094)
+            c.horn([q, off(q, 0.002 * k, -0.009 * big, 0.001), off(q, -0.001 * k, -0.019 * big, -0.003)], 0.0056 + 0.0012 * big, 0.0008)
+            let w = off(h, (0.033 - u * 0.020) * k, -0.044 - u * 0.034, 0.040 + u * 0.086)
+            c.horn([w, off(w, 0.002 * k, 0.008 * big, 0.003), off(w, 0.0, 0.017 * big, 0.002)], 0.0052 + 0.0010 * big, 0.0008)
+        }
+        eye(mut c, off(h, 0.032 * k, 0.012, 0.040), 0.0095)
+        c.of(sculpt.BONE, 0.46, 0.37, 0.23)
+    }
+    let dark = (0.050f32, 0.038f32, 0.032f32)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.piece(8, 0.5)
+        great_horn(mut c, [off(h, 0.026 * k, 0.042, -0.004), off(h, 0.050 * k, 0.082, -0.024), off(h, 0.052 * k, 0.112, -0.070), off(h, 0.036 * k, 0.120, -0.122)], 0.0135, 7, dark, (0.26, 0.19, 0.12))
+        c.piece(9, 0.5)
+        pitch(mut c, 0.8)
+        c.soft(0.004, 0.0)
+        c.meat(off(h, 0.042 * k, 0.020, -0.026), off(h, 0.092 * k, 0.030, -0.080), 0.0110, 0.0100, 0.0020, mesh.v(0.0, 0.4, 1.0), 0.35)
+    }
+    for s: u64 in 0..2 {
+        let k: f32 = side(s.to_u32())
+        let f: u64 = 5 + s * 3
+        let b: u32 = 4 + (s * 2).to_u32()
+        c.piece(0, 0.60)
+        pitch(mut c, 0.95)
+        c.on(b)
+        c.soft(0.020, 0.0008)
+        c.limb(off(at(r, f), 0.0, 0.020, 0.0), at(r, f + 1), 0.040, 0.021)
+        c.soft(0.006, 0.0006)
+        c.meat(off(at(r, f), 0.016 * k, 0.040, 0.010), off(at(r, f + 1), 0.010 * k, 0.020, -0.010), 0.020, 0.018, 0.010, mesh.v(k, 0.0, 0.3), 0.8)
+        flayed(mut c, 0.95)
+        c.meat(off(at(r, f), 0.004 * k, 0.010, -0.036), off(at(r, f + 1), 0.002 * k, 0.000, -0.014), 0.018, 0.016, 0.008, mesh.v(k, 0.0, 0.0), 0.8)
+        pitch(mut c, 0.75)
+        c.on(b + 1)
+        c.soft(0.010, 0.0006)
+        c.limb(at(r, f + 1), at(r, f + 2), 0.0190, 0.0142)
+        c.soft(0.004, 0.0)
+        c.meat(off(at(r, f + 1), 0.006 * k, 0.010, 0.010), mesh.mix(at(r, f + 1), at(r, f + 2), 0.72), 0.010, 0.011, 0.004, mesh.v(0.0, 0.0, 1.0), 0.9)
+        c.meat(off(at(r, f + 1), 0.0, 0.006, -0.012), mesh.mix(at(r, f + 1), at(r, f + 2), 0.80), 0.009, 0.009, 0.004, mesh.v(0.0, 0.0, 1.0), 0.9)
+        dog_paw(mut c, at(r, f + 2))
+        let h1: u64 = 11 + s * 4
+        let g: u32 = 8 + (s * 3).to_u32()
+        c.piece(0, 0.60)
+        pitch(mut c, 0.95)
+        c.on(g)
+        c.soft(0.024, 0.0008)
+        c.limb(off(at(r, h1), 0.0, 0.010, 0.0), at(r, h1 + 1), 0.050, 0.025)
+        c.soft(0.007, 0.0006)
+        c.meat(off(at(r, h1), 0.018 * k, 0.030, 0.026), off(at(r, h1 + 1), 0.010 * k, 0.004, 0.012), 0.022, 0.024, 0.010, mesh.v(k, 0.0, 0.0), 0.75)
+        flayed(mut c, 1.0)
+        c.meat(off(at(r, h1), 0.016 * k, 0.020, -0.036), off(at(r, h1 + 1), 0.012 * k, -0.030, -0.030), 0.022, 0.026, 0.009, mesh.v(k, 0.0, 0.0), 0.75)
+        c.on(g + 1)
+        pitch(mut c, 0.8)
+        c.soft(0.010, 0.0006)
+        c.limb(at(r, h1 + 1), at(r, h1 + 2), 0.0240, 0.0150)
+        c.soft(0.004, 0.0)
+        c.meat(off(at(r, h1 + 1), 0.006 * k, 0.004, -0.012), mesh.mix(at(r, h1 + 1), at(r, h1 + 2), 0.75), 0.011, 0.013, 0.004, mesh.v(0.0, 0.0, 1.0), 0.9)
+        c.limb(mesh.mix(at(r, h1 + 1), at(r, h1 + 2), 0.55), off(at(r, h1 + 2), 0.0, 0.004, -0.012), 0.0060, 0.0070)
+        c.on(g + 2)
+        pitch(mut c, 0.62)
+        c.soft(0.006, 0.0005)
+        c.limb(at(r, h1 + 2), at(r, h1 + 3), 0.0150, 0.0142)
+        dog_paw(mut c, at(r, h1 + 3))
+    }
+    // A tail like a whip, bone at the end.
+    c.piece(0, 0.60)
+    pitch(mut c, 0.75)
+    c.soft(0.012, 0.0006)
+    c.on(14)
+    c.limb(at(r, 19), at(r, 20), 0.022, 0.0135)
+    c.on(15)
+    c.limb(at(r, 20), at(r, 21), 0.0135, 0.0065)
+    c.piece(12, 0.5)
+    bone_ink(mut c, 0.8)
+    c.soft(0.002, 0.0)
+    for i: u32 in 0..4 {
+        let q = mesh.mix(at(r, 20), at(r, 21), 0.45 + i.to_f32() * 0.17)
+        c.limb(off(q, 0.0, 0.0, 0.0), off(q, 0.0, 0.032, -0.022), 0.0068, 0.0008)
+    }
+    // Spiked collar and a chain that broke.
+    c.on(2)
+    c.piece(13, 0.5)
+    let n = mesh.mix(at(r, 2), at(r, 3), 0.46)
+    let dir = mesh.unit(mesh.sub(at(r, 3), at(r, 2)))
+    iron_ink(mut c, 0.8)
+    c.soft(0.003, 0.0008)
+    c.ring(plus(n, dir, 0.009), dir, 0.079, 0.0085)
+    c.ring(plus(n, dir, -0.009), dir, 0.081, 0.0085)
+    iron_ink(mut c, 1.3)
+    let u = mesh.v(1.0, 0.0, 0.0)
+    let v = mesh.cross(dir, u)
+    for i: u32 in 0..10 {
+        let a: f32 = i.to_f32() * 0.6283
+        let o = plus(mesh.mul(u, a.sin()), v, a.cos())
+        c.limb(plus(n, o, 0.080), plus(n, o, 0.122), 0.0092, 0.0008)
+    }
+    chain(mut c, off(n, 0.012, -0.092, 0.034), 6, 0.0105)
+}
+
+fn dog_paw(mut c: sculpt.Clay, p: mesh.V3) {
+    let ink = (c.r, c.g, c.bl)
+    c.piece(3, 0.5)
+    c.of(sculpt.FLESH, ink.0 * 0.8, ink.1 * 0.8, ink.2 * 0.8)
+    c.soft(0.006, 0.0004)
+    c.ball(off(p, 0.0, 0.004, 0.006), 0.0185, 0.0150, 0.0200)
+    c.soft(0.003, 0.0)
+    for f: u32 in 0..4 {
+        let x: f32 = (f.to_f32() - 1.5) * 0.0115
+        c.of(sculpt.FLESH, ink.0 * 0.7, ink.1 * 0.7, ink.2 * 0.7)
+        c.limb(off(p, x * 0.8, 0.004, 0.012), off(p, x * 1.25, -0.006, 0.034 - x.abs() * 0.4), 0.0085, 0.0076)
+        c.of(sculpt.BONE, 0.055, 0.043, 0.036)
+        c.horn([off(p, x * 1.25, -0.004, 0.032 - x.abs() * 0.4), off(p, x * 1.35, -0.004, 0.048 - x.abs() * 0.4), off(p, x * 1.4, -0.018, 0.060 - x.abs() * 0.4)], 0.0060, 0.0007)
+    }
+}
+
+// ── Brute: all gut and shoulders ───────────────────────────────────────────────────────────
+
+fn umber(mut c: sculpt.Clay, k: f32) { c.of(sculpt.FLESH, 0.190 * k, 0.098 * k, 0.066 * k) }
+
+fn brute(mut c: sculpt.Clay, r: rig.Rig) {
+    c.piece(0, 0.86)
+    umber(mut c, 1.0)
+    trunk_of(mut c, Trunk { hip: at(r, 0), waist: at(r, 1), neck: at(r, 2), arm: at(r, 4), r: 0.158, w: 0.245, lean: 0.10, rough: 0.0014, low: 0, high: 1 })
+    // The gut, hung over the belt, stitched where it was opened.
+    c.on(0)
+    umber(mut c, 1.12)
+    c.soft(0.055, 0.0014)
+    c.ball(mesh.v(0.0, 0.468, 0.082), 0.176, 0.142, 0.130)
+    c.ball(mesh.v(0.0, 0.420, 0.105), 0.150, 0.080, 0.110)
+    c.on(1)
+    c.soft(0.05, 0.0014)
+    c.ball(mesh.v(0.0, 0.790, -0.050), 0.170, 0.085, 0.110)
+    c.on(2)
+    umber(mut c, 0.95)
+    let h = off(at(r, 3), 0.0, -0.045, 0.010)
+    c.soft(0.04, 0.0010)
+    c.limb(off(at(r, 2), 0.0, 0.0, -0.01), off(h, 0.0, 0.0, -0.035), 0.108, 0.078)
+    // Folds at the back of the neck.
+    c.soft(0.010, 0.0)
+    for i: u32 in 0..3 { c.meat(off(h, -0.075, 0.030 - i.to_f32() * 0.022, -0.058 - i.to_f32() * 0.022), off(h, 0.075, 0.030 - i.to_f32() * 0.022, -0.058 - i.to_f32() * 0.022), 0.012, 0.020, 0.012, mesh.v(0.0, 1.0, 0.0), 0.7) }
+    c.piece(1, 0.45)
+    c.on(0)
+    flayed(mut c, 0.55)
+    c.soft(0.003, 0.0)
+    let cut = [mesh.v(-0.110, 0.540, 0.182), mesh.v(-0.050, 0.496, 0.212), mesh.v(0.020, 0.462, 0.214), mesh.v(0.090, 0.418, 0.190)]
+    c.curve(cut, 0.0075, 0.0060)
+    c.of(sculpt.HIDE, 0.040, 0.030, 0.026)
+    for i: u32 in 0..8 {
+        let u: f32 = (i.to_f32() + 0.5) / 8.0 * 3.0
+        let n: u64 = std.num.min(u.to_u64(), 2)
+        let q = mesh.mix(cut[n], cut[n + 1], u - n.to_f32())
+        c.limb(off(q, -0.012, -0.020, -0.004), off(q, 0.012, 0.020, -0.002), 0.0046, 0.0046)
+    }
+    // Face: tusks where the Duke has fangs.
+    c.on(2)
+    let from: u64 = c.parts.len()
+    snarl(mut c, h, (0.195, 0.100, 0.066), 4)
+    c.piece(7, 0.34)
+    c.of(sculpt.BONE, 0.44, 0.34, 0.20)
+    c.soft(0.006, 0.0)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.curve([off(h, 0.052 * k, -0.146, 0.098), off(h, 0.080 * k, -0.120, 0.142), off(h, 0.092 * k, -0.060, 0.156), off(h, 0.082 * k, -0.005, 0.146)], 0.0185, 0.0024)
+    }
+    resize(mut c, from, h, 0.90)
+    let dark = (0.050f32, 0.038f32, 0.030f32)
+    let pale = (0.34f32, 0.25f32, 0.155f32)
+    c.piece(8, 0.42)
+    great_horn(mut c, [off(h, 0.076, 0.045, -0.018), off(h, 0.140, 0.052, -0.030), off(h, 0.188, 0.082, 0.010), off(h, 0.180, 0.128, 0.074)], 0.032, 9, dark, pale)
+    // The other was knocked off long ago.
+    c.piece(9, 0.42)
+    c.of(sculpt.BONE, 0.060, 0.045, 0.036)
+    c.soft(0.006, 0.0030)
+    c.limb(off(h, -0.076, 0.045, -0.018), off(h, -0.122, 0.052, -0.028), 0.032, 0.028)
+    for i: u32 in 0..4 { c.limb(off(h, -0.118, 0.052 + (i.to_f32() - 1.5) * 0.011, -0.028), off(h, -0.142 - mesh.hash(i * 9 + 1) * 0.012, 0.054 + (i.to_f32() - 1.5) * 0.014, -0.030), 0.010, 0.001) }
+    for s: u64 in 0..2 {
+        let k: f32 = side(s.to_u32())
+        let a: u64 = 4 + s * 4
+        let b: u32 = 3 + (s * 3).to_u32()
+        let sh = at(r, a)
+        let el = at(r, a + 1)
+        let wr = at(r, a + 2)
+        c.piece(0, 0.86)
+        umber(mut c, 0.95)
+        c.on(b)
+        upper_arm(mut c, sh, el, 0.128, k, 0.0014)
+        c.on(b + 1)
+        umber(mut c, 0.80)
+        forearm(mut c, el, wr, 0.128, k, 0.0014)
+        c.on(b + 2)
+        c.piece(2, 0.5)
+        umber(mut c, 0.60)
+        // Fists like buckets, knuckles down.
+        let kn = at(r, a + 3)
+        c.soft(0.016, 0.0010)
+        c.ball(off(mesh.mix(wr, kn, 0.45), 0.0, 0.0, 0.004), 0.060, 0.062, 0.068)
+        c.ball(off(kn, -0.010 * k, 0.004, 0.012), 0.044, 0.046, 0.066)
+        for f: u32 in 0..4 {
+            let z: f32 = (f.to_f32() - 1.5) * 0.0335
+            c.soft(0.005, 0.0006)
+            c.limb(off(kn, 0.020 * k, 0.018, 0.012 + z), off(kn, 0.004 * k, -0.034, 0.014 + z), 0.0215, 0.0195)
+            c.limb(off(kn, 0.004 * k, -0.034, 0.014 + z), off(kn, -0.040 * k, -0.022, 0.012 + z), 0.0190, 0.0165)
+            c.ball(off(kn, 0.022 * k, 0.016, 0.012 + z), 0.0215, 0.0190, 0.0170)
+        }
+        c.limb(off(kn, -0.010 * k, 0.050, 0.070), off(kn, -0.038 * k, 0.000, 0.066), 0.0205, 0.0165)
+        // Chain wound round them.
+        c.piece(3, 0.42)
+        c.on(b + 1)
+        iron_ink(mut c, 1.0)
+        c.soft(0.002, 0.0)
+        let dirn = mesh.unit(mesh.sub(wr, el))
+        for t: u32 in 0..3 {
+            let q = mesh.mix(el, wr, 0.44 + t.to_f32() * 0.17)
+            let rad: f32 = 0.079 - t.to_f32() * 0.008
+            for i: u32 in 0..11 {
+                let an: f32 = i.to_f32() * 0.5712 + t.to_f32() * 0.3
+                let o = mesh.v(an.sin(), 0.0, an.cos())
+                let o2 = mesh.unit(mesh.sub(o, mesh.mul(dirn, mesh.dot(o, dirn))))
+                c.ring(plus(q, o2, rad), if i % 2 == 0 { o2 } else { dirn }, 0.0165, 0.0056)
+            }
+        }
+        let l: u64 = 12 + s * 4
+        let g: u32 = 9 + (s * 3).to_u32()
+        c.piece(0, 0.86)
+        c.on(g)
+        umber(mut c, 0.85)
+        thigh(mut c, at(r, l), at(r, l + 1), 0.135, k, 0.0014)
+        c.on(g + 1)
+        umber(mut c, 0.70)
+        shin(mut c, at(r, l + 1), at(r, l + 2), 0.112, k, 0.0014)
+        c.on(g + 2)
+        umber(mut c, 0.50)
+        c.soft(0.022, 0.0010)
+        c.ball(off(at(r, l + 2), 0.0, -0.022, 0.022), 0.060, 0.038, 0.082)
+        c.piece(10, 0.5)
+        for f: u32 in 0..4 {
+            let x: f32 = (f.to_f32() - 1.5) * 0.0285
+            umber(mut c, 0.50)
+            c.soft(0.005, 0.0)
+            c.limb(off(at(r, l + 3), x * 0.9, 0.004, -0.030), off(at(r, l + 3), x * 1.15, -0.006, 0.012), 0.0195, 0.0170)
+            c.of(sculpt.BONE, 0.060, 0.046, 0.036)
+            c.limb(off(at(r, l + 3), x * 1.15, -0.002, 0.012), off(at(r, l + 3), x * 1.25, -0.016, 0.044), 0.0135, 0.0020)
+        }
+        // Shackles.
+        c.piece(11, 0.5)
+        c.on(g + 1)
+        iron_ink(mut c, 0.85)
+        c.soft(0.003, 0.0008)
+        c.ring(mesh.mix(at(r, l + 1), at(r, l + 2), 0.84), mesh.v(0.0, 1.0, 0.0), 0.056, 0.0135)
+    }
+    // A slab of pauldron on the left, tied across the chest; hide on the right.
+    c.on(3)
+    let sh = at(r, 4)
+    let up = mesh.unit(mesh.v(0.62, 0.78, 0.0))
+    for i: u32 in 0..3 {
+        let u: f32 = i.to_f32()
+        c.piece(12 + i, 0.52)
+        iron_ink(mut c, 0.62 - u * 0.05)
+        c.soft(0.008, 0.0016)
+        let q = plus(off(sh, 0.006, 0.014, 0.0), up, u * -0.046)
+        c.dome(q, 0.152 - u * 0.010, 0.152 - u * 0.010, 0.160 - u * 0.010, up, if i == 0 { 0.026 } else { -0.008 })
+        c.piece(16 + i, 0.5)
+        iron_ink(mut c, 1.05)
+        c.soft(0.002, 0.0)
+        c.ring(plus(q, up, if i == 0 { 0.026 } else { -0.008 }), up, 0.155 - u * 0.010, 0.0088)
+    }
+    c.piece(15, 0.5)
+    iron_ink(mut c, 1.1)
+    c.soft(0.004, 0.0)
+    for i: u32 in 0..4 {
+        let u: f32 = i.to_f32()
+        let q = off(sh, 0.018 + u * 0.040, 0.148 - u * 0.020, 0.020 - u * 0.008)
+        c.horn([off(q, 0.0, -0.014, 0.0), off(q, 0.016 + u * 0.014, 0.058 - u * 0.008, 0.0), off(q, 0.030 + u * 0.040, 0.125 - u * 0.024, 0.014)], 0.026, 0.0015)
+    }
+    c.on(1)
+    c.of(sculpt.HIDE, 0.058, 0.036, 0.026)
+    c.soft(0.004, 0.0014)
+    c.curve([mesh.v(0.190, 0.800, 0.060), mesh.v(0.080, 0.720, 0.225), mesh.v(-0.080, 0.610, 0.225), mesh.v(-0.215, 0.520, 0.080)], 0.0190, 0.0190)
+    c.curve([mesh.v(0.190, 0.800, -0.060), mesh.v(0.080, 0.740, -0.180), mesh.v(-0.080, 0.640, -0.185), mesh.v(-0.205, 0.530, -0.050)], 0.0190, 0.0190)
+    c.on(6)
+    c.piece(19, 0.7)
+    c.of(sculpt.HIDE, 0.048, 0.031, 0.026)
+    c.soft(0.03, 0.007)
+    c.dome(off(at(r, 8), -0.006, 0.004, -0.004), 0.142, 0.138, 0.152, mesh.v(-0.62, 0.78, 0.0), 0.030)
+    for i: u32 in 0..5 { pelt(mut c, off(at(r, 8), -0.050 + i.to_f32() * 0.008, 0.128 - i.to_f32() * 0.026, -0.004), 0.040 + i.to_f32() * 0.026, 0.056 + i.to_f32() * 0.026, 14 + i * 7, 0.075, 0.0165, 1.5 - i.to_f32() * 0.18, 700 + i * 83) }
+    // Belt, apron, and a plate over what somebody lit inside him.
+    c.on(0)
+    c.piece(20, 0.55)
+    c.of(sculpt.HIDE, 0.055, 0.034, 0.025)
+    c.soft(0.006, 0.0014)
+    girdle(mut c, off(at(r, 0), 0.0, 0.004, 0.030), 0.182, 0.160, 0.0280)
+    c.piece(21, 0.5)
+    iron_ink(mut c, 0.75)
+    c.soft(0.005, 0.0010)
+    c.post(mesh.v(0.0, 0.372, 0.196), mesh.v(0.0, 0.372, 0.236), 0.066, 0.058)
+    c.carve()
+    c.ball(mesh.v(0.0, 0.372, 0.242), 0.043, 0.043, 0.020)
+    brass_ink(mut c, 0.8)
+    c.ring(mesh.v(0.0, 0.372, 0.234), mesh.v(0.0, 0.0, 1.0), 0.060, 0.0075)
+    c.piece(22, 0.5)
+    c.of(sculpt.GLASS, 1.0, 1.0, 1.0)
+    c.lit(-1.0)
+    c.soft(0.002, 0.0)
+    c.ball(mesh.v(0.0, 0.372, 0.222), 0.038, 0.038, 0.010)
+    iron_ink(mut c, 1.0)
+    for i: u32 in 0..3 { c.limb(mesh.v((i.to_f32() - 1.0) * 0.022, 0.330, 0.238), mesh.v((i.to_f32() - 1.0) * 0.022, 0.414, 0.238), 0.0060, 0.0060) }
+    c.piece(23, 0.5)
+    for i: u32 in 0..9 {
+        let x: f32 = (i.to_f32() - 4.0) * 0.030
+        let d: f32 = 0.170 - x.abs() * 0.35 + mesh.hash(i * 3 + 5) * 0.045
+        c.of(sculpt.HIDE, 0.078 + mesh.hash(i) * 0.024, 0.044, 0.030)
+        c.soft(0.005, 0.0024)
+        c.on(15)
+        c.meat(mesh.v(x, 0.350, 0.196 - x.abs() * 0.28), mesh.v(x * 1.15, 0.350 - d * 0.55, 0.196 - x.abs() * 0.20), 0.020, 0.004, 0.018, mesh.v(0.0, 0.0, 1.0), 0.45)
+        c.on(16)
+        c.meat(mesh.v(x * 1.15, 0.350 - d * 0.50, 0.196 - x.abs() * 0.20), mesh.v(x * 1.25, 0.350 - d * 1.2, 0.186 - x.abs() * 0.14), 0.019, 0.003, 0.009, mesh.v(0.0, 0.0, 1.0), 0.45)
+    }
+}
+
+// ── Bat: a gargoyle, near enough ───────────────────────────────────────────────────────────
+
+fn slate(mut c: sculpt.Clay, k: f32) { c.of(sculpt.FLESH, 0.120 * k, 0.062 * k, 0.062 * k) }
+
+fn bat(mut c: sculpt.Clay, r: rig.Rig) {
+    c.piece(0, 0.68)
+    c.on(0)
+    slate(mut c, 1.0)
+    c.soft(0.024, 0.0008)
+    c.limb(at(r, 0), off(at(r, 1), 0.0, -0.004, -0.020), 0.034, 0.050)
+    c.ball(off(at(r, 1), 0.0, -0.006, 0.004), 0.060, 0.054, 0.056)
+    c.soft(0.007, 0.0006)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        // Flight muscle: most of what it is.
+        c.meat(off(at(r, 1), 0.006 * k, -0.046, 0.020), off(at(r, 1), 0.066 * k, 0.020, 0.018), 0.014, 0.022, 0.014, mesh.v(0.0, -0.6, 1.0), 0.7)
+        c.meat(off(at(r, 1), 0.008 * k, -0.050, -0.020), off(at(r, 1), 0.062 * k, 0.006, -0.012), 0.012, 0.018, 0.012, mesh.v(0.0, -1.0, 0.2), 0.7)
+        c.meat(off(at(r, 1), 0.012 * k, 0.040, -0.040), off(at(r, 1), 0.068 * k, 0.034, 0.012), 0.014, 0.014, 0.014, mesh.v(0.0, 1.0, 0.0), 0.7)
+        for i: u32 in 0..3 { c.meat(off(at(r, 1), 0.050 * k, 0.008 - i.to_f32() * 0.004, -0.030 - i.to_f32() * 0.024), off(at(r, 1), 0.012 * k, -0.040 + i.to_f32() * 0.003, -0.034 - i.to_f32() * 0.022), 0.0055, 0.004, 0.0045, mesh.v(k, 0.0, 0.0), 0.8) }
+    }
+    backbone(mut c, off(at(r, 1), 0.0, 0.050, 0.020), off(at(r, 0), 0.0, 0.034, 0.0), 7, 0.0105)
+    c.on(1)
+    let h = at(r, 2)
+    c.soft(0.014, 0.0006)
+    c.limb(off(at(r, 1), 0.0, 0.014, 0.020), off(h, 0.0, -0.004, -0.016), 0.040, 0.030)
+    c.piece(3, 0.7)
+    for i: u32 in 0..3 {
+        // A ruff.
+        let q = mesh.mix(off(at(r, 1), 0.0, 0.020, 0.050), h, 0.15 + i.to_f32() * 0.24)
+        for j: u32 in 0..13 {
+            let a: f32 = j.to_f32() * 0.4833 + i.to_f32() * 0.2
+            let o = mesh.v(a.sin(), a.cos(), 0.0)
+            let l: f32 = 0.034 * (0.7 + 0.6 * mesh.hash(j * 5 + i * 31))
+            c.of(sculpt.HIDE, 0.044, 0.028, 0.026)
+            c.soft(0.002, 0.0)
+            c.horn([plus(q, o, 0.028), plus(off(q, 0.0, 0.0, -l * 0.5), o, 0.028 + l * 0.7), plus(off(q, 0.0, 0.0, -l * 1.3), o, 0.028 + l * 0.85)], 0.0095, 0.0008)
+        }
+    }
+    // Head: a small mean face, and the teeth out of all proportion.
+    c.on(1)
+    let from: u64 = c.parts.len()
+    deadface(mut c, h, (0.128, 0.064, 0.062), 4, 0.42)
+    c.piece(7, 0.42)
+    c.of(sculpt.BONE, 0.44, 0.34, 0.21)
+    c.soft(0.002, 0.0)
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.horn([off(h, 0.030 * k, -0.074, 0.112), off(h, 0.034 * k, -0.120, 0.124), off(h, 0.028 * k, -0.168, 0.112)], 0.0120, 0.0010)
+    }
+    // Ears like torn sails.
+    for s: u32 in 0..2 {
+        let k: f32 = side(s)
+        c.piece(8, 0.5)
+        c.of(sculpt.FLESH, 0.110, 0.048, 0.048)
+        c.soft(0.012, 0.0)
+        c.meat(off(h, 0.074 * k, 0.050, -0.010), off(h, 0.180 * k, 0.215, -0.070), 0.022, 0.030, 0.003, mesh.v(0.3 * k, -0.2, 1.0), 0.30)
+        c.piece(9, 0.5)
+        great_horn(mut c, [off(h, 0.040 * k, 0.108, 0.020), off(h, 0.066 * k, 0.180, -0.006), off(h, 0.052 * k, 0.240, -0.070)], 0.022, 7, (0.05, 0.038, 0.032), (0.30, 0.22, 0.14))
+    }
+    resize(mut c, from, h, 0.60)
+    for s: u64 in 0..2 {
+        let k: f32 = side(s.to_u32())
+        let a: u64 = 4 + s * 6
+        let b: u32 = 3 + (s * 3).to_u32()
+        c.piece(0, 0.68)
+        slate(mut c, 0.95)
+        c.on(b)
+        c.soft(0.012, 0.0006)
+        c.limb(at(r, a), at(r, a + 1), 0.0235, 0.0130)
+        c.soft(0.004, 0.0004)
+        c.meat(off(at(r, a), 0.010 * k, 0.012, 0.006), mesh.mix(at(r, a), at(r, a + 1), 0.86), 0.010, 0.014, 0.005, mesh.v(0.0, 0.0, 1.0), 0.8)
+        c.on(b + 1)
+        slate(mut c, 0.8)
+        c.soft(0.006, 0.0004)
+        c.limb(at(r, a + 1), at(r, a + 2), 0.0130, 0.0088)
+        c.meat(at(r, a + 1), mesh.mix(at(r, a + 1), at(r, a + 2), 0.62), 0.008, 0.008, 0.004, mesh.v(0.0, 0.0, 1.0), 0.9)
+        c.ball(at(r, a + 1), 0.0150, 0.0150, 0.0150)
+        c.on(b + 2)
+        c.ball(at(r, a + 2), 0.0125, 0.0125, 0.0125)
+        c.limb(at(r, a + 2), at(r, a + 3), 0.0092, 0.0034)
+        // Finger bones fan back, and skin hangs between them.
+        let e = at(r, a + 1)
+        let w = at(r, a + 2)
+        c.limb(w, mesh.v(0.46 * k, 0.015, -0.20), 0.0082, 0.0028)
+        c.on(b + 1)
+        c.limb(mesh.mix(e, w, 0.8), mesh.v(0.29 * k, 0.02, -0.235), 0.0082, 0.0028)
+        c.on(b + 2)
+        c.piece(10, 0.5)
+        c.of(sculpt.BONE, 0.080, 0.060, 0.048)
+        c.soft(0.002, 0.0)
+        for i: u32 in 0..2 { c.horn([w, off(w, (0.012 + i.to_f32() * 0.014) * k, 0.026, 0.030), off(w, (0.008 + i.to_f32() * 0.020) * k, 0.012, 0.066)], 0.0088, 0.0010) }
+        let g: u32 = 9 + s.to_u32()
+        c.piece(0, 0.68)
+        slate(mut c, 0.85)
+        c.soft(0.008, 0.0004)
+        c.on(g)
+        c.limb(at(r, a + 4), at(r, a + 5), 0.0185, 0.0078)
+        c.meat(off(at(r, a + 4), 0.004 * k, 0.0, 0.006), mesh.mix(at(r, a + 4), at(r, a + 5), 0.7), 0.009, 0.009, 0.004, mesh.v(0.0, 0.0, 1.0), 0.9)
+        c.piece(11, 0.5)
+        c.of(sculpt.BONE, 0.070, 0.052, 0.042)
+        c.soft(0.002, 0.0)
+        for f: u32 in 0..4 {
+            let x: f32 = (f.to_f32() - 1.0) * 0.0135
+            let z: f32 = if f == 3 { -1.0 } else { 1.0 }
+            let x2: f32 = if f == 3 { 0.0 } else { x }
+            c.horn([off(at(r, a + 5), 0.0, 0.004, 0.0), off(at(r, a + 5), x2, -0.016, 0.018 * z), off(at(r, a + 5), x2 * 1.3, -0.044, 0.014 * z)], 0.0066, 0.0008)
+        }
+    }
+    c.piece(0, 0.68)
+    slate(mut c, 0.8)
+    c.soft(0.008, 0.0004)
+    c.on(11)
+    c.limb(at(r, 0), at(r, 16), 0.0190, 0.0100)
+    c.on(12)
+    c.limb(at(r, 16), at(r, 17), 0.0100, 0.0050)
+    c.piece(12, 0.5)
+    c.of(sculpt.BONE, 0.090, 0.066, 0.052)
+    c.soft(0.002, 0.0)
+    c.meat(off(at(r, 17), 0.0, 0.0, 0.020), off(at(r, 17), 0.0, 0.0, -0.062), 0.006, 0.020, 0.001, mesh.v(0.0, 1.0, 0.0), 0.35)
+}

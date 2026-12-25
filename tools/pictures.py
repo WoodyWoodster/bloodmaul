@@ -62,6 +62,6 @@ with sync_playwright() as p:
     shoot([5.9, .8, 14.6], [5.35, 3.0, 1], .64, 1200, 630, 1, 248).save(WEB / 'preview.jpg', quality=88, optimize=True, progressive=True)
     # For the icon, the big one alone, smaller, so that its head stands before the open gate.
     page.evaluate('cast => { scene.cast = cast; }', [[8, 5.5, 2.6, .05, .3, 1, 0]])
-    face = shoot([5.63, 2.5, 6.2], [5.63, 1.64, 2.6], .285, 1024, 1024, .7, 0)
+    face = shoot([5.60, 2.25, 6.1], [5.555, 1.66, 2.6], .225, 1024, 1024, 2.6, 0)
     for size in (512, 192, 180): face.resize((size, size), Image.LANCZOS).save(WEB / f'icon-{size}.png', optimize=True)
     browser.close()

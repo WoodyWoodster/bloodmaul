@@ -719,7 +719,7 @@ priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool, fine: u3
         v.tower(g.kind, g.level, g.cell, ox + maul.cell_x(g.cell), oz + maul.cell_z(g.cell), m, 0.0, close)
     }
     // From far off, no one can tell.
-    let grade: u64 = if b.live > 240 || (fine == 0 && b.live > 40) || v.zoom.x < 0.45 { atlas.HORDE } else if b.live > 45 || fine < 2 || v.zoom.x < 0.8 { atlas.CROWD } else { atlas.NEAR }
+    let grade: u64 = if b.live > 240 || (fine == 0 && b.live > 40) || v.zoom.x < 0.45 { atlas.HORDE } else if b.live > 45 || fine < 2 || v.zoom.x < 1.35 { atlas.CROWD } else { atlas.NEAR }
     for one in b.creeps {
         if !one.alive || v.swept(o, one.x, one.z) { continue }
         let c = one
@@ -947,7 +947,7 @@ pub fn Scene.compose(mut v: Scene, g: maul.Game, mut fx: maul.Fx, me: u64, time:
             }
         }
         c.yaw = yaw
-        v.creature(c, if v.zoom.x < 0.45 { atlas.HORDE } else if fine < 2 || v.zoom.x < 0.8 { atlas.CROWD } else { atlas.NEAR }, true, true, true, time, fine, if pack { 1.0 + 0.4 * near_end } else { 1.0 })
+        v.creature(c, if v.zoom.x < 0.45 { atlas.HORDE } else if fine < 2 || v.zoom.x < 1.35 { atlas.CROWD } else { atlas.NEAR }, true, true, true, time, fine, if pack { 1.0 + 0.4 * near_end } else { 1.0 })
     }
     let home: bool = v.seen[v.mine]
     v.phantom(g, me, home, time, dt)
