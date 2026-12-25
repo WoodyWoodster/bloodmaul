@@ -5,31 +5,41 @@ namespace glow
 pub const W: u64 = 60
 pub const H: u64 = 92
 pub const CELL: f32 = 0.25
-pub const X0: f32 = -2.0
-pub const Z0: f32 = -3.0
 
-pub struct Field { rgb: Vec<f32> }
+/// `x0` and `z0` are where its corner lies. With `rim`, the outermost cells stay dark, so that no
+/// light smears past the edge.
+pub struct Field { rgb: Vec<f32>, x0: f32, z0: f32, cell_x: f32, cell_z: f32, rim: bool }
 
-pub fn Field.new() -> Field { Field { rgb: Vec.filled<f32>(W * H * 3, 0.0) } }
+pub fn Field.new() -> Field { Field { rgb: Vec.filled<f32>(W * H * 3, 0.0), x0: -2.0, z0: -3.0, cell_x: CELL, cell_z: CELL, rim: false } }
 
-pub fn Field.clear(mut f: Field) { for i in 0..W * H * 3 { f.rgb[i] = 0.0 } }
+/// Start a frame: put the grid somewhere, all dark.
+pub fn Field.frame(mut f: Field, x0: f32, z0: f32, cell_x: f32, cell_z: f32, rim: bool) {
+    f.x0 = x0
+    f.z0 = z0
+    f.cell_x = cell_x
+    f.cell_z = cell_z
+    f.rim = rim
+    for i in 0..W * H * 3 { f.rgb[i] = 0.0 }
+}
 
 /// Add a lamp `up` above the ground that reaches `r`.
 pub fn Field.add(mut f: Field, x: f32, z: f32, r: f32, rgb: (f32, f32, f32), k: f32) {
-    let cx: f32 = (x - X0) / CELL
-    let cz: f32 = (z - Z0) / CELL
-    let cr: f32 = r / CELL
-    let x0: i32 = std.num.max((cx - cr).to_i32(), 0)
-    let x1: i32 = std.num.min((cx + cr).to_i32() + 1, W.to_i32() - 1)
-    let z0: i32 = std.num.max((cz - cr).to_i32(), 0)
-    let z1: i32 = std.num.min((cz + cr).to_i32() + 1, H.to_i32() - 1)
+    let cx: f32 = (x - f.x0) / f.cell_x
+    let cz: f32 = (z - f.z0) / f.cell_z
+    let rx: f32 = r / f.cell_x
+    let rz: f32 = r / f.cell_z
+    let rim: i32 = if f.rim { 1 } else { 0 }
+    let x0: i32 = std.num.max((cx - rx).to_i32(), rim)
+    let x1: i32 = std.num.min((cx + rx).to_i32() + 1, W.to_i32() - 1 - rim)
+    let z0: i32 = std.num.max((cz - rz).to_i32(), rim)
+    let z1: i32 = std.num.min((cz + rz).to_i32() + 1, H.to_i32() - 1 - rim)
     let j: i32 = z0
     while j <= z1 {
         let i: i32 = x0
         while i <= x1 {
-            let dx: f32 = i.to_f32() + 0.5 - cx
-            let dz: f32 = j.to_f32() + 0.5 - cz
-            let d: f32 = (dx * dx + dz * dz) / (cr * cr)
+            let dx: f32 = (i.to_f32() + 0.5 - cx) / rx
+            let dz: f32 = (j.to_f32() + 0.5 - cz) / rz
+            let d: f32 = dx * dx + dz * dz
             if d < 1.0 {
                 let w: f32 = (1.0 - d) * (1.0 - d) / (1.0 + d * 7.0) * k
                 let o: u64 = (j.to_u64() * W + i.to_u64()) * 3

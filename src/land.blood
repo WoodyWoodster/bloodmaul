@@ -29,3 +29,9 @@ pub fn skin(mut out: sculpt.Skin) {
         }
     }
 }
+
+/// Level ground under a whole map.
+pub fn plain(mut out: sculpt.Skin) {
+    for z in [-60.0f32, 190.0] { for x in [-60.0f32, 100.0] { out.vertex(mesh.v(x, 0.0, z), mesh.v(0.0, 1.0, 0.0), 1.0, (0.7, 0.72, 0.78), 0.0, 0, 0, 0, 0.0) } }
+    for k in [0u32, 2, 3, 0, 3, 1] { out.index.push(k) }
+}

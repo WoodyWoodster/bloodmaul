@@ -18,6 +18,10 @@ pub const SEATS: u64 = 9
 @derive(Copy)
 pub struct Seat { team: u32, bot: u32, ready: bool, awake: u32 }
 
+/// A leak on the road from one maze to the next, `d` along it.
+@derive(Copy)
+pub struct Walker { c: Creep, from: u64, to: u64, d: f32, long: f32 }
+
 pub struct Game {
     mode: u32
     seed: u64
@@ -25,6 +29,8 @@ pub struct Game {
     boards: Vec<Board>
     minds: Vec<Brain>
     seats: Vec<Seat>
+    /// Leaks between mazes, in a shared match.
+    road: Vec<Walker>
     tick: u32
     /// 0 while playing, then 1 for a win and 2 for a loss, or 10 and up for the team that won.
     over: u32
@@ -49,7 +55,7 @@ pub fn Game.new(mode: u32, seed: u64, hard: u32) -> Game {
 pub fn Game.party(mode: u32, seed: u64, hard: u32, seats: [u32]) -> Game {
     let n: u64 = seats.len()
     let g = Game {
-        mode, seed, hard, boards: [], minds: [], seats: [], tick: 0, over: 0, ended: 0, endless: false, log: [], flood: 1.0
+        mode, seed, hard, boards: [], minds: [], seats: [], road: [], tick: 0, over: 0, ended: 0, endless: false, log: [], flood: 1.0
     }
     for s in 0..n {
         g.boards.push(Board.new(seed, s.to_u32()))
@@ -312,11 +318,12 @@ priv fn Game.share(mut g: Game, pool: i32) needs { Show } {
         while (try g.boards[s].away.pop()).ok() is .Some(c) {
             g.boards[s].forks += 1
             let to: u64 = below(n, s, g.boards[s].forks % 2 == 0) ?? (n - 1)
-            g.boards[to].receive(c)
+            g.road.push(Walker { c, from: s, to, d: 0.0, long: road(n, s, to, 0.0).0 })
             Show.cue(32, 5.5, 0.7, to.to_u32())
         }
     }
-    let quiet: bool = !g.busy()
+    g.travel()
+    let quiet: bool = !g.busy() && g.road.len() == 0
     for b in g.boards { if b.live > 0 { quiet = false } }
     if quiet && g.boards[0].done < g.boards[0].wave {
         for s in 0..n {
@@ -327,6 +334,30 @@ priv fn Game.share(mut g: Game, pool: i32) needs { Show } {
     if g.boards[0].clock > 0.0 {
         for s in 0..n { g.boards[s].clock = std.f32.max(g.boards[s].clock - DT, 0.0) }
         if g.boards[0].clock == 0.0 { g.advance_all() }
+    }
+}
+
+/// Everyone on the road takes a step, and comes in at the gate they were bound for.
+priv fn Game.travel(mut g: Game) {
+    let i: u64 = 0
+    while i < g.road.len() {
+        let w = g.road[i]
+        let c = w.c
+        w.d += c.speed * DT
+        c.phase += if c.kind == BAT { DT * (1.6 + c.speed * 0.7) } else { c.speed * DT / (rig.stride_of(c.kind) * bulk(c.kind, c.prize)) }
+        c.flash = 0.0
+        c.jolt = 0.0
+        c.busy = 0.0
+        w.c = c
+        if w.d >= w.long {
+            g.boards[w.to].receive(c)
+            // In order, so that every machine agrees on who comes in first.
+            for k in (i + 1)..g.road.len() { g.road[k - 1] = g.road[k] }
+            g.road.truncate(g.road.len() - 1)
+        } else {
+            g.road[i] = w
+            i += 1
+        }
     }
 }
 
@@ -354,7 +385,7 @@ priv fn Game.judge(mut g: Game) needs { Show } {
         if g.boards[0].lives <= 0 || (g.boards[0].doomed && !g.fights() && !g.endless) { g.over = 2 }
         if g.mode == WAR && g.over == 0 && g.boards[1].lives <= 0 { g.over = 1 }
         if !g.fights() && g.over == 0 && !g.endless && g.boards[0].wave >= LAST_WAVE && g.mode != DEMO {
-            let done: bool = !g.busy()
+            let done: bool = !g.busy() && g.road.len() == 0
             for b in g.boards { if b.live > 0 { done = false } }
             if done { g.over = 1 }
         }
@@ -379,6 +410,7 @@ pub fn Game.digest(g: Game) -> u64 {
         h = ((h ^ b.gold.to_bits().to_u64()) * 0x100000001b3 ^ b.kills.to_u64()) * 0x100000001b3
         h = ((h ^ b.lives.to_u32().to_u64()) * 0x100000001b3 ^ b.towers.len()) * 0x100000001b3
     }
+    for w in g.road { h = (h ^ w.d.to_bits().to_u64() ^ w.to) * 0x100000001b3 }
     h
 }
 

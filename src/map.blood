@@ -1,0 +1,158 @@
+/// The map of a shared match: what stands on it, where its fires burn, and which ground is paved.
+namespace props
+
+/// The part of the ground the paving picture covers, and how fine it is.
+pub const MAP_X: f32 = -8.0
+pub const MAP_Z: f32 = -8.0
+pub const MAP_W: u64 = 192
+pub const MAP_H: u64 = 456
+pub const MAP_FINE: f32 = 3.0
+
+/// How far (x, z) is from the middle of the nearest road.
+fn off_road(n: u64, roads: Vec<(f32, f32, f32, f32)>, x: f32, z: f32) -> f32 {
+    let _ = n
+    let near: f32 = 999.0
+    for r in roads {
+        let dx: f32 = std.f32.max(std.f32.max(r.0 - x, x - r.2), 0.0)
+        let dz: f32 = std.f32.max(std.f32.max(r.1 - z, z - r.3), 0.0)
+        near = std.f32.min(near, std.f32.hypot(dx, dz))
+    }
+    near
+}
+
+/// Every stretch of road, as the box its middle line runs through.
+fn stretches(n: u64) -> Vec<(f32, f32, f32, f32)> {
+    let out: Vec<(f32, f32, f32, f32)> = []
+    for a in 0..n {
+        for right in [false, true] {
+            let .Some(b) = maul.below(n, a, right) else { continue }
+            let p = maul.corner_of(n, a)
+            let q = maul.corner_of(n, b)
+            let bend: f32 = p.1 + maul.H.to_f32() + maul.ASIDE
+            let x0: f32 = p.0 + 5.5
+            let x1: f32 = q.0 + 5.5
+            out.push((x0, p.1 + 16.0, x0, bend))
+            if x0 != x1 { out.push((std.f32.min(x0, x1), bend, std.f32.max(x0, x1), bend)) }
+            out.push((x1, bend, x1, q.1))
+        }
+    }
+    out
+}
+
+/// How far (x, z) is outside the nearest maze and the walls round it.
+fn off_maze(n: u64, x: f32, z: f32) -> f32 {
+    let near: f32 = 999.0
+    for s in 0..n {
+        let c = maul.corner_of(n, s)
+        let foot: f32 = if s == n - 1 { 20.6 } else { 17.4 }
+        let dx: f32 = std.f32.max(std.f32.max(c.0 - 1.0 - x, x - c.0 - 12.0), 0.0)
+        let dz: f32 = std.f32.max(std.f32.max(c.1 - 2.2 - z, z - c.1 - foot), 0.0)
+        near = std.f32.min(near, std.f32.hypot(dx, dz))
+    }
+    near
+}
+
+/// The fires that light the roads.
+pub fn road_fires(n: u64) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    for a in 0..n {
+        for right in [false, true] {
+            let .Some(b) = maul.below(n, a, right) else { continue }
+            let p = maul.corner_of(n, a)
+            let q = maul.corner_of(n, b)
+            let bend: f32 = p.1 + maul.H.to_f32() + maul.ASIDE
+            let list: Vec<(f32, f32)> = []
+            if p.0 == q.0 {
+                list.push((p.0 + 3.7, bend))
+                list.push((p.0 + 7.3, bend))
+            } else {
+                let way: f32 = if q.0 < p.0 { -1.0 } else { 1.0 }
+                list.push((p.0 + 5.5 + way * 5.0, bend - 1.7))
+                list.push((p.0 + 5.5 + way * 10.0, bend + 1.7))
+            }
+            for f in list {
+                let clear: bool = off_road(n, stretches(n), f.0, f.1) > 1.3
+                for o in out { if std.f32.hypot(o.0 - f.0, o.1 - f.1) < 1.6 { clear = false } }
+                if clear { out.push(f) }
+            }
+        }
+    }
+    out
+}
+
+/// Everything standing on the map of a team of `n`.
+pub fn map_stands(n: u64) -> Vec<Stand> {
+    let out: Vec<Stand> = []
+    let roads = stretches(n)
+    let right: f32 = 0.0
+    let foot: f32 = 0.0
+    for s in 0..n {
+        let c = maul.corner_of(n, s)
+        right = std.f32.max(right, c.0 + 11.0)
+        foot = std.f32.max(foot, c.1 + 17.0)
+        for d in stands() {
+            let part: bool = d.id == GATE || d.id == PORTAL || d.id == POST || d.id == WALL || d.id == WALL_LOW || (d.id == ALTAR && s == n - 1)
+            if part { out.push(Stand { x: d.x + c.0, z: d.z + c.1, ..d }) }
+        }
+    }
+    for f in road_fires(n) { out.push(Stand { id: POST, x: f.0, y: 0.0, z: f.1, yaw: 0.0, scale: 0.94 }) }
+    let rng = std.rand.seeded(29)
+    let area: f32 = (right + 22.0) * (foot + 24.0)
+    for _ in 0..(area * 0.17).to_u32() {
+        let x: f32 = rng.range_f32(-11.0, right + 11.0)
+        let z: f32 = rng.range_f32(-11.0, foot + 13.0)
+        let r: f32 = rng.unit_f32()
+        let turn: f32 = rng.unit_f32()
+        let size: f32 = 0.8 + rng.unit_f32() * 0.5
+        let far: f32 = std.f32.min(off_maze(n, x, z), off_road(n, roads, x, z) - 1.5)
+        if far < 0.55 { continue }
+        // Low things beside the lanes, and trees only where they can't hide one.
+        let hides: bool = off_maze(n, x, z - 3.0) < 1.2 || off_road(n, roads, x, z - 2.5) < 2.4
+        let id: u32 = if far < 2.4 || hides { if r < 0.5 { GRAVE } else if r < 0.9 { ROCK } else { COLUMN } } else if r < 0.42 { PINE } else if r < 0.74 { PINE_TALL } else if r < 0.86 { SNAG } else { ROCK }
+        out.push(Stand { id, x, y: -0.04, z, yaw: if id == GRAVE { (turn - 0.5) * 0.7 } else { turn * 6.28 }, scale: size })
+    }
+    out
+}
+
+/// Two bytes for each spot: how bare the wind and the feet have swept it, 255 for the middle of a
+/// lane, and how deep in the wilds it lies.
+pub fn paving(n: u64, mut out: [u8]) {
+    let roads = stretches(n)
+    for j in 0..MAP_H {
+        for i in 0..MAP_W {
+            if (j * MAP_W + i) * 2 + 1 >= out.len() { return }
+            let x: f32 = MAP_X + (i.to_f32() + 0.5) / MAP_FINE
+            let z: f32 = MAP_Z + (j.to_f32() + 0.5) / MAP_FINE
+            let k: f32 = 1.0 - std.f32.smoothstep(0.9, 2.1, off_road(n, roads, x, z))
+            for s in 0..n {
+                let c = maul.corner_of(n, s)
+                let u: f32 = x - c.0
+                let v: f32 = z - c.1
+                let a: f32 = std.f32.smoothstep(-0.7, 0.5, u) * (1.0 - std.f32.smoothstep(10.5, 11.7, u))
+                let b: f32 = std.f32.smoothstep(-1.2, 0.3, v) * (1.0 - std.f32.smoothstep(16.8, 18.6, v))
+                k = std.f32.max(k, a * b)
+            }
+            let far: f32 = std.f32.min(off_maze(n, x, z), off_road(n, roads, x, z) - 0.8)
+            out[(j * MAP_W + i) * 2] = (k * 255.0).to_u8()
+            out[(j * MAP_W + i) * 2 + 1] = (std.f32.smoothstep(0.4, 6.5, far) * 255.0).to_u8()
+        }
+    }
+}
+
+test "nothing stands in a lane or on a road, and the picture covers the biggest map" {
+    for n: u64 in 1..10 {
+        let roads = stretches(n)
+        for s in map_stands(n) {
+            if s.id == GATE || s.id == PORTAL || s.id == ALTAR { continue }
+            assert off_road(n, roads, s.x, s.z) > 1.2
+            for k in 0..n {
+                let c = maul.corner_of(n, k)
+                assert s.x - c.0 < -0.3 || s.x - c.0 > 11.3 || s.z - c.1 < -0.3 || s.z - c.1 > 17.2
+            }
+        }
+        for k in 0..n {
+            let c = maul.corner_of(n, k)
+            assert c.0 + 12.0 < MAP_X + MAP_W.to_f32() / MAP_FINE && c.1 + 20.0 < MAP_Z + MAP_H.to_f32() / MAP_FINE
+        }
+    }
+}

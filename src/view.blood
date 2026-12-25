@@ -37,16 +37,31 @@ pub struct Body {
 }
 
 @derive(Copy)
-struct Gone { kind: u32, level: u32, cell: u32, t: f32, turn: f32 }
+struct Gone { side: u64, kind: u32, level: u32, cell: u32, t: f32, turn: f32 }
 
 pub struct Scene {
     cam: Camera
     // Where the camera is asked to be, and the springs that take it there.
     wide: f32, high: f32, top: f32, bottom: f32
     zoom: spring.Spring
-    pan_x: spring.Spring
-    pan_z: spring.Spring
-    side: spring.Spring
+    /// The spot on the ground the camera looks at.
+    wx: spring.Spring
+    wz: spring.Spring
+    /// The middle of the picture, which the light, the shadows and the haze keep to.
+    hx: spring.Spring
+    hz: spring.Spring
+    /// Where each field's corner lies. They are far apart, or joined up on one map.
+    at: Vec<(f32, f32)>
+    joined: bool
+    /// The field being looked at, and the player's own.
+    focus: u64
+    mine: u64
+    placed: bool
+    /// The ground in the picture, and which fields have any of it.
+    rect: (f32, f32, f32, f32)
+    seen: Vec<bool>
+    map: Vec<props.Stand>
+    fires: Vec<(f32, f32)>
     push: spring.Spring
     fit_d: spring.Spring
     held: bool
@@ -62,9 +77,9 @@ pub struct Scene {
     pulse: f32
     /// Towers ordered in a shared match that have not been set down yet: kind and cell.
     ordered: Vec<(u32, u32)>
-    bodies: Vec<Body>
+    bodies: Vec<Vec<Body>>
     gone: Vec<Gone>
-    body_side: u32
+    known: Vec<bool>
     /// The last boss that made its entrance here.
     guest: u32
     light: glow.Field
@@ -91,13 +106,35 @@ pub fn Scene.new() -> Scene {
     Scene {
         cam: Camera { aspect: 0.5, dist: 40.0, tx: 5.5, tz: 9.0, sx: 0.0, sy: 0.0, tan: LENS }
         wide: 390.0, high: 760.0, top: 70.0, bottom: 170.0
-        zoom: spring.at(1.0), pan_x: spring.at(0.0), pan_z: spring.at(0.0), side: spring.at(0.0), push: spring.at(0.0), fit_d: spring.at(0.0)
+        zoom: spring.at(1.0), push: spring.at(0.0), fit_d: spring.at(0.0)
+        wx: spring.at(5.5), wz: spring.at(9.0), hx: spring.at(5.5), hz: spring.at(9.0)
+        at: [(0.0, 0.0)], joined: false, focus: 0, mine: 0, placed: false, rect: (-3.0, -4.0, 14.0, 21.0), seen: [true], map: [], fires: []
         held: false, still: false
         ghost: NOBODY, ghost_cell: 999, ghost_why: 0, gx: spring.at(0.0), gz: spring.at(0.0), gup: spring.at(0.0), no: spring.at(0.0)
         picked: 999, pulse: 0.0, ordered: []
-        bodies: Vec.filled<Body>(maul.CELLS, REST), gone: [], body_side: 999, guest: 0, light: glow.Field.new(), stands: props.stands()
+        bodies: [Vec.filled<Body>(maul.CELLS, REST)], gone: [], known: [false], guest: 0, light: glow.Field.new(), stands: props.stands()
         ids: [], inst: [], marks: [], dist: [], next: [], queue: []
     }
+}
+
+/// Learn where a match's fields lie.
+pub fn Scene.chart(mut v: Scene, g: maul.Game) {
+    let n: u64 = g.boards.len()
+    v.joined = g.mode == maul.TOGETHER
+    v.at.clear()
+    v.seen.clear()
+    v.known.clear()
+    v.bodies.clear()
+    v.gone.clear()
+    for s in 0..n {
+        v.at.push(if v.joined { maul.corner_of(n, s) } else { (s.to_f32() * APART, 0.0) })
+        v.seen.push(false)
+        v.known.push(false)
+        v.bodies.push(Vec.filled<Body>(maul.CELLS, REST))
+    }
+    v.map = if v.joined { props.map_stands(n) } else { [] }
+    v.fires = if v.joined { props.road_fires(n) } else { [] }
+    v.placed = false
 }
 
 /// Where a point lands on screen, in -1 to 1, and how far away it is.
@@ -156,8 +193,8 @@ priv fn Scene.place(mut v: Scene) {
     let sy: f32 = v.fit().1
     let c = v.cam
     c.dist = v.fit_d.x / v.zoom.x * (1.0 + v.push.x * 0.07)
-    c.tx = 5.5 + v.pan_x.x + v.side.x * APART
-    c.tz = 9.0 + v.pan_z.x
+    c.tx = v.wx.x
+    c.tz = v.wz.x
     c.sx = 0.0
     c.sy = sy / std.f32.max(v.zoom.x, 1.0)
     v.cam = c
@@ -174,26 +211,48 @@ priv fn Scene.ground(v: Scene, nx: f32, ny: f32) -> Option<(f32, f32)> {
     let dz: f32 = -(ry * s) - k
     if dy > -0.001 { return .None }
     let t: f32 = s * c.dist / -dy
-    .Some((c.tx + rx * t - v.side.x.round() * APART, c.tz + k * c.dist + dz * t))
+    .Some((c.tx + rx * t, c.tz + k * c.dist + dz * t))
 }
 
-/// The cell under a screen point, or -1.
+/// The cell of the player's own field under a screen point, or -1.
 pub fn Scene.pick(v: Scene, nx: f32, ny: f32) -> i32 {
-    let .Some(p) = v.ground(nx, ny) else { return -1 }
+    let .Some(g) = v.ground(nx, ny) else { return -1 }
+    let c = v.at[v.mine]
+    let p = (g.0 - c.0, g.1 - c.1)
     if p.0 < 0.0 || p.1 < 0.0 || p.0 >= maul.W.to_f32() || p.1 >= maul.H.to_f32() { return -1 }
     maul.cell_at(p.0, p.1).to_i32()
 }
 
-priv fn limits(zoom: f32) -> (f32, f32) {
-    let k: f32 = 1.0 - 1.0 / std.f32.max(zoom, 1.0)
-    (6.0 * k, 9.5 * k)
+/// Whose field is under a screen point, on a joined map.
+pub fn Scene.over(v: Scene, nx: f32, ny: f32) -> Option<u64> {
+    let .Some(p) = v.ground(nx, ny) else { return .None }
+    if !v.joined { return .None }
+    for s in 0..v.at.len() {
+        let c = v.at[s]
+        if p.0 > c.0 - 1.0 && p.0 < c.0 + 12.0 && p.1 > c.1 - 2.0 && p.1 < c.1 + 18.0 { return .Some(s) }
+    }
+    .None
 }
+
+/// How far the camera may roam: over its one field when close to it, or over the whole map.
+priv fn Scene.bounds(v: Scene, zoom: f32) -> (f32, f32, f32, f32) {
+    let k: f32 = 1.0 - 1.0 / std.f32.max(zoom, 1.0)
+    let c = v.at[std.num.min(v.focus, v.at.len() - 1)]
+    let b = (c.0, c.1, c.0, c.1)
+    if v.joined {
+        for p in v.at { b = (std.f32.min(b.0, p.0), std.f32.min(b.1, p.1), std.f32.max(b.2, p.0), std.f32.max(b.3, p.1)) }
+    }
+    (b.0 + 5.5 - 6.0 * k, b.1 + 9.0 - 9.5 * k, b.2 + 5.5 + 6.0 * k, b.3 + 9.0 + 9.5 * k)
+}
+
+/// The farthest out the picture goes. A joined map can be seen from further up.
+priv fn Scene.widest(v: Scene) -> f32 { if v.joined { 0.42 } else { 1.0 } }
+
 /// Past the edge a drag moves less and less, the way a stretched band does.
-priv fn band(x: f32, edge: f32) -> f32 {
-    let over: f32 = x.abs() - edge
-    if over <= 0.0 { return x }
-    let soft: f32 = edge + 2.2 * (1.0 - 1.0 / (over * 0.32 + 1.0))
-    if x < 0.0 { -soft } else { soft }
+priv fn band(x: f32, lo: f32, hi: f32) -> f32 {
+    let over: f32 = if x < lo { lo - x } else if x > hi { x - hi } else { return x }
+    let soft: f32 = 2.2 * (1.0 - 1.0 / (over * 0.32 + 1.0))
+    if x < lo { lo - soft } else { hi + soft }
 }
 
 /// Fingers hold the ground: the spot that was under `from` goes to `to`, and pinching grows the
@@ -202,19 +261,20 @@ pub fn Scene.drag(mut v: Scene, fx: f32, fy: f32, tx: f32, ty: f32, grow: f32, d
     v.held = true
     let .Some(a) = v.ground(fx, fy) else { return }
     let z: f32 = v.zoom.x * grow
-    // Zooming out past the whole field stretches too.
-    if z < 1.0 { z = 1.0 - (1.0 - z) * 0.55 }
-    v.zoom = spring.at(std.f32.clamp(z, 0.8, 3.4))
+    // Zooming out past the end stretches too.
+    let least: f32 = v.widest()
+    if z < least { z = least - (least - z) * 0.55 }
+    v.zoom = spring.at(std.f32.clamp(z, least * 0.8, 3.4))
     v.place()
     let .Some(b) = v.ground(tx, ty) else { return }
-    let edge = limits(v.zoom.x)
-    let px: f32 = band(v.pan_x.x + a.0 - b.0, edge.0)
-    let pz: f32 = band(v.pan_z.x + a.1 - b.1, edge.1)
+    let e = v.bounds(v.zoom.x)
+    let px: f32 = band(v.wx.x + a.0 - b.0, e.0, e.2)
+    let pz: f32 = band(v.wz.x + a.1 - b.1, e.1, e.3)
     let k: f32 = 1.0 / std.f32.max(dt, 0.004)
-    let vx: f32 = std.f32.lerp(v.pan_x.v, (px - v.pan_x.x) * k, 0.4)
-    let vz: f32 = std.f32.lerp(v.pan_z.v, (pz - v.pan_z.x) * k, 0.4)
-    v.pan_x = spring.Spring { x: px, v: vx, to: px }
-    v.pan_z = spring.Spring { x: pz, v: vz, to: pz }
+    let vx: f32 = std.f32.lerp(v.wx.v, (px - v.wx.x) * k, 0.4)
+    let vz: f32 = std.f32.lerp(v.wz.v, (pz - v.wz.x) * k, 0.4)
+    v.wx = spring.Spring { x: px, v: vx, to: px }
+    v.wz = spring.Spring { x: pz, v: vz, to: pz }
     v.place()
 }
 
@@ -222,21 +282,106 @@ pub fn Scene.drag(mut v: Scene, fx: f32, fy: f32, tx: f32, ty: f32, grow: f32, d
 pub fn Scene.release(mut v: Scene) {
     if !v.held { return }
     v.held = false
-    v.zoom.to = std.f32.clamp(v.zoom.x, 1.0, 3.0)
-    let edge = limits(v.zoom.to)
-    v.pan_x.to = std.f32.clamp(v.pan_x.x + v.pan_x.v * 0.16, -edge.0, edge.0)
-    v.pan_z.to = std.f32.clamp(v.pan_z.x + v.pan_z.v * 0.16, -edge.1, edge.1)
+    v.zoom.to = std.f32.clamp(v.zoom.x, v.widest(), 3.0)
+    let e = v.bounds(v.zoom.to)
+    let carry: f32 = if v.joined { 0.26 } else { 0.16 }
+    v.wx.to = std.f32.clamp(v.wx.x + v.wx.v * carry, e.0, e.2)
+    v.wz.to = std.f32.clamp(v.wz.x + v.wz.v * carry, e.1, e.3)
+    if !v.joined { return }
+    // Wherever it comes to rest, the nearest field is the one being looked at.
+    let near: f32 = 1.0e9
+    for s in 0..v.at.len() {
+        let d: f32 = std.f32.hypot(v.at[s].0 + 5.5 - v.wx.to, (v.at[s].1 + 9.0 - v.wz.to) * 0.7)
+        if d < near {
+            near = d
+            v.focus = s
+        }
+    }
 }
 
 /// Look at a field, from a little further back while something covers it.
-pub fn Scene.look(mut v: Scene, side: f32, push: f32) {
-    if side != v.side.to {
+pub fn Scene.look(mut v: Scene, side: u64, push: f32) {
+    let s: u64 = std.num.min(side, v.at.len() - 1)
+    if s != v.focus || !v.placed {
+        v.focus = s
         v.zoom.to = 1.0
-        v.pan_x.to = 0.0
-        v.pan_z.to = 0.0
+        let x: f32 = v.at[s].0 + 5.5
+        let z: f32 = v.at[s].1 + 9.0
+        v.wx.to = x
+        v.wz.to = z
+        v.hx.to = x
+        v.hz.to = z
+        if !v.placed || v.still {
+            v.wx = spring.at(x)
+            v.wz = spring.at(z)
+            v.hx = spring.at(x)
+            v.hz = spring.at(z)
+        }
+        v.placed = true
     }
-    v.side.to = side
     v.push.to = push
+}
+
+/// Work out what ground is in the picture, and which fields.
+priv fn Scene.survey(mut v: Scene) {
+    let r = (v.cam.tx, v.cam.tz, v.cam.tx, v.cam.tz)
+    for nx in [-1.0f32, 1.0] {
+        for ny in [-1.0f32, 1.0] {
+            let p = v.ground(nx, ny) ?? (v.cam.tx + nx * 40.0, v.cam.tz - 50.0)
+            let z: f32 = std.f32.max(p.1, v.cam.tz - 70.0)
+            r = (std.f32.min(r.0, p.0), std.f32.min(r.1, z), std.f32.max(r.2, p.0), std.f32.max(r.3, z))
+        }
+    }
+    v.rect = r
+    for s in 0..v.at.len() {
+        let c = v.at[s]
+        v.seen[s] = if v.joined { c.0 + 12.6 > r.0 && c.0 - 1.6 < r.2 && c.1 + 20.6 > r.1 && c.1 - 3.5 < r.3 + 3.0 } else { (v.hx.x - c.0 - 5.5).abs() < APART * 0.98 }
+    }
+}
+
+/// How much wider than one field the picture is, for whatever has to cover it.
+priv fn Scene.reach(v: Scene) -> f32 {
+    if !v.joined { return 1.0 }
+    let k: f32 = std.f32.max((v.rect.2 - v.rect.0) / 15.0, (v.rect.3 - v.rect.1) / 23.0)
+    (std.f32.max(k, 1.0) * 32.0).ceil() / 32.0
+}
+
+/// The middle of the ground in the picture.
+priv fn Scene.middle(v: Scene) -> (f32, f32) {
+    if v.joined { ((v.rect.0 + v.rect.2) * 0.5, (v.rect.1 + v.rect.3) * 0.5) } else { (v.hx.x, v.hz.x - 0.4) }
+}
+
+/// What the shaders need to know of the lie of the land, after the matrices: the haze, the light's
+/// place, how the fields are spaced, and which seat is at each place.
+pub fn Scene.lie(v: Scene, mut out: [f32]) {
+    if out.len() < 96 { return }
+    for i: u64 in 38..96 { out[i] = 0.0 }
+    let n: u64 = v.at.len()
+    let m = v.middle()
+    let w: f32 = v.rect.2 - v.rect.0
+    let h: f32 = v.rect.3 - v.rect.1
+    out[38] = v.focus.to_f32()
+    out[39] = v.mine.to_f32()
+    out[40] = m.0
+    out[41] = if v.joined { m.1 } else { m.1 - 0.1 }
+    out[42] = if v.joined { std.f32.max(std.f32.hypot(w, h / 1.3) / 22.0, 1.0) } else { 1.0 }
+    out[43] = if v.joined { 0.0 } else { 1.0 }
+    out[44] = v.light.x0
+    out[45] = v.light.z0
+    out[46] = 1.0 / (v.light.cell_x * glow.W.to_f32())
+    out[47] = 1.0 / (v.light.cell_z * glow.H.to_f32())
+    out[48] = if v.joined { maul.COL_GAP } else { APART }
+    out[49] = if v.joined { maul.ROW_GAP } else { 4000.0 }
+    // Which square of the grid a spot belongs to is counted from halfway between two fields.
+    out[50] = if v.joined { 2.5 } else { 20.0 }
+    out[51] = if v.joined { 4.0 } else { 2000.0 }
+    out[52] = if v.joined { 3.0 } else { 15.0 }
+    for i: u64 in 0..15 { out[56 + i] = -1.0 }
+    for s in 0..n {
+        let k: u64 = if v.joined { maul.square_of(n, s).1.to_u64() * 3 + maul.square_of(n, s).0.to_u64() } else { s }
+        if k < 15 { out[56 + k] = s.to_f32() }
+        if v.seen[s] { out[72 + s] = 1.0 }
+    }
 }
 
 /// Camera matrix, light matrix, eye, then moon: 38 numbers, column by column.
@@ -271,13 +416,17 @@ pub fn Scene.matrices(v: Scene, shake: f32, time: f32, mut out: [f32]) {
     let l = mesh.unit(mesh.v(-0.66, 0.66, -0.46))
     let side = mesh.unit(mesh.cross(mesh.v(0.0, 1.0, 0.0), l))
     let up = mesh.cross(l, side)
-    let o = mesh.v(5.5 + v.side.x * APART, 0.0, 8.6)
-    let axes = [mesh.mul(side, 1.0 / 11.5), mesh.mul(up, 1.0 / 12.5), mesh.mul(l, -1.0 / 24.0)]
+    let m = v.middle()
+    let o = mesh.v(m.0, 0.0, m.1)
+    let wide: f32 = v.reach()
+    let axes = [mesh.mul(side, 1.0 / (11.5 * wide)), mesh.mul(up, 1.0 / (12.5 * wide)), mesh.mul(l, -1.0 / (24.0 * wide))]
     for i: u64 in 0..3 {
         out[16 + i] = axes[i].x
         out[20 + i] = axes[i].y
         out[24 + i] = axes[i].z
         out[28 + i] = -mesh.dot(axes[i], o)
+        // Moved by whole dots of the shadow map, so edges don't crawl as the picture slides.
+        if v.joined && i < 2 { out[28 + i] = (out[28 + i] * 256.0).round() / 256.0 }
     }
     out[19] = 0.0
     out[23] = 0.0
@@ -371,15 +520,13 @@ priv fn gleam(kind: u32) -> f32 {
 
 /// Bring the tower springs up to date with the board: notice what is new, raised, sold or fired.
 priv fn Scene.settle(mut v: Scene, b: maul.Board, mut fx: maul.Fx, dt: f32) {
-    let calm: bool = v.body_side != b.side || v.still
-    if v.body_side != b.side {
-        v.body_side = b.side
-        v.gone.clear()
-        for i in 0..maul.CELLS { v.bodies[i] = REST }
-    }
+    let o: u64 = b.side.to_u64()
+    let calm: bool = !v.known[o] || v.still
+    let here: bool = o == v.focus
+    v.known[o] = true
     // A boss comes in, and the camera starts toward it.
     for c in b.creeps {
-        if c.alive && maul.is_boss(c.kind) && c.uid != v.guest && c.z < 1.0 {
+        if here && c.alive && maul.is_boss(c.kind) && c.uid != v.guest && c.z < 1.0 {
             v.guest = c.uid
             if !calm { v.fit_d.v -= v.fit_d.x * 0.85 }
         }
@@ -387,7 +534,7 @@ priv fn Scene.settle(mut v: Scene, b: maul.Board, mut fx: maul.Fx, dt: f32) {
     let quakes: Vec<u32> = []
     for t in b.towers {
         let i: u64 = t.cell.to_u64()
-        let m = v.bodies[i]
+        let m = v.bodies[o][i]
         if m.kind != t.kind {
             let fresh: bool = m.kind == NOBODY
             m = REST
@@ -449,18 +596,18 @@ priv fn Scene.settle(mut v: Scene, b: maul.Board, mut fx: maul.Fx, dt: f32) {
         m.lean_z.pull(spring.SWAY, dt)
         m.recoil.pull(spring.KICK, dt)
         m.shine = std.f32.max(m.shine - dt * 3.2, 0.0)
-        v.bodies[i] = m
+        v.bodies[o][i] = m
     }
     for i in 0..maul.CELLS {
-        if b.walls[i] == 0 && v.bodies[i].kind != NOBODY {
-            if !calm { v.gone.push(Gone { kind: v.bodies[i].kind, level: v.bodies[i].level, cell: i.to_u32(), t: 0.0, turn: v.bodies[i].aim.x }) }
-            v.bodies[i] = REST
+        if b.walls[i] == 0 && v.bodies[o][i].kind != NOBODY {
+            if !calm { v.gone.push(Gone { side: o, kind: v.bodies[o][i].kind, level: v.bodies[o][i].level, cell: i.to_u32(), t: 0.0, turn: v.bodies[o][i].aim.x }) }
+            v.bodies[o][i] = REST
         }
     }
     for q in quakes {
         let x: f32 = maul.cell_x(q)
         let z: f32 = maul.cell_z(q)
-        fx.shake = std.f32.max(fx.shake, 0.2)
+        if here { fx.shake = std.f32.max(fx.shake, 0.2) }
         fx.cue(15, x, 0.75, b.side)
         fx.burst(b.side, x, 0.05, z, 22, 2.7, 0.085, (0.62, 0.66, 0.78), 1.0, false)
         fx.splat(b.side, x, z, 0.62, 0.5, 1)
@@ -470,13 +617,17 @@ priv fn Scene.settle(mut v: Scene, b: maul.Board, mut fx: maul.Fx, dt: f32) {
             let d: f32 = std.f32.hypot(dx, dz)
             if d < 0.1 || d > 2.9 { continue }
             let i: u64 = t.cell.to_u64()
-            let m = v.bodies[i]
+            let m = v.bodies[o][i]
             let k: f32 = 2.7 / (d * d)
             m.lean_x.v += dx / d * k
             m.lean_z.v += dz / d * k
-            v.bodies[i] = m
+            v.bodies[o][i] = m
         }
     }
+}
+
+/// Sold towers finish sinking.
+priv fn Scene.sink(mut v: Scene, dt: f32) {
     let j: u64 = 0
     while j < v.gone.len() {
         let g = v.gone[j]
@@ -493,123 +644,139 @@ priv fn Scene.settle(mut v: Scene, b: maul.Board, mut fx: maul.Fx, dt: f32) {
 }
 
 priv fn Scene.board(mut v: Scene, b: maul.Board, time: f32, near: bool, fine: u32) {
-    let ox: f32 = b.side.to_f32() * APART
-    let base = Put { x: ox, y: 0.0, z: 0.0 }
-    let here: bool = v.body_side == b.side
+    let o: u64 = b.side.to_u64()
+    let (ox, oz) = v.at[o]
     let close: bool = fine >= 2 && v.zoom.x > 1.7
-    v.put(atlas.LAND, base)
-    for i in 0..v.stands.len() {
-        let s = v.stands[i]
-        // Nothing far off the edges of the picture is worth sending.
-        v.put(atlas.PROP + s.id.to_u64(), Put { x: ox + s.x, y: s.y, z: s.z, yaw: s.yaw, scale: s.scale, row: -2.0, seed: i.to_f32() * 0.37 })
+    if !v.joined {
+        v.put(atlas.LAND, Put { x: ox, y: 0.0, z: oz })
+        for i in 0..v.stands.len() {
+            let s = v.stands[i]
+            v.put(atlas.PROP + s.id.to_u64(), Put { x: s.x, y: s.y, z: oz + s.z, yaw: s.yaw, scale: s.scale, row: -2.0, seed: i.to_f32() * 0.37 })
+        }
     }
+    let heart: bool = !v.joined || o == v.at.len() - 1
     // The Heart races when it is hurt, and again when little is left.
     let rate: f32 = if b.lives < 6 { 1.9 } else { 1.15 }
     let u: f32 = (time * rate).fract()
     let lub: f32 = if b.fallen { 0.0 } else { (-(u - 0.08) * (u - 0.08) * 260.0).exp() + 0.65 * (-(u - 0.3) * (u - 0.3) * 260.0).exp() }
-    v.put(atlas.HEART, Put { x: ox + 5.5, y: 0.36, z: 18.25, scale: 1.08, row: -10.0 - lub - b.beat * 1.6, flash: b.beat * 0.8, ..base })
-    if near { v.lamps(b, time, lub) }
+    if heart { v.put(atlas.HEART, Put { x: ox + 5.5, y: 0.36, z: oz + 18.25, scale: 1.08, row: -10.0 - lub - b.beat * 1.6, flash: b.beat * 0.8 }) }
+    if near { v.lamps(b, ox, oz, heart, time, lub) }
     for t in b.towers {
-        let m = if here { v.bodies[t.cell.to_u64()] } else { Body { aim: spring.at(t.aim), ..REST } }
-        v.tower(t.kind, t.level, t.cell, ox + maul.cell_x(t.cell), maul.cell_z(t.cell), m, 0.0, close)
+        let m = v.bodies[o][t.cell.to_u64()]
+        let x: f32 = ox + maul.cell_x(t.cell)
+        let z: f32 = oz + maul.cell_z(t.cell)
+        v.tower(t.kind, t.level, t.cell, x, z, m, 0.0, close)
         if near && m.high <= 0.0 {
             let k: f32 = gleam(t.kind) * (0.55 + t.level.to_f32() * 0.15) * (if t.daze > 0.0 { 0.15 } else { 1.0 })
-            if t.daze > 0.0 && !maul.is_wall(t.kind) { v.stars(ox + maul.cell_x(t.cell), maul.Board.muzzle(t) + 0.35, maul.cell_z(t.cell), t.daze, time) }
-            if t.daze > 0.0 {} else if b.towers.len() < 90 || t.cell % 2 == 0 { v.burning(t, m, ox, time) }
+            if t.daze > 0.0 && !maul.is_wall(t.kind) { v.stars(x, maul.Board.muzzle(t) + 0.35, z, t.daze, time) }
+            if t.daze > 0.0 {} else if b.towers.len() < 90 || t.cell % 2 == 0 { v.burning(t, m, x, z, time) }
             let burst: f32 = std.f32.max(m.recoil.x, 0.0) * 1.3 + m.shine
             if k > 0.01 || burst > 0.02 {
                 let f: f32 = 0.88 + 0.12 * (time * 9.0 + t.cell.to_f32() * 2.3).sin()
-                v.light.add(maul.cell_x(t.cell), maul.cell_z(t.cell) + 0.25, 1.35 + k * 0.9 + burst * 0.5, maul.tint_of(t.kind), k * f * 0.6 + burst * 0.4)
+                v.light.add(x, z + 0.25, 1.35 + k * 0.9 + burst * 0.5, maul.tint_of(t.kind), k * f * 0.6 + burst * 0.4)
             }
         }
     }
-    if here {
-        for g in v.gone {
-            // Down it goes, shuddering.
-            let u: f32 = g.t / 0.34
-            let m = REST
-            m.high = -(u * u) * 1.25
-            m.lean_x = spring.at((g.t * 52.0).sin() * 0.06 * (1.0 - u))
-            m.lean_z = spring.at((g.t * 47.0).cos() * 0.05 * (1.0 - u))
-            m.squash = spring.at(1.0 - u * 0.25)
-            m.aim = spring.at(g.turn)
-            v.tower(g.kind, g.level, g.cell, ox + maul.cell_x(g.cell), maul.cell_z(g.cell), m, 0.0, close)
-        }
+    for g in v.gone {
+        if g.side != o { continue }
+        // Down it goes, shuddering.
+        let u: f32 = g.t / 0.34
+        let m = REST
+        m.high = -(u * u) * 1.25
+        m.lean_x = spring.at((g.t * 52.0).sin() * 0.06 * (1.0 - u))
+        m.lean_z = spring.at((g.t * 47.0).cos() * 0.05 * (1.0 - u))
+        m.squash = spring.at(1.0 - u * 0.25)
+        m.aim = spring.at(g.turn)
+        v.tower(g.kind, g.level, g.cell, ox + maul.cell_x(g.cell), oz + maul.cell_z(g.cell), m, 0.0, close)
     }
     let grade: u64 = if b.live > 240 || (fine == 0 && b.live > 40) { atlas.HORDE } else if b.live > 45 || fine < 2 { atlas.CROWD } else { atlas.NEAR }
-    let bars: bool = b.live < 260
-    for c in b.creeps {
-        if !c.alive { continue }
-        let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (0.9, 0.42, 0.2) } else { maul.elem_rgb(c.elem) }
-        let k: f32 = maul.bulk(c.kind, c.prize)
-        let boss: bool = maul.is_boss(c.kind)
-        let big: u64 = if boss && fine > 0 { atlas.NEAR } else { grade }
-        let beat: f32 = c.phase - c.phase.floor()
-        // A blow knocks it back a little.
-        let jolt: f32 = std.f32.clamp(c.flash, 0.0, 1.0) * (if boss { 0.03 } else { 0.16 })
-        // Run through, it shudders on the bolt and then snaps loose.
-        let j: f32 = c.jolt * c.jolt
-        let shake_x: f32 = (time * 118.0 + c.lane * 40.0).sin() * 0.055 * j
-        let shake_z: f32 = (time * 97.0 + c.lane * 23.0).cos() * 0.055 * j
-        if c.jolt > 0.25 && near {
-            v.put(atlas.SPIKE, Put { x: ox + c.x + shake_x, y: c.y + c.radius * 1.2 + 0.05, z: c.z + shake_z, yaw: std.f32.atan2(c.hit_x, c.hit_z), scale: 1.5, ..base })
-        }
-        let whole = Put {
-            x: ox + c.x + shake_x, y: c.y, z: c.z + shake_z, yaw: c.yaw, scale: k
-            row: if c.busy > 0.0 { rig.act_row(c.kind, c.busy / maul.deed_time(c.kind)) } else { (c.kind.to_u64() * rig.ROWS).to_f32() + beat * rig.WALK.to_f32() }
-            // Everything shoots at a boss, and it must not turn white for it.
-            flash: if boss { c.flash * 0.22 } else { c.flash }, chill: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
-            lean_x: c.hit_x * j * 0.5 - c.yaw.sin() * jolt * (1.0 - j) + shake_x * 2.0, lean_z: c.hit_z * j * 0.5 - c.yaw.cos() * jolt * (1.0 - j) + shake_z * 2.0
-            burnt: if c.burn_t > 0.0 { 0.22 } else { 0.0 }
-            r: tint.0, g: tint.1, b: tint.2, seed: (c.uid % 97).to_f32() * 0.13
-        }
-        v.put(big + c.kind.to_u64(), whole)
-        if c.kind == maul.SEXTON { v.put(atlas.MAUL, whole) }
-        if boss { v.menace(c, ox, k, near, time, tint) }
-        if near && c.burn_t > 0.0 && b.live < 300 { v.light.add(c.x, c.z, 0.9, (1.3, 0.42, 0.08), 0.35) }
-        if bars && near && c.hp < c.full * 0.995 {
-            let top: f32 = c.y + (match c.kind {
-                0 => 0.92,
-                1 => 0.72,
-                2 => 0.42,
-                3 => 1.1,
-                4 => 0.36,
-                5 => 0.72,
-                6 => 0.48,
-                7 => 0.85,
-                9 => 2.05,
-                10 => 2.0,
-                11 => 2.95,
-                _ => 2.35,
-            }) * k
-            let w: f32 = if boss { 0.62 } else { 0.1 + c.radius * 0.6 }
-            let part: f32 = std.f32.clamp(c.hp / c.full, 0.0, 1.0)
-            let x: f32 = ox + c.x
-            let h: f32 = if boss { 0.07 } else { 0.036 }
-            v.mark((x - w, top, c.z), (x + w, top, c.z), h + 0.018, 2.0, (0.02, 0.008, 0.012), 0.85)
-            v.mark((x - w, top + 0.001, c.z + 0.01), (x - w + 2.0 * w * part, top + 0.001, c.z + 0.01), h, 2.0, (0.72, 0.05 + 0.42 * part * part, 0.06), 1.0)
-        }
+    for one in b.creeps {
+        if !one.alive { continue }
+        let c = one
+        c.x += ox
+        c.z += oz
+        v.creature(c, grade, near, near && b.live < 260, near && b.live < 300, time, fine)
     }
-    for s in b.shots {
+    for one in b.shots {
+        let s = one
+        s.x += ox
+        s.tx += ox
+        s.sx += ox
+        s.z += oz
+        s.tz += oz
+        s.sz += oz
         let t = maul.tint_of(s.kind)
         if near { v.light.add(s.x, s.z, 1.2, t, if s.kind / 4 == maul.BONE { 0.0 } else { 0.5 }) }
         if s.kind == maul.BARB || s.kind == 6 {
             let yaw: f32 = std.f32.atan2(s.tx - s.sx, s.tz - s.sz)
-            v.put(atlas.SPIKE, Put { x: ox + s.x, y: s.y, z: s.z, yaw, scale: (if s.kind == 6 { 1.5 } else { 1.0 }) * (if s.crit { 1.7 } else { 1.0 }), ..base })
-            v.mark((ox + s.x, s.y, s.z), (ox + s.x - yaw.sin() * 0.7, s.y, s.z - yaw.cos() * 0.7), 0.02, 0.0, (0.2, 0.19, 0.16), 1.0)
+            v.put(atlas.SPIKE, Put { x: s.x, y: s.y, z: s.z, yaw, scale: (if s.kind == 6 { 1.5 } else { 1.0 }) * (if s.crit { 1.7 } else { 1.0 }) })
+            v.mark((s.x, s.y, s.z), (s.x - yaw.sin() * 0.7, s.y, s.z - yaw.cos() * 0.7), 0.02, 0.0, (0.2, 0.19, 0.16), 1.0)
         } else if s.kind == maul.SKULLTHROWER {
-            v.put(atlas.SKULL, Put { x: ox + s.x, y: s.y, z: s.z, yaw: time * 9.0, scale: 0.8 + s.level.to_f32() * 0.2, ..base })
+            v.put(atlas.SKULL, Put { x: s.x, y: s.y, z: s.z, yaw: time * 9.0, scale: 0.8 + s.level.to_f32() * 0.2 })
         } else {
             let k: f32 = 0.085 + s.level.to_f32() * 0.022
             let bx: f32 = s.x - (s.tx - s.sx) * 0.1
             let bz: f32 = s.z - (s.tz - s.sz) * 0.1
-            v.mark((ox + s.x, s.y, s.z), (ox + bx, s.y + 0.04, bz), k, 0.0, t, 1.0)
+            v.mark((s.x, s.y, s.z), (bx, s.y + 0.04, bz), k, 0.0, t, 1.0)
         }
     }
 }
 
+/// One creep, wherever on the map it is.
+priv fn Scene.creature(mut v: Scene, c: maul.Creep, grade: u64, near: bool, bars: bool, lit: bool, time: f32, fine: u32) {
+    let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (0.9, 0.42, 0.2) } else { maul.elem_rgb(c.elem) }
+    let k: f32 = maul.bulk(c.kind, c.prize)
+    let boss: bool = maul.is_boss(c.kind)
+    let big: u64 = if boss && fine > 0 { atlas.NEAR } else { grade }
+    let beat: f32 = c.phase - c.phase.floor()
+    // A blow knocks it back a little.
+    let jolt: f32 = std.f32.clamp(c.flash, 0.0, 1.0) * (if boss { 0.03 } else { 0.16 })
+    // Run through, it shudders on the bolt and then snaps loose.
+    let j: f32 = c.jolt * c.jolt
+    let shake_x: f32 = (time * 118.0 + c.lane * 40.0).sin() * 0.055 * j
+    let shake_z: f32 = (time * 97.0 + c.lane * 23.0).cos() * 0.055 * j
+    if c.jolt > 0.25 && near {
+        v.put(atlas.SPIKE, Put { x: c.x + shake_x, y: c.y + c.radius * 1.2 + 0.05, z: c.z + shake_z, yaw: std.f32.atan2(c.hit_x, c.hit_z), scale: 1.5 })
+    }
+    let whole = Put {
+        x: c.x + shake_x, y: c.y, z: c.z + shake_z, yaw: c.yaw, scale: k
+        row: if c.busy > 0.0 { rig.act_row(c.kind, c.busy / maul.deed_time(c.kind)) } else { (c.kind.to_u64() * rig.ROWS).to_f32() + beat * rig.WALK.to_f32() }
+        // Everything shoots at a boss, and it must not turn white for it.
+        flash: if boss { c.flash * 0.22 } else { c.flash }, chill: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
+        lean_x: c.hit_x * j * 0.5 - c.yaw.sin() * jolt * (1.0 - j) + shake_x * 2.0, lean_z: c.hit_z * j * 0.5 - c.yaw.cos() * jolt * (1.0 - j) + shake_z * 2.0
+        burnt: if c.burn_t > 0.0 { 0.22 } else { 0.0 }
+        r: tint.0, g: tint.1, b: tint.2, seed: (c.uid % 97).to_f32() * 0.13
+    }
+    v.put(big + c.kind.to_u64(), whole)
+    if c.kind == maul.SEXTON { v.put(atlas.MAUL, whole) }
+    if boss { v.menace(c, 0.0, k, near, time, tint) }
+    if lit && c.burn_t > 0.0 { v.light.add(c.x, c.z, 0.9, (1.3, 0.42, 0.08), 0.35) }
+    if bars && c.hp < c.full * 0.995 {
+        let top: f32 = c.y + (match c.kind {
+            0 => 0.92,
+            1 => 0.72,
+            2 => 0.42,
+            3 => 1.1,
+            4 => 0.36,
+            5 => 0.72,
+            6 => 0.48,
+            7 => 0.85,
+            9 => 2.05,
+            10 => 2.0,
+            11 => 2.95,
+            _ => 2.35,
+        }) * k
+        let w: f32 = if boss { 0.62 } else { 0.1 + c.radius * 0.6 }
+        let part: f32 = std.f32.clamp(c.hp / c.full, 0.0, 1.0)
+        let x: f32 = c.x
+        let h: f32 = if boss { 0.07 } else { 0.036 }
+        v.mark((x - w, top, c.z), (x + w, top, c.z), h + 0.018, 2.0, (0.02, 0.008, 0.012), 0.85)
+        v.mark((x - w, top + 0.001, c.z + 0.01), (x - w + 2.0 * w * part, top + 0.001, c.z + 0.01), h, 2.0, (0.72, 0.05 + 0.42 * part * part, 0.06), 1.0)
+    }
+}
+
 /// Fire where a tower has fire: torch, brazier, crucible, slag, and any dual crowned with flame.
-priv fn Scene.burning(mut v: Scene, t: maul.Tower, m: Body, ox: f32, time: f32) {
+priv fn Scene.burning(mut v: Scene, t: maul.Tower, m: Body, x: f32, z: f32, time: f32) {
     let (a, b) = maul.elems_of(t.kind)
     let dual: bool = t.kind >= maul.DUALS
     let lit: bool = if dual { a == maul.FLAME || b == maul.FLAME } else { a == maul.FLAME }
@@ -619,8 +786,6 @@ priv fn Scene.burning(mut v: Scene, t: maul.Tower, m: Body, ox: f32, time: f32) 
     let wide: f32 = if dual { 0.2 } else { [0.15f32, 0.04, 0.17, 0.2][role.to_u64()] }
     let n: u32 = if role == maul.WALL { 4 } else { 8 }
     let size: f32 = (if role == maul.WALL { 0.075 } else { 0.125 }) * (1.0 + m.recoil.x * 0.6)
-    let x: f32 = ox + maul.cell_x(t.cell)
-    let z: f32 = maul.cell_z(t.cell)
     for i: u32 in 0..n {
         let h: f32 = mesh.hash(t.cell * 31 + i)
         let u: f32 = (h + time * (1.0 + h * 0.8)).fract()
@@ -634,16 +799,16 @@ priv fn Scene.burning(mut v: Scene, t: maul.Tower, m: Body, ox: f32, time: f32) 
 }
 
 /// The lights that belong to the place.
-priv fn Scene.lamps(mut v: Scene, b: maul.Board, time: f32, lub: f32) {
+priv fn Scene.lamps(mut v: Scene, b: maul.Board, ox: f32, oz: f32, heart: bool, time: f32, lub: f32) {
     for i: u32 in 0..10 {
         let x: f32 = if i % 2 == 0 { -0.35 } else { 11.35 }
         let z: f32 = 0.35 + (i / 2).to_f32() * 4.1
         let t: f32 = time + i.to_f32() * 2.7
         let f: f32 = 0.84 + 0.1 * (t * 11.0).sin() * (t * 7.3).sin() + 0.07 * (t * 23.0).sin()
-        v.light.add(x + (t * 5.0).sin() * 0.04, z, 3.7, (1.0, 0.36, 0.085), 1.5 * f)
+        v.light.add(ox + x + (t * 5.0).sin() * 0.04, oz + z, 3.7, (1.0, 0.36, 0.085), 1.5 * f)
     }
-    v.light.add(5.5, -0.35, 3.6, (1.0, 0.05, 0.05), 1.15 + 0.15 * (time * 2.0).sin())
-    v.light.add(5.5, 18.5, 4.2, (1.0, 0.06, 0.07), 0.75 + lub * 0.55 + b.beat * 1.4)
+    v.light.add(ox + 5.5, oz - 0.35, 3.6, (1.0, 0.05, 0.05), 1.15 + 0.15 * (time * 2.0).sin())
+    if heart { v.light.add(ox + 5.5, oz + 18.5, 4.2, (1.0, 0.06, 0.07), 0.75 + lub * 0.55 + b.beat * 1.4) }
 }
 
 /// Dots that run along the way the creeps will walk.
@@ -651,14 +816,14 @@ priv fn Scene.trail(mut v: Scene, b: maul.Board, extra: u64, time: f32) {
     maul.flood(b.walls, extra, mut v.dist, mut v.queue)
     if v.dist[maul.ENTRY] >= maul.FAR { return }
     maul.point_ways(b.walls, extra, v.dist, mut v.next)
-    let ox: f32 = b.side.to_f32() * APART
+    let (ox, oz) = v.at[b.side.to_u64()]
     let c: u32 = maul.ENTRY.to_u32()
     let u: f32 = (time * 2.2).fract()
     let i: u32 = 0
     while c != maul.EXIT.to_u32() && i < 190 {
         let n: u32 = v.next[c.to_u64()]
         let x: f32 = ox + std.f32.lerp(maul.cell_x(c), maul.cell_x(n), u)
-        let z: f32 = std.f32.lerp(maul.cell_z(c), maul.cell_z(n), u)
+        let z: f32 = oz + std.f32.lerp(maul.cell_z(c), maul.cell_z(n), u)
         let k: f32 = 0.55 + 0.45 * (i.to_f32() * 0.55 - time * 5.0).sin()
         v.mark((x, 0.05, z), (x, 0.05, z), 0.06 + k * 0.04, 0.0, (1.0 * k + 0.2, 0.05, 0.07), 1.0)
         c = n
@@ -672,39 +837,55 @@ pub fn Scene.compose(mut v: Scene, g: maul.Game, mut fx: maul.Fx, me: u64, time:
     v.ids.clear()
     v.inst.clear()
     v.marks.clear()
-    v.light.clear()
+    v.mine = std.num.min(me, v.at.len() - 1)
     if !v.held {
         v.zoom.pull(spring.GLIDE, dt)
-        v.pan_x.pull(spring.GLIDE, dt)
-        v.pan_z.pull(spring.GLIDE, dt)
+        v.wx.pull(spring.GLIDE, dt)
+        v.wz.pull(spring.GLIDE, dt)
     }
-    v.side.pull(spring.GLIDE, dt)
+    v.hx.pull(spring.GLIDE, dt)
+    v.hz.pull(spring.GLIDE, dt)
     v.push.pull(spring.SETTLE, dt)
     v.fit_d.pull(spring.SETTLE, dt)
-    if v.still {
-        v.side.x = v.side.to
-        v.push.x = 0.0
-    }
+    if v.still { v.push.x = 0.0 }
     v.place()
-    let now: u64 = std.num.min(std.f32.max(v.side.x.round(), 0.0).to_u64(), g.boards.len() - 1)
-    v.settle(g.boards[now], mut fx, dt)
-    for s in 0..g.boards.len() {
-        if (v.side.x - s.to_f32()).abs() < 0.98 { v.board(g.boards[s], time, s == now, fine) }
+    v.survey()
+    let now: u64 = v.focus
+    if !v.joined {
+        for s in 0..v.at.len() { if (v.hx.x - v.at[s].0 - 5.5).abs() < APART * 0.5 { now = s } }
     }
-    let home: bool = now == me && (v.side.x - me.to_f32()).abs() < 0.5
+    v.set_light()
+    for s in 0..g.boards.len() { v.settle(g.boards[s], mut fx, dt) }
+    v.sink(dt)
+    if v.joined { v.spread(time) }
+    for s in 0..g.boards.len() {
+        if v.seen[s] { v.board(g.boards[s], time, s == now || v.joined, fine) }
+    }
+    for w in g.road {
+        let (_long, x, z, way) = maul.road(g.boards.len(), w.from, w.to, w.d)
+        if x < v.rect.0 - 1.0 || x > v.rect.2 + 1.0 || z < v.rect.1 - 1.0 || z > v.rect.3 + 3.0 { continue }
+        let c = w.c
+        // Each keeps to its own side of the road.
+        c.x = x + (if way == 0.0 { c.lane * 1.6 } else { 0.0 })
+        c.z = z + (if way == 0.0 { 0.0 } else { c.lane * 1.6 })
+        c.yaw = way * 1.5708
+        v.creature(c, if fine < 2 { atlas.CROWD } else { atlas.NEAR }, true, true, true, time, fine)
+    }
+    let home: bool = v.seen[v.mine] && (v.joined || now == me)
     v.phantom(g, me, home, time, dt)
     if home && v.ghost >= maul.TOWER_KINDS && g.boards[me].wave == 0 { v.trail(g.boards[me], maul.CELLS, time) }
     let here: u32 = now.to_u32()
     for c in fx.corpses {
-        if (c.side.to_f32() - v.side.x).abs() > 0.98 { continue }
+        if !v.seen[c.side.to_u64()] { continue }
+        let (ox, oz) = v.at[c.side.to_u64()]
         let sink: f32 = std.f32.max(c.t - maul.fall_time(c.kind) - maul.lie_time(c.kind), 0.0) / maul.SINKING
         let tint: (f32, f32, f32) = if c.elem == maul.NO_ELEM { (0.9, 0.42, 0.2) } else { maul.elem_rgb(c.elem) }
         let frame: f32 = std.f32.min(c.t * 30.0 * maul.FALLING / maul.fall_time(c.kind), rig.FALL.to_f32() - 1.01)
         let up: f32 = c.y
         // Carried off: fast at first, stopping dead.
         let gone: f32 = c.far * (1.0 - (1.0 - std.f32.min(c.t / 0.13, 1.0)) * (1.0 - std.f32.min(c.t / 0.13, 1.0)))
-        let bx: f32 = c.side.to_f32() * APART + c.x + c.dir_x * gone
-        let bz: f32 = c.z + c.dir_z * gone
+        let bx: f32 = ox + c.x + c.dir_x * gone
+        let bz: f32 = oz + c.z + c.dir_z * gone
         let shudder: f32 = if c.pin > 0 { (c.t * 130.0).sin() * 0.05 * std.f32.max(1.0 - (c.t - 0.1).abs() * 5.0, 0.0) } else { 0.0 }
         if c.pin == 2 {
             // Hung on a tower: limp, but held up, until it slides off.
@@ -726,26 +907,31 @@ pub fn Scene.compose(mut v: Scene, g: maul.Game, mut fx: maul.Fx, me: u64, time:
         if c.kind == maul.SEXTON { v.put(atlas.MAUL, whole) }
     }
     let lit: u32 = 0
-    for p in fx.bits {
-        let ox: f32 = p.side.to_f32() * APART
+    for one in fx.bits {
+        let p = one
+        if !v.seen[p.side.to_u64()] { continue }
+        let (ox, oz) = v.at[p.side.to_u64()]
+        p.x += ox
+        p.z += oz
         let k: f32 = std.f32.min(p.life / p.span * 1.6, 1.0)
         if p.solid > 0.5 {
-            v.mark((ox + p.x, p.y, p.z), (ox + p.x - p.vx * 0.045, p.y - p.vy * 0.045, p.z - p.vz * 0.045), p.size * (0.3 + 0.32 * k), 1.0, (p.r, p.g, p.b), 1.0)
+            v.mark((p.x, p.y, p.z), (p.x - p.vx * 0.045, p.y - p.vy * 0.045, p.z - p.vz * 0.045), p.size * (0.3 + 0.32 * k), 1.0, (p.r, p.g, p.b), 1.0)
         } else {
-            v.mark((ox + p.x, p.y, p.z), (ox + p.x - p.vx * 0.02, p.y - p.vy * 0.02, p.z - p.vz * 0.02), p.size * k, 0.0, (p.r * k, p.g * k, p.b * k), 1.0)
+            v.mark((p.x, p.y, p.z), (p.x - p.vx * 0.02, p.y - p.vy * 0.02, p.z - p.vz * 0.02), p.size * k, 0.0, (p.r * k, p.g * k, p.b * k), 1.0)
             lit += 1
-            if p.side == here && lit % 4 == 0 && lit < 480 { v.light.add(p.x, p.z, 0.9, (p.r, p.g, p.b), k * 0.26) }
+            if (v.joined || p.side == here) && lit % 4 == 0 && lit < 480 { v.light.add(p.x, p.z, 0.9, (p.r, p.g, p.b), k * 0.26) }
         }
     }
     let n: u32 = 0
     for m in fx.beams {
-        let ox: f32 = m.side.to_f32() * APART
+        if !v.seen[m.side.to_u64()] { continue }
+        let (ox, oz) = v.at[m.side.to_u64()]
         let k: f32 = m.life / m.span
-        v.mark((ox + m.ax, m.ay, m.az), (ox + m.bx, m.by, m.bz), m.size * (0.4 + k * 0.6), 0.0, (m.r * k * 1.6, m.g * k * 1.6, m.b * k * 1.6), 1.0)
+        v.mark((ox + m.ax, m.ay, oz + m.az), (ox + m.bx, m.by, oz + m.bz), m.size * (0.4 + k * 0.6), 0.0, (m.r * k * 1.6, m.g * k * 1.6, m.b * k * 1.6), 1.0)
         n += 1
-        if m.side == here && n < 120 { v.light.add(m.bx, m.bz, 1.3, (m.r, m.g, m.b), k * 0.4) }
+        if (v.joined || m.side == here) && n < 120 { v.light.add(ox + m.bx, oz + m.bz, 1.3, (m.r, m.g, m.b), k * 0.4) }
     }
-    v.air(time)
+    v.air(now, time)
     v.sort(fine, mut inst, mut runs)
     let k: u64 = std.num.min(v.marks.len(), marks.len())
     for i in 0..k { marks[i] = v.marks[i] }
@@ -755,12 +941,13 @@ pub fn Scene.compose(mut v: Scene, g: maul.Game, mut fx: maul.Fx, me: u64, time:
 /// The tower under the finger. It hangs in the air, slides from cell to cell, leans into the
 /// move, and shakes its head at a spot it can't have.
 priv fn Scene.phantom(mut v: Scene, g: maul.Game, me: u64, home: bool, time: f32, dt: f32) {
+    let (ox, oz) = v.at[v.mine]
     if home {
         for i in 0..v.ordered.len() {
             let (kind, cell) = v.ordered[i]
             let m = REST
             m.high = 1.35 + 0.04 * (time * 9.0 + i.to_f32()).sin()
-            v.tower(kind, 1, cell, me.to_f32() * APART + maul.cell_x(cell), maul.cell_z(cell), m, -1.0, false)
+            v.tower(kind, 1, cell, ox + maul.cell_x(cell), oz + maul.cell_z(cell), m, -1.0, false)
         }
     }
     let on: bool = home && v.ghost < maul.TOWER_KINDS && v.ghost_cell.to_u64() < maul.CELLS
@@ -790,25 +977,31 @@ priv fn Scene.phantom(mut v: Scene, g: maul.Game, me: u64, home: bool, time: f32
     m.squash = spring.at(v.gup.x)
     m.lean_x = spring.at(std.f32.clamp(-(v.gx.v * 0.035), -0.4, 0.4) + v.no.x * 0.25)
     m.lean_z = spring.at(std.f32.clamp(-(v.gz.v * 0.035), -0.4, 0.4))
-    let ox: f32 = me.to_f32() * APART
-    v.tower(v.ghost, 1, v.ghost_cell, ox + v.gx.x, v.gz.x, m, if v.ghost_why == 0 { -1.0 } else { -2.0 }, false)
-    v.light.add(v.gx.x, v.gz.x, 1.5, if v.ghost_why == 0 { (0.35, 0.6, 1.0) } else { (1.0, 0.04, 0.03) }, 0.55)
+    v.tower(v.ghost, 1, v.ghost_cell, ox + v.gx.x, oz + v.gz.x, m, if v.ghost_why == 0 { -1.0 } else { -2.0 }, false)
+    v.light.add(ox + v.gx.x, oz + v.gz.x, 1.5, if v.ghost_why == 0 { (0.35, 0.6, 1.0) } else { (1.0, 0.04, 0.03) }, 0.55)
 }
 
 /// Snow on the wind, sparks off the braziers, ash off the gate. Each is only a formula of time.
-priv fn Scene.air(mut v: Scene, time: f32) {
-    let cx: f32 = v.cam.tx - 5.5
+priv fn Scene.air(mut v: Scene, now: u64, time: f32) {
+    let r: (f32, f32, f32, f32) = if v.joined { v.rect } else { (v.cam.tx - 8.5, -2.0, v.cam.tx + 8.5, 21.0) }
     for i: u32 in 0..210 {
         let a: f32 = mesh.hash(i * 3 + 1)
         let fall: f32 = 0.5 + mesh.hash(i * 3 + 2) * 0.6
         let y: f32 = 6.0 * (1.0 - (mesh.hash(i * 5) + time * fall * 0.16).fract())
-        let x: f32 = -3.0 + 17.0 * (a + time * 0.021 * fall + (time * 0.5 + a * 40.0).sin() * 0.012).fract()
-        let z: f32 = -2.0 + 23.0 * (mesh.hash(i * 7 + 3) + time * 0.012).fract()
+        let x: f32 = r.0 + (r.2 - r.0) * (a + time * 0.021 * fall + (time * 0.5 + a * 40.0).sin() * 0.012).fract()
+        let z: f32 = r.1 + (r.3 - r.1) * (mesh.hash(i * 7 + 3) + time * 0.012).fract()
         let f: f32 = std.f32.min(y * 1.5, 1.0) * std.f32.min((6.0 - y) * 1.5, 1.0) * 0.26
-        v.mark((cx + x, y, z), (cx + x, y, z), 0.024 + a * 0.018, 0.0, (f * 0.72, f * 0.82, f), 1.0)
+        v.mark((x, y, z), (x, y, z), 0.024 + a * 0.018, 0.0, (f * 0.72, f * 0.82, f), 1.0)
     }
-    let ox: f32 = v.side.x.round() * APART
+    for s in 0..v.at.len() {
+        if s == now || (v.joined && v.seen[s]) { v.embers(v.at[s].0, v.at[s].1, if v.zoom.x < 0.7 { 2 } else { 1 }, time) }
+    }
+}
+
+/// The fires round one field, and what drifts out of its gate.
+priv fn Scene.embers(mut v: Scene, ox: f32, oz: f32, skip: u32, time: f32) {
     for i: u32 in 0..110 {
+        if i % skip != 0 { continue }
         let j: u32 = i % 11
         let u: f32 = (mesh.hash(i * 11 + 5) + time * (0.55 + mesh.hash(i) * 0.5)).fract()
         let s: f32 = (time * 3.0 + i.to_f32()).sin()
@@ -819,7 +1012,44 @@ priv fn Scene.air(mut v: Scene, time: f32) {
         let flame: bool = j < 10 && i % 3 != 0
         let size: f32 = if flame { 0.13 * k + 0.02 } else { 0.017 }
         let hot: (f32, f32, f32) = if j == 10 { (0.9 * k, 0.05 * k, 0.05 * k) } else if flame { (0.95 * k, (0.12 + 0.3 * k) * k, 0.05 * k * k) } else { (1.6 * k, 0.5 * k, 0.08 * k) }
-        v.mark((ox + p.0 + w + s * 0.05 * u, p.1, p.2 + w * 0.6), (ox + p.0 + w, p.1 - 0.1, p.2 + w * 0.6), size, 0.0, hot, 1.0)
+        v.mark((ox + p.0 + w + s * 0.05 * u, p.1, oz + p.2 + w * 0.6), (ox + p.0 + w, p.1 - 0.1, oz + p.2 + w * 0.6), size, 0.0, hot, 1.0)
+    }
+}
+
+/// Where the light on the ground is worked out this frame: over one field, or whatever is in the
+/// picture.
+priv fn Scene.set_light(mut v: Scene) {
+    let r = v.rect
+    if v.joined {
+        let a: f32 = (std.f32.max((r.2 - r.0 + 2.0) / 57.0, 0.25) * 64.0).ceil() / 64.0
+        let b: f32 = (std.f32.max((r.3 - r.1 + 3.0) / 89.0, 0.25) * 64.0).ceil() / 64.0
+        v.light.frame(((r.0 - 1.0) / a).floor() * a, ((r.1 - 1.0) / b).floor() * b, a, b, true)
+    } else {
+        v.light.frame(v.hx.x - 7.5, v.hz.x - 12.0, glow.CELL, glow.CELL, false)
+    }
+}
+
+/// The ground and scenery of a joined map, and the fires along its roads.
+priv fn Scene.spread(mut v: Scene, time: f32) {
+    let r = v.rect
+    v.put(atlas.PLAIN, Put { x: 0.0, y: 0.0, z: 0.0 })
+    for i in 0..v.map.len() {
+        let s = v.map[i]
+        // Trees reach up into the picture from below it.
+        if s.x < r.0 - 2.2 || s.x > r.2 + 2.2 || s.z < r.1 - 2.0 || s.z > r.3 + 4.5 { continue }
+        v.put(atlas.PROP + s.id.to_u64(), Put { x: s.x, y: s.y, z: s.z, yaw: s.yaw, scale: s.scale, row: -2.0, seed: i.to_f32() * 0.37 })
+    }
+    for i in 0..v.fires.len() {
+        let f = v.fires[i]
+        if f.0 < r.0 - 4.0 || f.0 > r.2 + 4.0 || f.1 < r.1 - 4.0 || f.1 > r.3 + 4.0 { continue }
+        let t: f32 = time + i.to_f32() * 1.9
+        v.light.add(f.0, f.1, 3.7, (1.0, 0.36, 0.085), 1.4 * (0.86 + 0.12 * (t * 11.0).sin() * (t * 7.3).sin()))
+        for j: u32 in 0..9 {
+            let u: f32 = (mesh.hash(i.to_u32() * 17 + j) + time * (0.6 + mesh.hash(j) * 0.5)).fract()
+            let w: f32 = (mesh.hash(i.to_u32() * 5 + j * 3) - 0.5) * 0.3 * (1.0 - u * 0.4)
+            let k: f32 = (1.0 - u) * (1.0 - u)
+            v.mark((f.0 + w, 1.05 + u * 0.8, f.1 + w * 0.6), (f.0 + w, 0.95 + u * 0.8, f.1 + w * 0.6), 0.12 * k + 0.02, 0.0, (0.95 * k, (0.12 + 0.3 * k) * k, 0.05 * k * k), 1.0)
+        }
     }
 }
 
@@ -876,14 +1106,14 @@ test "the ground stays under the finger, and comes home when let go" {
     let .Some(b) = v.ground(0.05, -0.05) else { return }
     assert (a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02
     for _ in 0..60 { v.drag(0.0, 0.0, 0.3, 0.2, 1.0, 0.016) }
-    let edge = limits(2.0)
-    assert v.pan_x.x < -edge.0
+    let e = v.bounds(2.0)
+    assert v.wx.x < e.0
     v.release()
     for _ in 0..120 {
-        v.pan_x.pull(spring.GLIDE, 0.016)
-        v.pan_z.pull(spring.GLIDE, 0.016)
+        v.wx.pull(spring.GLIDE, 0.016)
+        v.wz.pull(spring.GLIDE, 0.016)
     }
-    assert v.pan_x.x >= -(edge.0) - 0.01
+    assert v.wx.x >= e.0 - 0.01
 }
 
 test "a frame holds every living thing once" {
@@ -913,13 +1143,13 @@ test "a new tower drops, lands and settles" {
     }
     let fx = maul.Fx.new(1)
     let v = Scene.new()
-    v.body_side = 0
+    v.known[0] = true
     v.settle(g.boards[0], mut fx, 0.016)
-    assert v.bodies[60].high > 1.0
+    assert v.bodies[0][60].high > 1.0
     let low: f32 = 1.0
     for _ in 0..120 {
         v.settle(g.boards[0], mut fx, 0.016)
-        low = std.f32.min(low, v.bodies[60].squash.x)
+        low = std.f32.min(low, v.bodies[0][60].squash.x)
     }
-    assert low < 0.8 && v.bodies[60].high == 0.0 && (v.bodies[60].squash.x - 1.0).abs() < 0.01
+    assert low < 0.8 && v.bodies[0][60].high == 0.0 && (v.bodies[0][60].squash.x - 1.0).abs() < 0.01
 }

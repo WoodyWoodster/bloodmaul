@@ -24,14 +24,14 @@ const boot = async saved => {
   const pics = {}, pic = (k, l = 1) => pics[k + '.' + l] ??= (() => { const p = blood.portrait(k, l); return gfx.portrait(p.inst, p.runs, k >= 100 ? [1, 0.8, 0.5, 1.2, 1.05, 0.8, 0.55, 0.95, 2.4, 2.1, 2.15, 2.95][k - 100] : [1, 1.2, 1.62, 1.72][cat.towers[k].role] + (k > 23 ? 0.3 : 0), 168); })();
 
   let h = 0n, mode = DEMO, seed = 1, hard = store.get('hard') ?? 2, hud = new Float32Array(64), speed = 1, sheet = null, tab = 'build', me = 0, looking = 0;
-  let stainAt = -9, ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0], party = null, table = new Float32Array(88);
+  let stainAt = -9, stainOf = 0; const sight = { s: 0, t: 0 }; let ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0], party = null, table = new Float32Array(88);
   const fights = () => mode === WAR || mode === VERSUS, solo = () => !party, nameOf = s => party ? (s === me && !party.watch ? 'You' : party.names[s]) : s === me ? 'You' : 'Rival';
 
   // Which day's maze this is, or 0 for any other game.
   let day = 0;
   const open = (m, s, hd, run, team, d = 0) => {
     if (day && !d) hd = store.get('hard') ?? 2; day = d;
-    if (h) e.bm_close(h); mode = m; seed = s; hard = hd; party = team ?? null; h = team?.watch ? blood.watch(m, s, hd, team.seats) : team ? blood.party(m, s, hd, team.seat, team.joining, team.seats) : run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = team?.seat ?? 0;
+    if (h) e.bm_close(h); mode = m; seed = s; hard = hd; party = team ?? null; h = team?.watch ? blood.watch(m, s, hd, team.seats) : team ? blood.party(m, s, hd, team.seat, team.joining, team.seats) : run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = sight.s = team?.seat ?? 0; sight.t = time + 0.5; const fields = team ? team.seats.length : m === WAR ? 2 : 1; for (let s = 0; s < fields; s++) gfx.stain(blood.stain(h, s), s); if (m === TOGETHER) gfx.pave(blood.paving(fields));
     ghost = NONE; picked = OUT; cell = -1; acc = 0; hurt = 0; speed = 1; tab = 'build'; shopKey = selKey = ''; overSeen = 0; stainAt = -9; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; doneSeen = hud[20];
     const play = m !== DEMO; for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR || !!team); $('fields').replaceChildren(); show($('tabs'), fights()); show($('speed'), m !== BATH && !team); show($('chatB'), !!team); $('chatB').classList.remove('new'); $('menu').setAttribute('aria-label', team ? 'Menu' : 'Pause'); $('menu').classList.toggle('lines', !!team); closeSheet(); text($('speed'), '1x');
     if (team?.watch) show($('dock'), false); watchLabel(0, !!team?.watch);
@@ -190,7 +190,7 @@ const boot = async saved => {
   const flipTo = p => { if (p === panel) return; const from = $(panel), to = $(p), up = p === 'sel' || panel === 'sel', dir = ORDER.indexOf(p) > ORDER.indexOf(panel) ? 1 : -1, off = d => up ? `translateY(${d * 26}px) scale(.97)` : `translateX(${d * 60}px)`; panel = p;
     show(to, true); move(to, { transform: 'translate(0,0)', opacity: 1 }, 'settle', { from: { transform: off(dir), opacity: 0 } }); move(from, { transform: off(-dir), opacity: 0 }, 'quick', { done: () => { if (panel !== from.id) show(from, false); } }); };
   const arm = k => { ghost = k; picked = OUT; cell = -1; if (k === NONE) e.bm_ghost(h, me, NONE, OUT); if (k !== NONE && looking !== me) lookAt(me); refresh(); };
-  const lookAt = s => { looking = s; if (party?.watch && me !== s) { me = s; picked = OUT; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; } stainAt = -9; refresh(); };
+  const lookAt = s => { looking = s; $('fields').children[s]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }); if (party?.watch && me !== s) { me = s; picked = OUT; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; } stainAt = -9; refresh(); };
   const place = c => { const r = command(1, ghost, c); if (r) nope(r); else navigator.vibrate?.(8); return r; };
   $('tabs').onclick = ev => { const t = ev.target.dataset.t; if (!t) return; tab = t; if (looking !== me && t === 'build') lookAt(me); arm(NONE); sound.play(40); };
   $('speed').onclick = () => { speed = speed % 3 + 1; text($('speed'), speed + 'x'); };
@@ -257,7 +257,8 @@ const boot = async saved => {
     if (ghost !== NONE && looking === me) {
       const c = cellAt(ev.clientX, ev.clientY - lifted(ev)); if (c < 0) { arm(NONE); return; } const taken = blood.hud(h, me, c)[32], r = moved < 9 && taken && command(1, ghost, c) === 1 ? 1 : moved < 9 && taken ? 0 : place(c);
       if (r === 1 && taken && moved < 9) { arm(NONE); picked = c; refresh(); return; } if (ev.pointerType !== 'mouse') { cell = -1; e.bm_ghost(h, me, ghost, OUT); } else aim(ev.clientX, ev.clientY); refresh();
-    } else if (moved < 9 && looking === me) { const c = cellAt(ev.clientX, ev.clientY), at = c >= 0 && blood.hud(h, me, c)[32]; picked = at && c !== picked ? c : OUT; if (at) sound.play(40); refresh(); }
+    } else if (moved < 9 && mode === TOGETHER && e.bm_over(h, nx(ev.clientX), ny(ev.clientY)) !== me) { const s = e.bm_over(h, nx(ev.clientX), ny(ev.clientY)); if (s >= 0 && s !== looking) { sound.play(40); lookAt(s); } else if (picked !== OUT) { picked = OUT; refresh(); } }
+    else if (moved < 9 && (looking === me || mode === TOGETHER)) { if (looking !== me) lookAt(me); const c = cellAt(ev.clientX, ev.clientY), at = c >= 0 && blood.hud(h, me, c)[32]; picked = at && c !== picked ? c : OUT; if (at) sound.play(40); refresh(); }
   };
   canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift); let wheel = 0;
   canvas.addEventListener('wheel', ev => { ev.preventDefault(); if (mode === DEMO) return; const x = nx(ev.clientX), y = ny(ev.clientY); e.bm_drag(h, x, y, x, y, Math.exp(-ev.deltaY * 0.0016), 0.016); clearTimeout(wheel); wheel = setTimeout(() => e.bm_release(h), 90); }, { passive: false });
@@ -280,10 +281,12 @@ const boot = async saved => {
       if (k) e.bm_step(h, k);
     }
     if (n % 6 === 0 || n < 3) refresh(); if (mode === DEMO && hud[1]) open(DEMO, fresh(), hard);
-    e.bm_window(h, innerWidth, innerHeight, bars[0], bars[1], calm.matches ? 1 : 0); e.bm_look(h, looking, sheet ? 1 : 0);
+    e.bm_window(h, innerWidth, innerHeight, bars[0], bars[1], calm.matches ? 1 : 0); 
+    // A drag across the map ends on some field, and that is then the one being looked at.
+    if (mode === TOGETHER && !fingers.size && time > sight.t) { const f = e.bm_focus(h); if (f !== sight.s && f !== looking && looking === sight.s) lookAt(f); } e.bm_look(h, looking, sheet ? 1 : 0); sight.s = looking;
     const f = blood.frame(h, me, time, dt, STEPS[grade][0]);
     const heard = blood.cues(h); if (mode !== DEMO) for (const [id, x, g, s] of heard) if (s === looking || id === 14 || id > 29) sound.play(id, x, s === looking ? g : g * 0.4);
-    if (n - stainAt > 3) { stainAt = n; gfx.stain(blood.stain(h, looking)); }
+    if (n - stainAt > 3) { const now = stainAt < 0; stainAt = n; let s = looking; if (mode === TOGETHER && !now) { do stainOf = (stainOf + 1) % table[0]; while (!f.mats[72 + stainOf] && stainOf !== looking); s = stainOf; } gfx.stain(blood.stain(h, s), s); }
     const r = ghost !== NONE && cell >= 0 ? [cell, cat.towers[ghost].range] : picked !== OUT ? [picked, hud[37]] : null;
     if (r) { ring[0] = r[0] % 11 + 0.5; ring[1] = Math.floor(r[0] / 11) + 0.5; ring[2] = r[1]; ring[3] = 1; } else ring[2] = 0;
     spot[2] = 0; if (ghost !== NONE && cell >= 0) { spot[0] = cell % 11; spot[1] = Math.floor(cell / 11); spot[2] = why ? 2 : 1; } else if (picked !== OUT) { spot[0] = picked % 11; spot[1] = Math.floor(picked / 11); spot[2] = 1; }

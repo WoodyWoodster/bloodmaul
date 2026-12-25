@@ -15,7 +15,9 @@ struct App {
 
 priv fn App.new(move game: maul.Game, move net: Vec<maul.Link>) -> App {
     let n: u64 = game.boards.len()
-    App { game: move game, scene: view.Scene.new(), fx: maul.Fx.new(n), net: move net, eye: [] }
+    let scene = view.Scene.new()
+    scene.chart(game)
+    App { game: move game, scene: move scene, fx: maul.Fx.new(n), net: move net, eye: [] }
 }
 
 /// What the page is told: 0, or why not.
@@ -207,7 +209,7 @@ pub fn bm_release(h: u64) {
 pub fn bm_look(h: u64, side: u32, push: f32) {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return }
     defer { std.hot.box_put<App>(h, move a) }
-    a.scene.look(side.to_f32(), push)
+    a.scene.look(side.to_u64(), push)
 }
 
 /// How far in the camera is, and whether it is between fields.
@@ -224,6 +226,26 @@ pub fn bm_pick(h: u64, x: f32, y: f32) -> i32 {
     defer { std.hot.box_put<App>(h, move a) }
     a.scene.pick(x, y)
 }
+
+/// Which field the camera has come to rest on, after a hand has moved it.
+@export("bm_focus")
+pub fn bm_focus(h: u64) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
+    defer { std.hot.box_put<App>(h, move a) }
+    a.scene.focus.to_u32()
+}
+
+/// Whose field is at a point on the screen, or -1.
+@export("bm_over")
+pub fn bm_over(h: u64, x: f32, y: f32) -> i32 {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return -1 }
+    defer { std.hot.box_put<App>(h, move a) }
+    match a.scene.over(x, y) { .Some(s) => s.to_i32(), .None => -1 }
+}
+
+/// The paved ground of a joined map, for a match of `n`.
+@export("bm_paving")
+pub fn bm_paving(n: u32, mut out: [u8]) { if n > 0 && n.to_u64() <= maul.SEATS { props.paving(n.to_u64(), mut out) } }
 
 /// Show a tower under the finger; returns why it can't be built there, or 0.
 @export("bm_ghost")
@@ -242,7 +264,7 @@ pub fn bm_frame(h: u64, me: u32, time: f32, dt: f32, fine: u32, mut inst: [f32],
     defer { std.hot.box_put<App>(h, move a) }
     let n: u32 = a.scene.compose(a.game, mut a.fx, me.to_u64(), time, dt, fine, mut inst, mut runs, mut marks)
     a.scene.matrices(a.fx.shake, time, mut mats)
-    if mats.len() > 38 { mats[38] = a.scene.side.x }
+    a.scene.lie(mut mats)
     let k: u64 = std.num.min(light.len(), a.scene.light.rgb.len())
     for i in 0..k { light[i] = a.scene.light.rgb[i] }
     n
@@ -545,6 +567,9 @@ pub fn main(flag: u32) -> u32 {
         bm_release(h)
         bm_look(h, 0, 0.0)
         let _ = bm_zoom(h)
+        let _ = bm_focus(h)
+        let _ = bm_over(h, 0.0, 0.0)
+        bm_paving(2, mut b)
         let _ = bm_pick(h, 0.0, 0.0)
         let _ = bm_party(4, 1, 2, 0, 0, u[0..2])
         let _ = bm_pass(h, 0.1)

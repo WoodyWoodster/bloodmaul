@@ -21,7 +21,9 @@ pub const CLUTCH: u64 = 154
 /// The Sexton's maul, which moves on his bones.
 pub const MAUL: u64 = 155
 pub const LAND: u64 = 156
-pub const COUNT: u64 = 157
+/// The ground under a joined map.
+pub const PLAIN: u64 = 157
+pub const COUNT: u64 = 158
 
 pub fn build(id: u64, mut out: sculpt.Skin) {
     if id < PLINTH {
@@ -85,7 +87,9 @@ pub fn build(id: u64, mut out: sculpt.Skin) {
     } else if id < LAND {
         let k: u32 = (id - PROP).to_u32()
         props.clay(k).bake(props.grain(k), mut out)
-    } else {
+    } else if id == LAND {
         land.skin(mut out)
+    } else {
+        land.plain(mut out)
     }
 }
