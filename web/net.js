@@ -2,10 +2,12 @@
 // server does; and with neither, other tabs of the same browser stand in for other players.
 // Either way a player only ever publishes their own current state, and reads everyone else's.
 export const code = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+export const isCode = (s, n) => typeof s === 'string' && s.length === n && /^[abcdefghjkmnpqrstuvwxyz23456789]+$/.test(s);
 
+// `links` says that a game can be reached by a link, which takes a site and a server of its own.
 export const connect = async () => {
   if (!window.claude?.use) {
-    const hall = wire('hall'); if (await hall.ready) return { lobby: hall, join: async n => { const r = wire(n); if (!await r.ready) { r.leave(); throw new Error('no answer'); } return r; }, name: '' };
+    const hall = wire('hall'); if (await hall.ready) return { lobby: hall, join: async n => { const r = wire(n); if (!await r.ready) { r.leave(); throw new Error('no answer'); } return r; }, name: '', links: true };
     hall.leave(); return /^(localhost|127\.0\.0\.1|)$/.test(location.hostname) ? { lobby: tabs('lobby'), join: async name => tabs(name), name: '' } : null;
   }
   const [room, user] = await Promise.all([window.claude.use('room'), window.claude.use('user')]); if (!room) return null;
