@@ -217,6 +217,8 @@ const boot = async saved => {
       text($('lvlN'), lv < 1 ? (party ? 'Level 1' : fights() ? 'Build your maze' : 'Level 1 of 30') : lv > 30 || hud[28] || fights() ? `Level ${lv}` : party ? `Level ${lv}` : `Level ${lv} of 30`);
       const cur = blood.wave(seed, Math.max(lv, 1)), weak = cur.elem < 6 ? `, weak to ${cat.elems[FEARS(cur.elem)].name}` : '';
       text($('lvlS'), fights() ? `+${Math.round(hud[6])} gold in ${Math.ceil(hud[18])} s` : hud[8] > 0 || hud[17] > 0 ? `${hud[8]} left${weak}` : lv < 1 ? (party ? `${hud[4]} lives, shared` : 'Build your maze') : 'Clear');
+      // On a narrow phone there is only room for what to build.
+      if (weak && (hud[8] > 0 || hud[17] > 0) && !fights() && $('lvlS').offsetWidth > $('lvl').clientWidth - 12) text($('lvlS'), 'Weak' + weak.slice(6));
       const early = Math.floor(Math.max(0, hud[7]) * 0.6), asked = !!party && !!table[16 + me * 8 + 4], waits = party ? party.names.filter((_, s) => !table[16 + s * 8 + 4] && !table[16 + s * 8 + 1] && !table[16 + s * 8 + 2]).length : 0, spawn = hud[17] > 0, busy = fights() && !(mode === VERSUS && lv < 1) || spawn;
       call.disabled = busy || asked; label(call, asked && waits ? `Waiting for ${waits}` : mode === VERSUS && lv < 1 && !asked ? 'Ready' : fights() ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : lv < 1 ? (party && waits > 1 ? 'Ready for level 1' : 'Start level 1') : hud[7] > 0 ? `Level ${lv + 1} in ${Math.ceil(hud[7])} s` : busy ? `Level ${lv + 1} is next` : `Call level ${lv + 1} early`, desc + (early && !busy && lv > 0 ? `, +${early} gold` : ''));
     }
