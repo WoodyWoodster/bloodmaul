@@ -62,6 +62,8 @@ pub struct Scene {
     seen: Vec<bool>
     map: Vec<props.Stand>
     fires: Vec<(f32, f32)>
+    /// The cell where each field's own creeps come in.
+    doors: Vec<u64>
     push: spring.Spring
     fit_d: spring.Spring
     held: bool
@@ -108,7 +110,7 @@ pub fn Scene.new() -> Scene {
         wide: 390.0, high: 760.0, top: 70.0, bottom: 170.0
         zoom: spring.at(1.0), push: spring.at(0.0), fit_d: spring.at(0.0)
         wx: spring.at(5.5), wz: spring.at(9.0), hx: spring.at(5.5), hz: spring.at(9.0)
-        at: [(0.0, 0.0)], joined: false, focus: 0, mine: 0, placed: false, rect: (-3.0, -4.0, 14.0, 21.0), seen: [true], map: [], fires: []
+        at: [(0.0, 0.0)], joined: false, focus: 0, mine: 0, placed: false, rect: (-3.0, -4.0, 14.0, 21.0), seen: [true], map: [], fires: [], doors: [maul.ENTRY]
         held: false, still: false
         ghost: NOBODY, ghost_cell: 999, ghost_why: 0, gx: spring.at(0.0), gz: spring.at(0.0), gup: spring.at(0.0), no: spring.at(0.0)
         picked: 999, pulse: 0.0, ordered: []
@@ -123,12 +125,14 @@ pub fn Scene.chart(mut v: Scene, g: maul.Game) {
     v.joined = g.mode == maul.TOGETHER
     v.at.clear()
     v.seen.clear()
+    v.doors.clear()
     v.known.clear()
     v.bodies.clear()
     v.gone.clear()
     for s in 0..n {
         v.at.push(if v.joined { maul.corner_of(n, s) } else { (s.to_f32() * APART, 0.0) })
         v.seen.push(false)
+        v.doors.push(g.boards[s].door)
         v.known.push(false)
         v.bodies.push(Vec.filled<Body>(maul.CELLS, REST))
     }
@@ -526,7 +530,7 @@ priv fn Scene.settle(mut v: Scene, b: maul.Board, mut fx: maul.Fx, dt: f32) {
     v.known[o] = true
     // A boss comes in, and the camera starts toward it.
     for c in b.creeps {
-        if here && c.alive && maul.is_boss(c.kind) && c.uid != v.guest && c.z < 1.0 {
+        if here && c.alive && maul.is_boss(c.kind) && c.uid != v.guest && (c.z < 1.0 || (b.door != maul.ENTRY && c.cell.to_u64() == b.door)) {
             v.guest = c.uid
             if !calm { v.fit_d.v -= v.fit_d.x * 0.85 }
         }
@@ -798,16 +802,24 @@ priv fn Scene.burning(mut v: Scene, t: maul.Tower, m: Body, x: f32, z: f32, time
     }
 }
 
+/// Where on a field the glow of its gate lies.
+fn gate_at(door: u64) -> (f32, f32) {
+    if door == maul.LEFT_DOOR { (-0.3, 3.6) } else if door == maul.RIGHT_DOOR { (11.3, 3.6) } else { (5.5, -0.35) }
+}
+
 /// The lights that belong to the place.
 priv fn Scene.lamps(mut v: Scene, b: maul.Board, ox: f32, oz: f32, heart: bool, time: f32, lub: f32) {
     for i: u32 in 0..10 {
         let x: f32 = if i % 2 == 0 { -0.35 } else { 11.35 }
         let z: f32 = 0.35 + (i / 2).to_f32() * 4.1
+        // A side gate stands where that torch would.
+        if i / 2 == 1 && b.door == (if i % 2 == 0 { maul.LEFT_DOOR } else { maul.RIGHT_DOOR }) { continue }
         let t: f32 = time + i.to_f32() * 2.7
         let f: f32 = 0.84 + 0.1 * (t * 11.0).sin() * (t * 7.3).sin() + 0.07 * (t * 23.0).sin()
         v.light.add(ox + x + (t * 5.0).sin() * 0.04, oz + z, 3.7, (1.0, 0.36, 0.085), 1.5 * f)
     }
-    v.light.add(ox + 5.5, oz - 0.35, 3.6, (1.0, 0.05, 0.05), 1.15 + 0.15 * (time * 2.0).sin())
+    let (gx, gz) = gate_at(b.door)
+    v.light.add(ox + gx, oz + gz, if b.door == maul.ENTRY { 3.6 } else { 3.0 }, (1.0, 0.05, 0.05), 1.15 + 0.15 * (time * 2.0).sin())
     if heart { v.light.add(ox + 5.5, oz + 18.5, 4.2, (1.0, 0.06, 0.07), 0.75 + lub * 0.55 + b.beat * 1.4) }
 }
 
@@ -816,8 +828,13 @@ priv fn Scene.trail(mut v: Scene, b: maul.Board, extra: u64, time: f32) {
     maul.flood(b.walls, extra, mut v.dist, mut v.queue)
     if v.dist[maul.ENTRY] >= maul.FAR { return }
     maul.point_ways(b.walls, extra, v.dist, mut v.next)
-    let (ox, oz) = v.at[b.side.to_u64()]
-    let c: u32 = maul.ENTRY.to_u32()
+    v.steps(b.side.to_u64(), maul.ENTRY, time)
+    if b.door != maul.ENTRY && v.dist[b.door] < maul.FAR { v.steps(b.side.to_u64(), b.door, time) }
+}
+
+priv fn Scene.steps(mut v: Scene, side: u64, from: u64, time: f32) {
+    let (ox, oz) = v.at[side]
+    let c: u32 = from.to_u32()
     let u: f32 = (time * 2.2).fract()
     let i: u32 = 0
     while c != maul.EXIT.to_u32() && i < 190 {
@@ -994,19 +1011,21 @@ priv fn Scene.air(mut v: Scene, now: u64, time: f32) {
         v.mark((x, y, z), (x, y, z), 0.024 + a * 0.018, 0.0, (f * 0.72, f * 0.82, f), 1.0)
     }
     for s in 0..v.at.len() {
-        if s == now || (v.joined && v.seen[s]) { v.embers(v.at[s].0, v.at[s].1, if v.zoom.x < 0.7 { 2 } else { 1 }, time) }
+        if s == now || (v.joined && v.seen[s]) { v.embers(v.at[s].0, v.at[s].1, v.doors[s], if v.zoom.x < 0.7 { 2 } else { 1 }, time) }
     }
 }
 
 /// The fires round one field, and what drifts out of its gate.
-priv fn Scene.embers(mut v: Scene, ox: f32, oz: f32, skip: u32, time: f32) {
+priv fn Scene.embers(mut v: Scene, ox: f32, oz: f32, door: u64, skip: u32, time: f32) {
     for i: u32 in 0..110 {
         if i % skip != 0 { continue }
         let j: u32 = i % 11
         let u: f32 = (mesh.hash(i * 11 + 5) + time * (0.55 + mesh.hash(i) * 0.5)).fract()
         let s: f32 = (time * 3.0 + i.to_f32()).sin()
         // Ten braziers burn; the eleventh share drifts out of the gate.
-        let p: (f32, f32, f32) = if j == 10 { (4.6 + mesh.hash(i * 3) * 1.8, 0.3 + u * 2.6, -0.8 + u * 0.8) } else { (if j % 2 == 0 { -0.45 } else { 11.45 }, 1.12 + u * (0.75 + mesh.hash(i * 7) * 0.9), 0.3 + (j / 2).to_f32() * 4.1) }
+        if j / 2 == 1 && door == (if j % 2 == 0 { maul.LEFT_DOOR } else { maul.RIGHT_DOOR }) { continue }
+        let out: f32 = mesh.hash(i * 3) - 0.5
+        let p: (f32, f32, f32) = if j == 10 && door != maul.ENTRY { (if door == maul.LEFT_DOOR { -0.7 + u * 0.8 } else { 11.7 - u * 0.8 }, 0.3 + u * 1.8, 3.5 + out * 1.1) } else if j == 10 { (4.6 + mesh.hash(i * 3) * 1.8, 0.3 + u * 2.6, -0.8 + u * 0.8) } else { (if j % 2 == 0 { -0.45 } else { 11.45 }, 1.12 + u * (0.75 + mesh.hash(i * 7) * 0.9), 0.3 + (j / 2).to_f32() * 4.1) }
         let w: f32 = (mesh.hash(i * 13) - 0.5) * 0.3 * (1.0 - u * 0.4)
         let k: f32 = (1.0 - u) * (1.0 - u)
         let flame: bool = j < 10 && i % 3 != 0

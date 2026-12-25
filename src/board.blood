@@ -122,6 +122,8 @@ pub struct Board {
     forks: u32
     /// The last maze before the Heart: few creeps of its own, and paid for standing there.
     guard: bool
+    /// The cell where its own creeps come in.
+    door: u64
     fallen: bool
     newest: u32
 }
@@ -137,7 +139,7 @@ pub fn Board.new(seed: u64, side: u32) -> Board {
         elem: [0, 0, 0, 0, 0, 0]
         picks: 1, gold: 120.0, income: 0.0, lives: 20, wave: 0, clock: -1.0, live: 0, kills: 0, leaks: 0
         uid: 1, tick: 0, beat: 0.0, last_bonus: 0.0, payday: PAYDAY, war: false, done: 0, doomed: false, endless_gold: false
-        paced: false, relay: 0, away: [], forks: 0, guard: false, fallen: false, newest: 0
+        paced: false, relay: 0, away: [], forks: 0, guard: false, door: ENTRY, fallen: false, newest: 0
     }
     b.reroute()
     b
@@ -238,7 +240,7 @@ pub fn Refusal.code(r: Refusal) -> u32 {
 /// Could this tower go here right now?
 pub fn Board.allow(mut b: Board, kind: u32, cell: u32) fails { Refusal } {
     let c: u64 = cell.to_u64()
-    if c >= CELLS || c == ENTRY || c == EXIT || kind >= TOWER_KINDS { fail Refusal.Taken }
+    if c >= CELLS || c == ENTRY || c == b.door || c == EXIT || kind >= TOWER_KINDS { fail Refusal.Taken }
     if b.cap(kind) == 0 { fail Refusal.Locked }
     let cost: f32 = def(kind, 1).cost
     if b.walls[c] != 0 {
@@ -249,7 +251,7 @@ pub fn Board.allow(mut b: Board, kind: u32, cell: u32) fails { Refusal } {
     }
     if b.gold < cost { fail Refusal.Poor }
     flood(b.walls, c, mut b.trial, mut b.queue)
-    if b.trial[ENTRY] >= FAR { fail Refusal.Sealed }
+    if b.trial[ENTRY] >= FAR || b.trial[b.door] >= FAR { fail Refusal.Sealed }
     for i in 0..b.creeps.len() {
         let k = b.creeps[i]
         if k.alive && k.kind != BAT {
@@ -973,7 +975,16 @@ priv fn Board.spawn(mut b: Board) {
         let g = b.groups[i]
         g.t -= DT
         while g.t <= 0.0 && g.left > 0 {
-            b.add_creep(g.kind, g.elem, g.hp, g.bounty, ENTRY.to_u32(), cell_x(ENTRY.to_u32()), 0.1, g.prize)
+            if b.door == ENTRY {
+                b.add_creep(g.kind, g.elem, g.hp, g.bounty, ENTRY.to_u32(), cell_x(ENTRY.to_u32()), 0.1, g.prize)
+            } else {
+                // Out of the side gate, walking in.
+                let left: bool = b.door == LEFT_DOOR
+                b.add_creep(g.kind, g.elem, g.hp, g.bounty, b.door.to_u32(), if left { -0.4 } else { W.to_f32() + 0.4 }, cell_z(b.door.to_u32()), g.prize)
+                let k: u64 = b.newest.to_u64()
+                b.creeps[k].z += b.creeps[k].lane * 0.8
+                b.creeps[k].yaw = if left { 1.5708 } else { -1.5708 }
+            }
             g.left -= 1
             g.t += g.gap
         }

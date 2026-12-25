@@ -45,7 +45,7 @@ fn off_maze(n: u64, x: f32, z: f32) -> f32 {
     for s in 0..n {
         let c = maul.corner_of(n, s)
         let foot: f32 = if s == n - 1 { 20.6 } else { 17.4 }
-        let dx: f32 = std.f32.max(std.f32.max(c.0 - 1.0 - x, x - c.0 - 12.0), 0.0)
+        let dx: f32 = std.f32.max(std.f32.max(c.0 - 1.9 - x, x - c.0 - 12.9), 0.0)
         let dz: f32 = std.f32.max(std.f32.max(c.1 - 2.2 - z, z - c.1 - foot), 0.0)
         near = std.f32.min(near, std.f32.hypot(dx, dz))
     }
@@ -90,7 +90,16 @@ pub fn map_stands(n: u64) -> Vec<Stand> {
         let c = maul.corner_of(n, s)
         right = std.f32.max(right, c.0 + 11.0)
         foot = std.f32.max(foot, c.1 + 17.0)
+        let door: u64 = maul.door_of(n, s)
+        let edge: f32 = if door == maul.LEFT_DOOR { -0.45 } else { 11.45 }
+        if door != maul.ENTRY {
+            // A smaller gate let into the side wall, turned a little toward the viewer.
+            let turn: f32 = if door == maul.LEFT_DOOR { 1.08 } else { -1.08 }
+            let x: f32 = if door == maul.LEFT_DOOR { -0.95 } else { 11.95 }
+            for id in [GATE, PORTAL] { out.push(Stand { id, x: x + c.0, y: 0.0, z: 3.5 + c.1, yaw: turn, scale: 0.62 }) }
+        }
         for d in stands() {
+            if door != maul.ENTRY && (d.id == GATE || d.id == PORTAL || (d.x - edge).abs() < 0.3 && d.z > 1.7 && d.z < 5.5) { continue }
             let part: bool = d.id == GATE || d.id == PORTAL || d.id == POST || d.id == WALL || d.id == WALL_LOW || (d.id == ALTAR && s == n - 1)
             if part { out.push(Stand { x: d.x + c.0, z: d.z + c.1, ..d }) }
         }
@@ -133,6 +142,8 @@ pub fn paving(n: u64, mut out: [u8]) {
                 k = std.f32.max(k, a * b)
             }
             let far: f32 = std.f32.min(off_maze(n, x, z), off_road(n, roads, x, z) - 0.8)
+            // The last row and column go on for ever.
+            if i == 0 || j == 0 || i == MAP_W - 1 || j == MAP_H - 1 { far = 99.0 }
             out[(j * MAP_W + i) * 2] = (k * 255.0).to_u8()
             out[(j * MAP_W + i) * 2 + 1] = (std.f32.smoothstep(0.4, 6.5, far) * 255.0).to_u8()
         }

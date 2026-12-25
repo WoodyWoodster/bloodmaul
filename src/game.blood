@@ -73,6 +73,7 @@ pub fn Game.party(mode: u32, seed: u64, hard: u32, seats: [u32]) -> Game {
         if mode == TOGETHER {
             g.boards[s].paced = true
             g.boards[s].relay = steps_down(n, s)
+            g.boards[s].door = door_of(n, s)
             g.boards[s].guard = n > 1 && spot_of(n, s) == LAST_STAND
         }
     }

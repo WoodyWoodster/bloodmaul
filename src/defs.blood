@@ -6,6 +6,9 @@ pub const H: u64 = 17
 pub const CELLS: u64 = 187
 pub const ENTRY: u64 = 5
 pub const EXIT: u64 = 181
+/// Where creeps come in through a gate in the side wall, left and right.
+pub const LEFT_DOOR: u64 = 33
+pub const RIGHT_DOOR: u64 = 43
 pub const DT: f32 = 0.016666667
 pub const FAR: u32 = 1_000_000
 
