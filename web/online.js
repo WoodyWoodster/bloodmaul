@@ -2,6 +2,7 @@
 // the lobby; everyone else publishes what they want and reads what the host decided.
 import { $, make, text, store, move, cascade, slide } from './ui.js';
 import { connect, code } from './net.js';
+import { makeHolds, isViewer } from './watch.js';
 
 export const TOGETHER = 4, VERSUS = 5;
 const TEAM = ['#d4213d', '#4f9be8', '#e8b65a', '#5fb87a'], HARD = ['Very easy', 'Easy', 'Normal', 'Hard', 'Perfection'], BOT = { 11: 'Easy bot', 12: 'Bot', 13: 'Hard bot' };
@@ -19,7 +20,7 @@ export const makeOnline = ({ sound, toast, card, closeSheet, start, resume, onCh
     try { hub = await connect(); } catch (err) { console.warn(err); hub = null; }
     if (!hub) { state = 'none'; trying = null; draw(); return false; }
     state = 'on'; me = str(store.get('name') || hub.name, 14) || 'Mauler' + Math.floor(Math.random() * 900 + 100);
-    hub.lobby.presence({ n: me, k: key }); hub.lobby.onPeers(() => { listen('hall', hub.lobby); draw(); }, () => { state = 'none'; trying = null; draw(); }); draw(); find(); return true;
+    hub.lobby.presence({ n: me }); hub.lobby.onPeers(() => { listen('hall', hub.lobby); draw(); }, () => { state = 'none'; trying = null; draw(); }); draw(); find(); return true;
   })();
   const rename = n => { me = str(n, 14).trim() || me; store.set('name', me); hub?.lobby.presence({ n: me }); game?.room.presence({ n: me }); };
 
@@ -37,10 +38,17 @@ export const makeOnline = ({ sound, toast, card, closeSheet, start, resume, onCh
   const others = () => game.room.peers().filter(p => p.kind === 'viewer' && !p.sameTab);
   const publish = () => { const l = game.lob; l.r++; game.room.presence({ lob: playing() ? { h: l.h, r: l.r, go: l.go } : { ...l } }); advertise(); };
   const advertise = () => { const l = game?.lob; if (!hub) return; if (!l || !hosting()) { hub.lobby.presence({ g: null }); return; } const men = l.s.filter(s => s[0] === MAN).length; hub.lobby.presence({ g: { id: game.id, n: l.n, m: l.m, d: l.d, p: men, of: men + l.s.filter(s => s[0] === OPEN).length, on: l.go ? 1 : 0 } }); };
-  const enter = async (id, lob, back) => {
+  const enter = async (id, lob, back, watch) => {
     let room; try { room = await hub.join('g-' + id); } catch { toast('Could not join'); return false; }
-    talk.game.length = 0; lines.game.length = 0; game = { id, room, lob, live: null, played: 0, lost: new Map(), since: performance.now(), back }; for (const k of [...heard.keys()]) if (k.startsWith('game')) heard.delete(k);
-    await room.presence({ n: me, k: key, y: 0, t: null, c: null, lob: null, p0: null, p1: null, p2: null, q: null }); room.onPeers(() => { if (game?.room !== room) return; listen('game', room); follow(); draw(); }, () => { if (game?.room === room) { toast('Connection lost'); leave(); } }); game.timer = setInterval(follow, 400); return true;
+    talk.game.length = 0; lines.game.length = 0; game = { id, room, lob, live: null, played: 0, lost: new Map(), since: performance.now(), back, watch, holds: makeHolds() }; for (const k of [...heard.keys()]) if (k.startsWith('game')) heard.delete(k);
+    await room.presence({ n: me, k: watch ? null : key, w: watch ? 0 : null, y: 0, t: null, c: null, lob: null, p0: null, p1: null, p2: null, q: null }); room.onPeers(() => { if (game?.room !== room) return; listen('game', room); follow(); draw(); }, () => { if (game?.room === room) { toast('Connection lost'); leave(); } }); game.timer = setInterval(follow, 400); return true;
+  };
+  // Someone else's match: everything of it to see, and nothing to touch.
+  const watch = async g => {
+    sound.play(20); if (!await enter(g.id, null, true, true)) return; const mine = game, t = performance.now();
+    while (game === mine && !mine.lob?.go && performance.now() - t < 5000) { follow(); await new Promise(r => setTimeout(r, 80)); }
+    if (game !== mine) return; if (!mine.lob?.go) { toast('That match is over'); leave(); draw.k = ''; draw(); return; }
+    const go = mine.lob.go; mine.live = { ...go, seat: -1 }; view = null; start({ ...setup(go), seat: 0, watch: 1, joining: 1, room: mine.room });
   };
   const create = async () => { sound.play(20); const men = [MAN, key, me, 0], lob = { h: key, r: 0, n: me + "'s game", m: TOGETHER, d: 2, s: [men, [OPEN], [OPEN], [OPEN]], go: null }; if (await enter(code(8), lob)) { publish(); show('lobby'); } };
   const join = async g => { if (await enter(g.id, null)) { show('lobby'); sound.play(20); } };
@@ -48,8 +56,8 @@ export const makeOnline = ({ sound, toast, card, closeSheet, start, resume, onCh
 
   // Runs whenever anything changes, and a couple of times a second besides.
   const follow = () => {
-    if (!game) return; const g = game, peers = g.room.peers(); let best = null;
-    for (const p of peers) { const l = p.presence.lob; if (!p.sameTab && l && typeof l === 'object' && l.h === p.presence.k && int(l.r, 0, 1e9, -1) >= 0 && (!best || l.r > best.r)) best = l; }
+    if (!game) return; const g = game, peers = g.room.peers(); let best = null; g.holds.see(peers);
+    for (const p of peers) { const l = p.presence.lob; if (!p.sameTab && l && typeof l === 'object' && l.h === p.presence.k && g.holds.owns(p) && int(l.r, 0, 1e9, -1) >= 0 && (!best || l.r > best.r)) best = l; }
     // Two hosts after a split: the busier record wins, then the lower key.
     if (best && (!g.lob || !hosting() || best.r > g.lob.r || (best.r === g.lob.r && best.h < key))) { if (hosting() && best.h !== key) g.room.presence({ lob: null }); const old = g.lob; g.lob = clean(best, old); }
     if (!g.lob) { if (performance.now() - g.since > 6000) { toast('That game is gone'); leave(); if (view) show('hall'); } return; }
@@ -71,7 +79,7 @@ export const makeOnline = ({ sound, toast, card, closeSheet, start, resume, onCh
   };
   // The host seats whoever has come, frees the seats of those who left, and copies names and teams.
   const tidy = peers => {
-    const l = game.lob, now = performance.now(); let did = false; const here = new Map(peers.filter(p => p.kind === 'viewer').map(p => [str(p.presence.k, 12), p.presence]));
+    const l = game.lob, now = performance.now(); let did = false; const here = new Map(peers.filter(p => p.kind === 'viewer' && !isViewer(p) && game.holds.owns(p)).map(p => [str(p.presence.k, 12), p.presence]));
     l.s.forEach(s => { if (s[0] !== MAN) return; const p = here.get(s[1]); if (!p) { const t = game.lost.get(s[1]) ?? now; game.lost.set(s[1], t); if (now - t > 2500) { note('game', `${s[2]} left`); s.splice(0, 4, OPEN, '', '', s[3]); did = true; } return; } game.lost.delete(s[1]); const n = str(p.n, 14) || 'Someone', t = int(p.t, 0, 3, s[3]); if (s[2] !== n || (s[1] !== key && s[3] !== t)) { s[2] = n; if (s[1] !== key) s[3] = t; did = true; } });
     for (const [k, p] of here) { if (!k || l.s.some(s => s[1] === k) || l.out?.includes(k)) continue; const i = l.s.findIndex(s => s[0] === OPEN); if (i < 0) break; const n = str(p.n, 14) || 'Someone'; l.s[i] = [MAN, k, n, l.m === VERSUS ? i % 2 : 0]; note('game', `${n} joined`); sound.play(24); did = true; }
     if (did) publish(); else advertise.t = (advertise.t ?? 0) + 1;
@@ -79,14 +87,15 @@ export const makeOnline = ({ sound, toast, card, closeSheet, start, resume, onCh
   const ready = k => others().some(p => p.presence.k === k && p.presence.y);
   const canStart = () => { const s = game.lob.s, men = s.filter(x => x[0] === MAN), all = s.filter(x => x[0] === MAN || isBot(x[0])); return men.every(x => x[1] === key || ready(x[1])) && (game.lob.m === TOGETHER || new Set(all.map(x => x[3])).size > 1); };
   const launch = () => { const l = game.lob; l.go = { x: (Math.random() * 4e9 >>> 0) + 1, m: l.m, d: l.d, s: l.s.filter(x => x[0] === MAN || isBot(x[0])).map(x => [isBot(x[0]) ? x[0] - 10 : 0, x[1] ?? '', x[2] ?? '', l.m === VERSUS ? x[3] ?? 0 : 0]) }; const seat = l.go.s.findIndex(s => s[1] === key); begin(seat, false); };
-  const begin = (seat, joining) => { const go = game.lob.go; game.y = 0; game.played = go.x; game.live = { ...go, seat }; lines.game = lines.game.slice(-2); game.room.presence({ y: 0, c: lines.game.length ? [...lines.game] : null }); if (hosting()) publish(); store.set('match', { id: game.id, k: key, at: Date.now() }); view = null; start({ mode: go.m, seed: go.x, hard: go.d, seats: go.s.map(s => s[0] | s[3] << 4), names: go.s.map(s => s[0] ? BOT[10 + s[0]] : s[2]), keys: go.s.map(s => s[1]), seat, joining, room: game.room }); };
+  const begin = (seat, joining) => { const go = game.lob.go; game.y = 0; game.played = go.x; game.live = { ...go, seat }; lines.game = lines.game.slice(-2); game.room.presence({ y: 0, c: lines.game.length ? [...lines.game] : null }); if (hosting()) publish(); store.set('match', { id: game.id, k: key, at: Date.now() }); view = null; start({ ...setup(go), seat, joining, room: game.room }); };
+  const setup = go => ({ mode: go.m, seed: go.x, hard: go.d, seats: go.s.map(s => s[0] | s[3] << 4), names: go.s.map(s => s[0] ? BOT[10 + s[0]] : s[2]), keys: go.s.map(s => s[1]), holds: game.holds });
   // After a match: back to the lobby, everyone still in their places.
   const after = () => { if (!game) return; game.live = null; game.back = false; game.room.presence({ p0: null, p1: null, p2: null, q: null }); store.set('match', null); if (hosting()) { game.lob.go = null; publish(); } show('lobby'); };
   // Was this tab in the middle of something?
   const find = async () => {
     const m = store.get('match'); if (!m || game || Date.now() - m.at > 3 * 3600e3) return; const mineK = key; let room; try { room = await hub.join('g-' + m.id); } catch { return; } await new Promise(r => setTimeout(r, 2500));
     const on = room.peers().some(p => !p.sameTab && p.presence.q && p.presence.lob?.go?.s?.some?.(s => s?.[1] === m.k)) && !room.peers().some(p => !p.sameTab && p.presence.k === m.k); if (!on) { if (!game) room.leave(); store.set('match', null); return; }
-    key = m.k; try { sessionStorage.setItem('bloodmaul.key', key); } catch {} hub.lobby.presence({ k: key }); resume(async () => { if (!await enter(m.id, null, true)) { key = mineK; return; } const t = performance.now(); while (game && !game.lob?.go && performance.now() - t < 5000) { follow(); await new Promise(r => setTimeout(r, 100)); } const seat = game?.lob?.go?.s.findIndex(s => s[1] === key) ?? -1; if (seat < 0) { toast('That match is over'); leave(); return; } begin(seat, true); });
+    key = m.k; try { sessionStorage.setItem('bloodmaul.key', key); } catch {} resume(async () => { if (!await enter(m.id, null, true)) { key = mineK; return; } const t = performance.now(); while (game && !game.lob?.go && performance.now() - t < 5000) { follow(); await new Promise(r => setTimeout(r, 100)); } const seat = game?.lob?.go?.s.findIndex(s => s[1] === key) ?? -1; if (seat < 0) { toast('That match is over'); leave(); return; } begin(seat, true); });
   };
 
   // ── Drawing ──
@@ -109,7 +118,7 @@ export const makeOnline = ({ sound, toast, card, closeSheet, start, resume, onCh
     const here = hub ? hub.lobby.peers().filter(p => p.kind === 'viewer').length : 0, b = $('online'); if (b) { b.disabled = state === 'none'; text(b.lastChild, state === 'none' ? 'Not available here' : state === 'connecting' ? 'Connecting' : state === 'on' ? `${here} here` : 'Play with friends'); }
     if (!view || !$('log')) return; const where = view === 'hall' ? 'hall' : 'game', log = $('log'), lk = where + talk[where].length + (talk[where].at(-1)?.m ?? '');
     if (draw.l !== lk) { const end = log.scrollHeight - log.scrollTop - log.clientHeight < 60 || !draw.l; draw.l = lk; log.replaceChildren(...talk[where].map(l => l.n ? make('p', { class: l.mine ? 'mine' : '' }, make('b', { textContent: l.n }), ' ' + l.m) : make('p', { class: 'note', textContent: l.m }))); if (end) log.scrollTop = 1e6; }
-    if (view === 'hall') { const gs = list(), k = JSON.stringify(gs); if (draw.k === k) return; draw.k = k; const box = $('games'), old = new Set([...box.children].map(c => c.dataset.id)); box.replaceChildren(...(gs.length ? gs.map(g => { const r = make('button', { class: 'game key', disabled: g.on === 1 || g.p >= g.of, onclick: () => join(g) }, make('span', {}, make('b', { textContent: g.n }), make('small', { textContent: g.m === VERSUS ? 'Versus' : `Together, ${HARD[g.d]}` })), make('em', { textContent: g.on ? 'Playing' : `${g.p}/${g.of}` })); r.dataset.id = g.id; return r; }) : [make('p', { class: 'none', textContent: 'No open games' })])); cascade([...box.children].filter(c => c.dataset.id && !old.has(c.dataset.id)), 30, 16); return; }
+    if (view === 'hall') { const gs = list(), k = JSON.stringify(gs); if (draw.k === k) return; draw.k = k; const box = $('games'), old = new Set([...box.children].map(c => c.dataset.id)); box.replaceChildren(...(gs.length ? gs.map(g => { const r = make('button', { class: 'game key', disabled: !g.on && g.p >= g.of, onclick: () => g.on ? watch(g) : join(g) }, make('span', {}, make('b', { textContent: g.n }), make('small', { textContent: g.m === VERSUS ? 'Versus' : `Together, ${HARD[g.d]}` })), make('em', { textContent: g.on ? 'Watch' : `${g.p}/${g.of}` })); r.dataset.id = g.id; return r; }) : [make('p', { class: 'none', textContent: 'No open games' })])); cascade([...box.children].filter(c => c.dataset.id && !old.has(c.dataset.id)), 30, 16); return; }
     const l = game?.lob; text($('gameN'), l?.n || 'Joining'); if (!l) return; const host = hosting();
     const pickAt = (id, i) => { const box = $(id); [...box.children].slice(1).forEach((c, j) => { c.classList.toggle('on', i === j); c.disabled = !host; }); slide(box.firstChild, box.children[i + 1]); }; pickAt('modeS', l.m === VERSUS ? 1 : 0); $('hardS').hidden = l.m === VERSUS; if (l.m !== VERSUS) pickAt('hardS', l.d);
     const st = l.s.map(s => [...s, s[0] === MAN && (s[1] === l.h ? 'h' : s[1] === key ? game.y : ready(s[1]) ? 1 : 0)]), k = JSON.stringify([st, host, l.m]);

@@ -1,5 +1,6 @@
 /// `blood run --release maul.storm.main`: matches over a terrible network, with players dropping
-/// out and coming back at random. Prints any that fall out of step or stall.
+/// out and coming back at random, and viewers doing the same. Prints any that fall out of step or
+/// stall.
 namespace maul.storm
 
 pub fn main() fails { std.sys.IoError } {
@@ -8,6 +9,8 @@ pub fn main() fails { std.sys.IoError } {
         let turns: u64 = 0
         let returns: u32 = 0
         let mended: u32 = 0
+        let looked: u32 = 0
+        let lost: u32 = 0
         for seed: u64 in 1..61 {
             let dice = std.rand.seeded(seed * 77)
             let n: u64 = 2 + dice.below(7)
@@ -17,6 +20,15 @@ pub fn main() fails { std.sys.IoError } {
             for s in 0..n { seats.push(if mode == maul.VERSUS { (s.to_u32() % 2) << 4 } else { 0 }) }
             for _ in 0..8 {
                 t.run(3.0 + dice.unit_f32() * 9.0)
+                for _ in 0..dice.below(4) {
+                    let e: u64 = if t.eyes.len() < 8 { t.look() } else { dice.below(8) }
+                    looked += 1
+                    if dice.below(3) == 0 { t.eyes[e].up = false } else {
+                        t.eyes[e].game = maul.Game.party(mode, seed, 1, seats)
+                        t.eyes[e].watch = maul.Watch.new(n)
+                        t.eyes[e].up = true
+                    }
+                }
                 let who: u64 = dice.below(n)
                 let up: u64 = 0
                 for s in 0..n { if t.up[s] && !t.links[s].joining && s != who { up += 1 } }
@@ -44,6 +56,13 @@ pub fn main() fails { std.sys.IoError } {
                 if t.links[s].turn + 25 < lead { why.push(" $s behind ${t.links[s].turn}") }
                 if t.games[s].seats[s].bot != 0 { why.push(" $s benched") }
             }
+            for e in 0..t.eyes.len() {
+                lost += t.eyes[e].lost
+                if !t.eyes[e].up { continue }
+                if t.eyes[e].watch.joining { why.push(" viewer $e joining") }
+                if t.eyes[e].game.tick / maul.TURN + 25 < lead { why.push(" viewer $e behind") }
+                if t.sees(e) is .Some(k) { if k < 4 { why.push(" viewer $e unsure") } } else { why.push(" viewer $e DISAGREES") }
+            }
             if !t.agree() { why.push(" DISAGREE") }
             if lead < 420 { why.push(" slow") }
             if why.len() > 0 {
@@ -53,6 +72,6 @@ pub fn main() fails { std.sys.IoError } {
                 std.sys.Stdio.write_out("\n")?
             }
         }
-        std.sys.Stdio.write_out("60 matches, $turns turns, $returns returns, $mended re-synced, $bad bad\n")?
+        std.sys.Stdio.write_out("60 matches, $turns turns, $returns returns, $mended re-synced, $looked viewers, $lost started over, $bad bad\n")?
     }
 }

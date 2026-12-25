@@ -9,11 +9,13 @@ struct App {
     fx: maul.Fx
     /// The link to the other players, when there are any.
     net: Vec<maul.Link>
+    /// Or the match someone else is playing, for a viewer.
+    eye: Vec<maul.Watch>
 }
 
 priv fn App.new(move game: maul.Game, move net: Vec<maul.Link>) -> App {
     let n: u64 = game.boards.len()
-    App { game: move game, scene: view.Scene.new(), fx: maul.Fx.new(n), net: move net }
+    App { game: move game, scene: view.Scene.new(), fx: maul.Fx.new(n), net: move net, eye: [] }
 }
 
 /// What the page is told: 0, or why not.
@@ -43,11 +45,34 @@ pub fn bm_party(mode: u32, seed: u32, hard: u32, me: u32, joining: u32, seats: [
     std.hot.box_new<App>(App.new(maul.Game.party(mode, seed.to_u64(), hard, seats), [maul.Link.new(me.to_u64(), seats.len(), joining != 0)]))
 }
 
+/// Watch a match that others are playing.
+@export("bm_watch")
+pub fn bm_watch(mode: u32, seed: u32, hard: u32, seats: [u32]) -> u64 {
+    if seats.len() == 0 || seats.len() > maul.SEATS { return 0 }
+    let a = App.new(maul.Game.party(mode, seed.to_u64(), hard, seats), [])
+    a.eye.push(maul.Watch.new(seats.len()))
+    std.hot.box_new<App>(move a)
+}
+
+/// Viewer number `id` has this much of the log.
+@export("bm_ask")
+pub fn bm_ask(h: u64, id: u32, from: u32) {
+    let .Some(a) = std.hot.try_box_take<App>(h) else { return }
+    defer { std.hot.box_put<App>(h, move a) }
+    if a.net.len() > 0 { maul.ask(mut a.net[0].wants, id, from) }
+}
+
 /// Let time pass in a shared match. Returns the ticks played.
 @export("bm_pass")
 pub fn bm_pass(h: u64, dt: f32) -> u32 {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return 0u32 }
     defer { std.hot.box_put<App>(h, move a) }
+    if a.eye.len() > 0 {
+        let on = a.fx.lend()
+        let n: u32 = provide { maul.Show.Stage(on) } { a.eye[0].pass(mut a.game, dt) }
+        a.fx.settle(move on)
+        return n
+    }
     if a.net.len() == 0 { return 0 }
     let on = a.fx.lend()
     let n: u32 = provide { maul.Show.Stage(on) } { a.net[0].pass(mut a.game, dt) }
@@ -81,10 +106,11 @@ pub fn bm_pack(h: u64, mut out: [u32]) -> u32 {
 }
 
 @export("bm_hear")
-pub fn bm_hear(h: u64, words: [u32]) {
+pub fn bm_hear(h: u64, seat: u32, words: [u32]) {
     let .Some(a) = std.hot.try_box_take<App>(h) else { return }
     defer { std.hot.box_put<App>(h, move a) }
-    if a.net.len() > 0 { a.net[0].hear(mut a.game, words) }
+    if a.net.len() > 0 { a.net[0].hear(mut a.game, seat.to_u64(), words) }
+    if a.eye.len() > 0 { a.eye[0].hear(seat.to_u64(), words) }
 }
 
 @export("bm_seen")
@@ -112,6 +138,14 @@ pub fn bm_table(h: u64, mut out: [f32]) {
         out[7] = a.net[0].delay.to_f32()
         out[8] = a.net[0].turn.to_f32()
         if a.game.foe(a.net[0].me) is .Some(f) { out[9] = f.to_f32() + 1.0 }
+    }
+    if a.eye.len() > 0 {
+        out[2] = a.eye[0].waiting
+        out[3] = if a.eye[0].joining { 1.0 } else { 0.0 }
+        out[4] = a.eye[0].loaded(a.game)
+        out[5] = if a.eye[0].broken { 1.0 } else { 0.0 }
+        out[8] = (a.game.tick / maul.TURN).to_f32()
+        out[10] = a.eye[0].got.len().to_f32()
     }
     for s in 0..std.num.min(a.game.boards.len(), maul.SEATS) {
         let o: u64 = 16 + s * 8
@@ -455,7 +489,9 @@ pub fn main(flag: u32) -> u32 {
         let _ = bm_pass(h, 0.1)
         let _ = bm_say(h, 1, 0, 0)
         let _ = bm_pack(h, mut u)
-        bm_hear(h, u)
+        bm_hear(h, 0, u)
+        bm_ask(h, 0, 0)
+        let _ = bm_watch(4, 1, 2, u[0..2])
         bm_seen(h, 0, 1)
         bm_table(h, mut f)
         let _ = bm_ghost(h, 0, 0, 0)

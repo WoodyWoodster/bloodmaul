@@ -47,6 +47,7 @@ input to the server fails with a `Fault`, which shows out that player and no one
 | `src/brain.blood` | The rival, which also plays the title screen and the balance runs |
 | `src/game.blood` | A match for up to eight, its modes, and the log that can replay it |
 | `src/sync.blood`, `src/storm.blood` | Playing one match on many machines, and a soak test over a terrible network |
+| `src/watch.blood`, `web/watch.js` | Watching a match without a seat in it: a viewer follows the log, and can only ask for more of it |
 | `src/sculpt.blood` | Digital clay: soft shapes that melt together, meshed with exact normals, baked shade and bones |
 | `src/rig.blood` | Skeletons, walks that plant their feet, and deaths worked out by simulation |
 | `src/creatures.blood`, `src/armory.blood`, `src/props.blood` | Every creep, tower and piece of scenery, sculpted from it |
