@@ -293,6 +293,7 @@ const boot = async saved => {
   if (saved?.log && saved.v === 3 && saved.rules === e.bm_rules()) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);
   move($('wait'), { opacity: 0 }, 'glide', { from: { opacity: 1 }, done: () => { show($('wait'), false); $('wait').style.opacity = 1; } }); requestAnimationFrame(t => { last = t; frame(t); }); 
   const link = window.claude?.use ? null : asked(), back = window.claude?.use ? null : stayed(); if (link || back) online.invited(link ?? back, !link); else { stay(null); if (window.claude?.use || store.get('match')) online.warm(); }
+  if (new URLSearchParams(location.search).has('sound')) { const el = make('pre', { style: 'position:fixed;left:8px;right:8px;top:30%;z-index:99;margin:0;padding:10px;background:#000c;color:#fff;font:13px/1.5 ui-monospace,monospace;white-space:pre-wrap;pointer-events:none;border-radius:8px' }); document.body.append(el); setInterval(() => { el.textContent = sound.report.join('\n'); }, 250); }
   window.bloodmaul = { online, daily, get table() { return table; }, get party() { return party; }, gfx, sound, step, open, blood, command, get h() { return h; }, get hud() { return hud; }, arm, refresh, stop() { window.requestAnimationFrame = () => 0; }, pick: c => { picked = c; refresh(); }, choose, closeSheet, set side(v) { lookAt(v); }, pause };
 };
 const go = d => boot(d).catch(err => { console.error(err); text($('waitS'), 'The game could not start: ' + err.message); show($('wait'), true); });

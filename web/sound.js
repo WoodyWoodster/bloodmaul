@@ -9,7 +9,7 @@ const BAR = 2, PARTS = {
 }, LEVEL = { calm: 0.8, groove: 0.62, heavy: 0.66, peak: 0.8, end: 0.8 }, MOOD = ['calm', 'groove', 'heavy', 'peak'];
 
 export function makeSound(blood, loadTrack) {
-  let ac, out, wet, dry, bufs = {}, lastAt = {}, on = true, music = true, mg, duck, tone, bed, track, zero = 0, now = null, moodAt = 0, want = 0, muffled = false, voices = 0;
+  let ac, out, wet, dry, bufs = {}, lastAt = {}, on = true, music = true, mg, duck, tone, bed, track, zero = 0, now = null, moodAt = 0, want = 0, muffled = false, voices = 0, ear, trouble = '', clock = 0, clockAt = 0, askedAt = 0;
   // An iPhone lets its ring switch silence Web Audio but not a playing <audio> element, and while
   // one plays the rest is heard too. So the crackle of the fires comes from one.
   const wav = (d, sr, k) => {
@@ -23,14 +23,26 @@ export function makeSound(blood, loadTrack) {
   };
   const start = () => {
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
-    hearth(); if (ac) { if (ac.state !== 'running') ac.resume().catch(() => {}); return; }
-    const C = window.AudioContext || window.webkitAudioContext; if (!C) return; ac = new C(); ac.resume();
-    const lim = ac.createDynamicsCompressor(); lim.threshold.value = -9; lim.ratio.value = 9; lim.attack.value = 0.004; lim.release.value = 0.16; out = ac.createGain(); out.gain.value = on ? 0.9 : 0; out.connect(lim); lim.connect(ac.destination);
+    try { hearth(); } catch (err) { trouble = 'bed ' + err; }
+    // A phone can say its sound is running when it has stopped for good: then the clock stands
+    // still. The only cure is to throw it away and begin again, which has to happen in a touch.
+    if (ac && ac.state === 'running') { const n = performance.now(); if (n - clockAt < 900) return; const stuck = clockAt && ac.currentTime === clock; clock = ac.currentTime; clockAt = n; if (!stuck) return; trouble = 'stuck'; drop(); }
+    else if (ac && ac.state !== 'closed') {
+      const n = performance.now(); clockAt = 0; if (!askedAt || n - askedAt < 1500) { askedAt ||= n; ac.resume().then(() => { askedAt = 0; }, err => { trouble = 'resume ' + err; }); return; }
+      trouble = 'would not resume, ' + ac.state; drop();
+    }
+    // Never leave it half built, or no later touch would try again.
+    try { build(); } catch (err) { trouble = 'build ' + err; console.warn(err); drop(); }
+  };
+  const drop = () => { const old = ac; ac = null; now = null; voices = 0; clockAt = askedAt = 0; try { old?.close().catch(() => {}); } catch {} };
+  const build = () => {
+    const C = window.AudioContext || window.webkitAudioContext; if (!C) { trouble = 'none'; return; } ac = new C(); ac.resume().catch(err => { trouble = 'resume ' + err; });
+    const lim = ac.createDynamicsCompressor(); lim.threshold.value = -9; lim.ratio.value = 9; lim.attack.value = 0.004; lim.release.value = 0.16; out = ac.createGain(); out.gain.value = on ? 0.9 : 0; out.connect(lim); lim.connect(ac.destination); ear = ac.createAnalyser(); ear.fftSize = 2048; lim.connect(ear);
     dry = ac.createGain(); dry.connect(out); wet = ac.createGain(); wet.gain.value = 0.42; const cv = ac.createConvolver(), sr = ac.sampleRate; cv.buffer = stereo(blood.room(sr)); wet.connect(cv); cv.connect(out);
     mg = ac.createGain(); mg.gain.value = music ? 0.78 : 0; duck = ac.createGain(); tone = ac.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 20000; tone.Q.value = 0.5; mg.connect(duck); duck.connect(tone); tone.connect(out);
     // Some phones only open up once something has been played from inside a touch.
     const tick0 = ac.createBufferSource(); tick0.buffer = ac.createBuffer(1, 1, sr); tick0.connect(ac.destination); tick0.start();
-    loadTrack().then(b => ac.decodeAudioData(b)).then(b => { track = b; zero = ac.currentTime + 0.1; }).catch(err => console.warn('No soundtrack:', err));
+    if (!track) loadTrack().then(b => ac.decodeAudioData(b)).then(b => { track = b; zero = ac.currentTime + 0.1; }).catch(err => { trouble = 'track ' + err; console.warn('No soundtrack:', err); });
     const ids = [20, 15, 12, 50, 40, 11, 30, 23, 21, 22, 51, 52, 53, 54, 55, 56, 57, 14, 41, 42, 17, 16, 26, 63, 66, 67, 59, 31, 58, 13, 64, 65, 68, 69, 60, 61, 62]; const warm = () => { const id = ids.shift(); if (id === undefined) return; get(id); setTimeout(warm, 60); }; setTimeout(warm, 500);
   };
   const stereo = d => { const n = d.length / 2, b = ac.createBuffer(2, n, ac.sampleRate); b.copyToChannel(d.subarray(0, n), 0); b.copyToChannel(d.subarray(n), 1); return b; };
@@ -72,12 +84,14 @@ if (!now) { zero = t + 0.05; cue(MOOD[want], zero); return; }
   };
   // Only some touches count as permission to play, and which ones differs between phones, so
   // every one of them tries until the sound is running.
-  for (const k of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(k, () => { if (!ac || ac.state !== 'running' || (on && bed?.paused)) start(); }, { capture: true, passive: true });
+  for (const k of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(k, () => start(), { capture: true, passive: true });
   return {
     start, play, tick, end() { if (track && ac?.state === 'running') cue('end', ac.currentTime + 0.05); },
     // Behind a panel the music sounds as if from the next room.
     muffle(v) { if (!ac || v === muffled) return; muffled = v; tone.frequency.cancelScheduledValues(ac.currentTime); tone.frequency.setTargetAtTime(v ? 480 : 20000, ac.currentTime, v ? 0.12 : 0.2); },
     get on() { return on; }, set on(v) { on = v; if (bed) v ? hearth() : bed.pause(); if (out) out.gain.setTargetAtTime(v ? 0.9 : 0, ac.currentTime, 0.05); }, get music() { return music; }, set music(v) { music = v; if (mg) mg.gain.setTargetAtTime(v ? 0.78 : 0, ac.currentTime, 0.1); },
-    rest(v) { if (!ac) return; if (v) { ac.suspend(); bed?.pause(); } else { ac.resume().catch(() => {}); hearth(); } }, get state() { return { ready: !!track, part: now?.name, time: ac?.currentTime }; }, get bed() { return bed; },
+    rest(v) { if (!ac) return; if (v) { ac.suspend(); bed?.pause(); } else { ac.resume().catch(() => {}); clockAt = askedAt = 0; try { hearth(); } catch {} } }, get state() { return { ready: !!track, part: now?.name, time: ac?.currentTime }; }, get bed() { return bed; },
+    // What the sound is doing, for `?sound` in the address.
+    get report() { let level = 0; if (ear) { const f = new Float32Array(2048); ear.getFloatTimeDomainData(f); for (const v of f) level = Math.max(level, Math.abs(v)); } return [`sound ${on ? 'on' : 'off'}, music ${music ? 'on' : 'off'}`, `context ${ac?.state ?? 'none'} ${ac ? ac.sampleRate + ' ' + ac.currentTime.toFixed(1) : ''}`, `level ${level.toFixed(3)}, playing ${now?.name ?? 'nothing'}, voices ${voices}`, `track ${track ? 'ready' : 'no'}`, `bed ${bed ? (bed.paused ? 'paused' : 'playing') + ' ' + bed.currentTime.toFixed(1) + ' ' + (bed.error?.message ?? '') : 'none'}`, `session ${navigator.audioSession ? navigator.audioSession.type + ' ' + (navigator.audioSession.state ?? '') : 'none'}`, `trouble ${trouble || 'none'}`]; },
   };
 }
