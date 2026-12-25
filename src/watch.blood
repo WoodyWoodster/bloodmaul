@@ -1,0 +1,311 @@
+/// Watching a match without a seat in it. A viewer follows the log the host has already played,
+/// and never the players' promises, so there is nothing they could promise, be waited for, or be
+/// replaced in. All a viewer ever says is how much of the log they have.
+namespace maul
+
+/// Most viewers whose requests are answered at once, and most pieces of log in one packet.
+/// Viewers who are up to date share one piece, so these limit only how many can arrive together.
+pub const VIEWERS: u64 = 16
+const PIECES: u64 = 6
+/// Words of log that count as almost up to date, and what is kept for them in every packet.
+const NEAR: u64 = 36
+pub const KEEP: u64 = 44
+/// Seconds after which a viewer who says nothing has gone.
+const AWAY: f32 = 3.0
+
+/// Who is watching, as the players see it: a number the page gives them, and how much they have.
+@derive(Copy)
+pub struct Want { id: u32, from: u64, age: f32 }
+
+/// A viewer has this much of the log. This is all that a viewer can tell a player.
+pub fn ask(mut wants: Vec<Want>, id: u32, from: u32) {
+    for i in 0..wants.len() {
+        if wants[i].id == id {
+            wants[i] = Want { id, from: from.to_u64(), age: 0.0 }
+            return
+        }
+    }
+    if wants.len() < VIEWERS { wants.push(Want { id, from: from.to_u64(), age: 0.0 }) }
+}
+
+/// Let viewers who have gone be forgotten.
+pub fn age(mut wants: Vec<Want>, dt: f32) {
+    let i: u64 = 0
+    while i < wants.len() {
+        wants[i].age = wants[i].age + dt
+        if wants[i].age > AWAY { let _ = try wants.swap_remove(i) } else { i += 1 }
+    }
+}
+
+/// Add what the viewers are missing to a packet, in at most `room` words: how far the log goes,
+/// then pieces of it. A piece is for everyone who can use it.
+pub fn feed(wants: Vec<Want>, log: [u32], kept: u64, turn: u32, room: u64, mut out: Vec<u32>) {
+    if wants.len() == 0 || room < 3 {
+        out.push(0)
+        return
+    }
+    let end: u64 = out.len() + room
+    let head: u64 = out.len()
+    out.push(1)
+    out.push(kept.to_u32())
+    out.push(turn)
+    let near: u64 = kept
+    let far: Vec<u64> = []
+    for w in wants { if w.from + NEAR >= kept { near = std.num.min(near, w.from) } else { far.push(w.from) } }
+    if near < kept && out.len() + 2 + kept - near <= end {
+        out[head] = out[head] + 1
+        piece(log, near, kept - near, mut out)
+    }
+    far.sort()
+    // Those further behind split the rest. Whoever is inside someone else's piece shares it.
+    let left: u64 = std.num.min(far.len(), PIECES)
+    let to: u64 = 0
+    for f in far {
+        if left == 0 { break }
+        let space: u64 = end.saturating_sub(out.len()) / left
+        if f < to || space < 5 {
+            if f < to { left = std.num.max(left - 1, 1) }
+            continue
+        }
+        let len: u64 = std.num.min(kept - f, space - 2)
+        out[head] = out[head] + 1
+        piece(log, f, len, mut out)
+        to = f + len
+        left -= 1
+    }
+}
+
+priv fn piece(log: [u32], from: u64, len: u64, mut out: Vec<u32>) {
+    out.push(from.to_u32())
+    out.push(len.to_u32())
+    for i in 0..len { out.push(log[from + i]) }
+}
+
+pub struct Watch {
+    got: Vec<u32>
+    /// How much of what came has been played.
+    used: u64
+    /// The tick up to which nothing is missing.
+    safe: u32
+    whole: u64
+    /// The player whose log is followed, and how long they have been silent.
+    from: u64
+    silent: f32
+    beats: Vec<u32>
+    marks: Vec<(u32, u32)>
+    theirs: Vec<(u32, u32)>
+    /// Still catching up with the match.
+    joining: bool
+    /// Not what the players play, so the page should start over.
+    broken: bool
+    owed: f32
+    waiting: f32
+}
+
+pub fn Watch.new(n: u64) -> Watch {
+    Watch {
+        got: [], used: 0, safe: 0, whole: 0, from: n, silent: 0.0, beats: Vec.filled<u32>(n, 0), marks: [], theirs: []
+        joining: true, broken: false, owed: 0.0, waiting: 0.0
+    }
+}
+
+/// How much of the match is here, from 0 to 1.
+pub fn Watch.loaded(w: Watch, g: Game) -> f32 {
+    if !w.joining { return 1.0 }
+    if w.whole == 0 && w.safe == 0 { return 0.0 }
+    let got: f32 = if w.whole == 0 { 1.0 } else { std.f32.min(w.got.len().to_f32() / w.whole.to_f32(), 1.0) }
+    let played: f32 = if w.safe == 0 { 1.0 } else { g.tick.to_f32() / w.safe.to_f32() }
+    got * (0.5 + 0.5 * played)
+}
+
+/// Read a player's packet. `p` is who the page knows it to be from.
+pub fn Watch.hear(mut w: Watch, p: u64, d: [u32]) {
+    let n: u64 = w.beats.len()
+    if p >= n || d.len() < HEAD + n * 2 + 1 || d[0] >> 24 != 0x4d || (d[0] & 255).to_u64() != n { return }
+    if ((d[0] >> 8) & 255).to_u64() != p || d[1] == w.beats[p] { return }
+    w.beats[p] = d[1]
+    let .Some(at) = after_streams(d, n) else { return }
+    let i: u64 = at
+    // Past the piece for a player who is coming back.
+    if d[i] >> 31 != 0 { i += 4 + (d[i] & 65535).to_u64() } else { i += 1 }
+    if i + 3 > d.len() || d[i] == 0 { return }
+    // Two halves of a split match each have a host. The lower seat's version is the one that lasts.
+    if p > w.from && w.silent < 2.0 { return }
+    w.from = p
+    w.silent = 0.0
+    let kept: u64 = d[i + 1].to_u64()
+    let turn: u32 = d[i + 2]
+    let pieces: u32 = d[i] - 1
+    i += 3
+    for _ in 0..std.num.min(pieces, 32) {
+        if i + 2 > d.len() { return }
+        let from: u64 = d[i].to_u64()
+        let len: u64 = d[i + 1].to_u64()
+        i += 2
+        if len > ROOM || i + len > d.len() { return }
+        for k in 0..len {
+            if from + k < w.got.len() {
+                if w.got[from + k] != d[i + k] {
+                    w.broken = true
+                    return
+                }
+            } else if from + k == w.got.len() { w.got.push(d[i + k]) }
+        }
+        i += len
+    }
+    w.whole = std.num.max(kept, w.got.len())
+    if w.got.len() >= kept && turn < 0x2000000 { w.safe = std.num.max(w.safe, turn * TURN) }
+    if d[3] > 0 {
+        w.theirs.push((d[3], d[4]))
+        if w.theirs.len() > 24 { let _ = try w.theirs.remove(0) }
+        w.compare()
+    }
+}
+
+priv fn Watch.compare(mut w: Watch) {
+    for a in w.marks { for b in w.theirs { if a.0 == b.0 && a.1 != b.1 { w.broken = true } } }
+}
+
+/// Play one tick of what is known. Everything the log says happened must happen here too.
+priv fn Watch.tick(mut w: Watch, mut g: Game) needs { Show } {
+    while w.used + 2 < w.got.len() && w.got[w.used] <= g.tick {
+        let i: u64 = w.used
+        let done = try g.act((w.got[i + 2] >> 16).to_u64(), w.got[i + 1] & 255, w.got[i + 1] >> 8, w.got[i + 2] & 65535)
+        if w.got[i] != g.tick || done is .Err(_) {
+            w.broken = true
+            return
+        }
+        w.used += 3
+    }
+    g.step()
+    if g.tick % (MARK * TURN) == 0 {
+        w.marks.push((g.tick / TURN, (g.digest() & 0xffffffff).to_u32()))
+        if w.marks.len() > 24 { let _ = try w.marks.remove(0) }
+        w.compare()
+    }
+}
+
+/// Let `dt` seconds pass. Returns the ticks played.
+pub fn Watch.pass(mut w: Watch, mut g: Game, dt: f32) -> u32 needs { Show } {
+    if w.broken { return 0 }
+    w.silent += dt
+    // A log still coming in can be played up to its last whole entry.
+    let end: u32 = w.safe
+    let last: u64 = w.got.len() / 3 * 3
+    if last > 0 { end = std.num.max(end, w.got[last - 3]) }
+    let left: u32 = end.saturating_sub(g.tick)
+    let done: u32 = 0
+    if left > 240 {
+        // Far behind: hurry through it in the dark, a slice at a time so the page stays awake.
+        provide { Show.None } { while done < 900 && g.tick + 12 < end && !w.broken { w.tick(mut g); done += 1 } }
+        w.owed = 0.0
+        return done
+    }
+    if w.joining && w.safe > 0 && w.got.len() >= w.whole { w.joining = false }
+    if left == 0 {
+        w.owed = 0.0
+        w.waiting += dt
+        return 0
+    }
+    w.waiting = 0.0
+    // A little behind the players, so that a late packet doesn't stop the picture.
+    let rate: f32 = if left > 60 { 3.0 } else if left > 30 { 1.4 } else if left > 20 { 1.08 } else if left < 7 { 0.85 } else { 1.0 }
+    w.owed = std.f32.min(w.owed + dt * 60.0 * rate, left.to_f32())
+    while w.owed >= 1.0 && !w.broken {
+        w.tick(mut g)
+        w.owed -= 1.0
+        done += 1
+    }
+    done
+}
+
+test "watching changes nothing for the players" {
+    // The same match on the same network, once alone and once with eight people watching.
+    let alone = Net.new(VERSUS, 4, 31, 0.2, 0.1)
+    let seen = Net.new(VERSUS, 4, 31, 0.2, 0.1)
+    alone.run(15.0)
+    seen.run(15.0)
+    for _ in 0..8 { let _ = seen.look() }
+    for k: u64 in 0..5 {
+        alone.run(8.0)
+        seen.run(8.0)
+        if k == 2 { for e: u64 in 0..4 { seen.eyes[e].up = false } }
+        for s: u64 in 0..4 {
+            assert seen.links[s].turn == alone.links[s].turn && seen.links[s].delay == alone.links[s].delay
+            assert seen.games[s].digest() == alone.games[s].digest() && seen.games[s].log == alone.games[s].log
+        }
+    }
+    for e: u64 in 4..8 {
+        assert !seen.eyes[e].watch.joining && seen.eyes[e].lost == 0
+        assert seen.sees(e) is .Some(n) && n > 20
+        assert seen.links[0].turn < seen.eyes[e].game.tick / TURN + 12
+    }
+    assert seen.links[0].wants.len() == 4
+}
+
+test "a viewer keeps up when players drop, return, and the host leaves" {
+    let t = Net.new(TOGETHER, 4, 12, 0.2, 0.1)
+    t.run(30.0)
+    let _ = t.look()
+    t.run(0.4)
+    // Not even half the log has come when the host goes.
+    t.up[0] = false
+    for s: u64 in 1..4 { t.links[s].seen(0, false) }
+    t.run(3.0)
+    let _ = t.look()
+    t.run(12.0)
+    for e: u64 in 0..2 { assert !t.eyes[e].watch.joining && t.sees(e) is .Some(n) && n > 8 }
+    t.games[0] = Game.party(TOGETHER, 12, 1, [0u32, 0, 0, 0])
+    t.links[0] = Link.new(0, 4, true)
+    t.up[0] = true
+    t.run(20.0)
+    assert t.agree() && t.games[1].seats[0].bot == 0
+    for e: u64 in 0..2 {
+        assert t.sees(e) is .Some(n) && n > 20
+        assert t.eyes[e].game.seats[0].bot == 0 && t.eyes[e].lost == 0
+    }
+}
+
+test "a viewer who falls out of step finds out and starts over" {
+    let t = Net.new(VERSUS, 2, 5, 0.1, 0.08)
+    t.run(20.0)
+    let e = t.look()
+    t.run(6.0)
+    t.eyes[e].game.boards[1].gold += 1.0
+    t.run(12.0)
+    assert t.eyes[e].lost == 1 && !t.eyes[e].watch.joining
+    assert t.sees(e) is .Some(n) && n > 4
+}
+
+test "a packet that speaks for another seat is dropped" {
+    let t = Net.new(TOGETHER, 3, 7, 0.0, 0.05)
+    t.run(3.0)
+    let out: Vec<u32> = []
+    let _ = t.links[1].say(t.games[1], 6, 2, 0)
+    t.links[1].pack(t.games[1], mut out)
+    out[1] = 999999
+    let before = t.links[2].streams[1].seal
+    t.links[2].hear(mut t.games[2], 0, out)
+    assert t.links[2].beats[1] != 999999 && t.links[2].streams[1].seal == before
+    t.links[2].hear(mut t.games[2], 1, out)
+    assert t.links[2].beats[1] == 999999
+}
+
+test "nothing a stranger sends can stop a viewer" (seed: u64) {
+    let dice = std.rand.seeded(seed)
+    let g = Game.party(TOGETHER, 3, 1, [0u32, 0])
+    let w = Watch.new(2)
+    provide { Show.None } {
+        for _ in 0..300 {
+            let d: Vec<u32> = [0x4d000002, dice.below(9999).to_u32() + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            for _ in 0..dice.below(30) { d.push(if dice.below(3) == 0 { dice.below(1 << 32).to_u32() } else { dice.below(9).to_u32() }) }
+            if dice.below(4) == 0 { d[dice.below(d.len())] = dice.below(1 << 32).to_u32() }
+            w.hear(0, d)
+            let _ = w.pass(mut g, 0.05)
+            if w.broken {
+                w = Watch.new(2)
+                g = Game.party(TOGETHER, 3, 1, [0u32, 0])
+            }
+        }
+    }
+}

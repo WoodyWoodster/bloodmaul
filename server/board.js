@@ -1,6 +1,7 @@
 // One day's board. A run counts once src/daily.blood, as WebAssembly, has played it again.
 import { DurableObject } from 'cloudflare:workers';
 import code from './judge.wasm';
+import { decent } from './names.js';
 
 const MOST = 3000, TOP = 20, MOVES = 20000, BODY = 900000, REST = 4000, WHY = ['', 'bad', 'closed', 'stale', 'long', 'bad', 'bad', 'bad'];
 const start = () => { const e = new WebAssembly.Instance(code, {}).exports; e.__wasm_call_ctors?.(); return e; };
@@ -27,7 +28,7 @@ export class Board extends DurableObject {
     // One run at a time, and a moment between them, for a player and for where they are.
     const t = Date.now(); for (const k of [id, from]) if (k && t - (this.seen.get(k) ?? 0) < REST) return say({ why: 'slow' }, 429); if (this.seen.size > 5000) this.seen.clear(); this.seen.set(id, t).set(from, t);
     let run; try { const raw = await req.text(); if (raw.length > BODY) return say({ why: 'long' }, 413); run = JSON.parse(raw); } catch { return say({ why: 'bad' }, 400); }
-    const log = run?.log, name = clean(run?.name); if (!name || !Array.isArray(log) || !log.every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff)) return say({ why: 'bad' }, 400);
+    const log = run?.log, said = clean(run?.name), name = said && !decent(said) ? 'Someone' : said; if (!name || !Array.isArray(log) || !log.every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff)) return say({ why: 'bad' }, 400);
     if (log.length > MOVES * 3) return say({ why: 'long' }, 413);
     const [why, s] = this.judge(day, run.rules >>> 0, log); if (why) return say({ why: WHY[why] ?? 'bad' }, why === 3 ? 409 : 422);
     const [won, levels, lives, kills, seconds, hi, lo] = s, had = this.sql.exec('SELECT hi, lo, rules, name FROM best WHERE id = ?', id).toArray()[0];

@@ -45,6 +45,7 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
 #fields button.on{background:var(--snow);color:var(--ink)}#fields button.out{opacity:.5}#fields b{font-weight:800;color:var(--ember);font-variant-numeric:tabular-nums}#fields button.on b{color:var(--blood)}#fields span{overflow:hidden;text-overflow:ellipsis}
 #fields button i{width:10px;height:10px;border-radius:50%;flex:none}#fields{overflow-x:auto;scrollbar-width:none;justify-content:safe center}#fields button{flex:0 0 auto}
 #hold{position:fixed;left:50%;top:40%;translate:-50% 0;display:flex;align-items:center;gap:12px;background:var(--ink);border-radius:18px;padding:13px 20px;font-weight:700;pointer-events:none;max-width:86vw}#hold i{width:18px;height:18px;border-radius:50%;border:3px solid var(--edge);border-top-color:var(--ember);animation:turn .8s linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
+#watch{position:fixed;top:calc(var(--t) + 112px);left:10px;display:flex;align-items:center;gap:6px;height:28px;padding:0 11px 0 8px;border-radius:10px;background:#0d090dcc;font-size:14px;font-weight:700;pointer-events:none}#watch svg{width:17px;height:17px}
 #chatB{position:relative}#chatB.new::after{content:"";position:absolute;top:9px;right:9px;width:10px;height:10px;border-radius:50%;background:var(--ember)}
 #toast{position:fixed;left:0;right:0;top:calc(var(--t) + 66px);display:grid;justify-items:center;pointer-events:none;padding:0 20px}
 #toast div{grid-area:1/1;background:var(--snow);color:var(--ink);font-weight:700;padding:10px 17px;border-radius:16px;max-width:430px;text-align:center;text-wrap:balance}
@@ -63,6 +64,7 @@ h1,h2,.big{font-family:"Grenze Gotisch","Alegreya Sans",serif;font-weight:800;li
   <button class="ico key" id="menu" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><path class="bars" d="M6 4h4v16H6zM14 4h4v16h-4z"/><path class="rows" d="M3 5h18v3H3zM3 10.500h18v3H3zM3 16h18v3H3z"/></svg></button>
 </div>
 <div id="fields" hidden></div>
+<div id="watch" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.400"><path d="M2 12c3-5 6.500-7 10-7s7 2 10 7c-3 5-6.500 7-10 7s-7-2-10-7z"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg><span id="watchS"></span></div>
 <div id="hold" hidden><i></i><span id="holdS"></span></div>
 <div id="boss" hidden><b id="bossN"></b><span><i id="bossH"></i></span></div>
 <div id="herald" role="status" hidden></div>
