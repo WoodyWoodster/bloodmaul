@@ -4,20 +4,28 @@ const COMMON = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2DShadow; precision highp sampler2DArray;
 uniform mat4 uCam, uSun; uniform vec3 uEye, uL; uniform float uTime, uDirect;
 // Where the haze and the light on the ground lie: a place, then how far they reach.
-uniform vec4 uFoc, uLamp;
-// A joined map's paving, and beside it how far into the wilds each spot lies.
+uniform vec4 uFoc, uLamp; uniform float uMist;
+// The map: floor, wilds, road, and how much light gets past what stands there.
 uniform sampler2D uPave;
-vec2 lie(vec2 q) { return textureLod(uPave, (q + 8.0) / vec2(64.0, 152.0), 0.0).rg; }
+vec4 lie(vec2 q) { return textureLod(uPave, (q + 16.0) / vec2(80.0, 152.0), 0.0); }
 uniform sampler2DShadow uShade; uniform sampler2D uLight; uniform sampler2DArray uTile;
+const vec3 BAD = vec3(0.0);
 const vec3 MOON = vec3(0.86, 0.99, 1.30), SKY = vec3(0.060, 0.076, 0.128), BOUNCE = vec3(0.045, 0.036, 0.050), FOG = vec3(0.030, 0.034, 0.060);
+#ifdef FRAG
+const vec2 DISC[6] = vec2[6](vec2(0.0, 0.32), vec2(0.72, 0.28), vec2(-0.55, 0.66), vec2(-0.86, -0.32), vec2(0.18, -0.92), vec2(0.62, -0.55));
 float shade(vec3 w, float nl) {
   if (uDirect > 0.5) return 1.0;
   vec4 s = uSun * vec4(w, 1.0); vec3 p = s.xyz * 0.5 + 0.5;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 1.0;
   p.z -= 0.0016 + 0.0036 * (1.0 - nl);
-  float e = 0.9 / float(textureSize(uShade, 0).x);
-  return 0.25 * (texture(uShade, p + vec3(e, e, 0)) + texture(uShade, p + vec3(-e, e, 0)) + texture(uShade, p + vec3(e, -e, 0)) + texture(uShade, p + vec3(-e, -e, 0)));
+  float e = 1.0 / float(textureSize(uShade, 0).x), a = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), c = cos(a), q = sin(a), t = 0.0; mat2 turn = mat2(c, q, -q, c);
+  // The edge is sharp where a thing stands and spreads as its shadow falls further away. A tap a
+  // little nearer the moon tells the two apart.
+  float far = 1.0 - texture(uShade, p - vec3(0.0, 0.0, 0.022)), wide = mix(1.15, 2.9, far) * e;
+  for (int i = 0; i < 6; i++) t += texture(uShade, p + vec3(turn * DISC[i] * wide, 0.0));
+  return t / 6.0;
 }
+#endif
 vec3 lampAt(vec2 q) { return textureLod(uLight, (q - uLamp.xy) * uLamp.zw, 0.0).rgb; }
 vec3 calm(vec3 l) { float m = max(l.r, max(l.g, l.b)); return l / (1.0 + m * 0.32); }
 // Firelight: brighter on the side that faces it, fading with height.
@@ -26,11 +34,18 @@ vec3 lamps(vec3 w, vec3 n) {
   vec3 a = lampAt(w.xz + n.xz * 0.55), b = lampAt(w.xz - n.xz * 0.55);
   return calm(max(a * 1.35 - b * 0.35, a * 0.25)) * exp(-max(w.y - 0.7, 0.0) * 0.55) * (0.8 + 0.2 * n.y);
 }
+// Mist: thin, close to the ground, drifting with the wind, and lit by whatever burns in it.
+vec3 mist(vec3 c, vec3 w) {
+  vec2 q = w.xz + vec2(uTime * 0.23, uTime * 0.10); float d = textureLod(uTile, vec3(q * 0.021, 9.0), 2.0).r * 0.6 + textureLod(uTile, vec3(q.yx * 0.052 - uTime * 0.004, 9.0), 1.0).r * 0.4;
+  float f = smoothstep(0.462, 0.535, d) * exp(-max(w.y, 0.0) * 1.7) * 0.34 * uMist; vec3 l = lampAt(w.xz); l /= 1.0 + max(l.r, max(l.g, l.b)) * 0.8;
+  return mix(c, vec3(0.105, 0.128, 0.185) + l * 0.34, f);
+}
 vec3 haze(vec3 c, vec3 w) {
   if (uDirect > 0.5) return c;
+  c = mist(c, w);
   vec2 d = (w.xz - uFoc.xy) / vec2(1.0, 1.3) / uFoc.z;
-  float f = smoothstep(7.5, 17.0, length(d)); if (uFoc.w < 0.5) f = max(f, lie(w.xz).g * 0.93);
-  return mix(c, mix(FOG, vec3(0.075, 0.018, 0.024), smoothstep(5.0, -9.0, w.z - uFoc.y + 8.5) * 0.75 * uFoc.w), f * 0.96);
+  float f = max(smoothstep(9.0, 19.0, length(d)), lie(w.xz).g * 0.95);
+  return mix(c, FOG, f * 0.96);
 }
 // Microfacet shine: rough stone hardly glints, wet meat and iron do.
 float ggx(float nh, float nv, float nl, float r) { float a = r * r, a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0; float k = (r + 1.0); k = k * k * 0.125; return a2 / (3.1416 * d * d) * 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k)); }
@@ -58,14 +73,16 @@ void pose(out vec3 p, out mat3 m) {
     if (b == 202u || b == 201u || b >= 206u) p.y += sin(t * 2.1 + float(b)) * 0.03;
     if (b == 204u) { float k; if (iB.z < -9.0) k = -10.0 - iB.z; else { float u = fract(t * 1.2); k = exp(-(u - 0.08) * (u - 0.08) * 260.0) + 0.65 * exp(-(u - 0.3) * (u - 0.3) * 260.0); } p += n * k * (iB.z < -9.0 ? 0.045 : 0.018); }
   }
-  if (iB.z == -2.0 && aBone.x == 5u) p.xz += vec2(sin(t * 0.9 + p.y), cos(t * 0.7 + p.y * 1.3)) * 0.014 * p.y;
+  // Cloth hangs from its top edge, and the wind runs down it.
+  if (b == 208u) { float k = float(aBone.w) / 255.0, a = t * 2.6 - k * 4.2 + p.x * 1.6; p.z += k * (0.05 + 0.15 * sin(a) + 0.05 * sin(a * 2.3 + 1.0)); p.x += k * 0.05 * sin(a * 0.7); m = mat3(1.0, 0.0, -0.24 * k * cos(a), 0.0, 1.0, 0.0, 0.24 * k * cos(a), 0.0, 1.0); }
+  else if (iB.z == -2.0 && aBone.x == 5u) p.xz += vec2(sin(t * 0.9 + p.y), cos(t * 0.7 + p.y * 1.3)) * 0.014 * p.y;
   p.y *= iB.y; p *= iB.x; p.xz += iD.xy * p.y;
   mat3 r = rotY(iA.w); p = r * p; p += iA.xyz; m = r * m;
 }`;
 const V_BODY = COMMON + MOVE + `
 out vec3 vW, vL, vX, vY, vM; flat out uint vMat; out vec4 vC; out float vAO; flat out vec4 vI; flat out vec3 vT; flat out float vCast;
 void main() { vec3 p; mat3 m; pose(p, m); p.xz -= vec2(0.0); vW = p; vL = aPos; vX = m[0]; vY = m[1]; vM = aNor.xyz; vC = vec4(aCol.rgb * aCol.rgb, aCol.a > 0.998 ? -1.0 : aCol.a * 4.0); vAO = aNor.w; vMat = aBone.x;
-  vI = vec4(iB.w, iC.w, iD.z, iB.z); vT = iC.rgb; vCast = aBone.y == 205u ? 1.0 : 0.0; gl_Position = uCam * vec4(p, 1.0); }`;
+  vI = vec4(iB.w, iC.w, iD.z, iB.z); vT = iC.rgb; vCast = aBone.y == 205u ? 1.0 : aBone.y == 208u ? -1.0 : 0.0; gl_Position = uCam * vec4(p, 1.0); }`;
 const F_BODY = COMMON + `
 in vec3 vW, vL, vX, vY, vM; flat in uint vMat; in vec4 vC; in float vAO; flat in vec4 vI; flat in vec3 vT; flat in float vCast; out vec4 o;
 // Tile size, how deep its relief is, metalness, roughness scale. One row a material, in Blood's order.
@@ -90,7 +107,7 @@ void main() {
     float k = sin(a * 3.0 + r * 9.0 - uTime * 3.4) * 0.5 + 0.5; k *= sin(a * 5.0 - r * 14.0 + uTime * 2.2) * 0.5 + 0.7;
     glow = mix(vec3(0.02, 0.0, 0.003), vec3(1.5, 0.03, 0.05), k * smoothstep(0.05, 0.7, r)) + vec3(1.7, 0.16, 0.08) * smoothstep(0.82, 1.1, r); alb = vec3(0.0); ao = 1.0; }
   // Snow settles on what faces up, thickest where the surface is rough.
-  float snow = 0.0; if (vI.w < -1.5 && vI.w > -9.0 && vMat != 9u) { snow = smoothstep(0.38, 0.62, n.y + (t.r - 0.5) * 0.5) * 0.92; alb = mix(alb, vec3(0.62, 0.66, 0.74), snow); rough = mix(rough, 0.75, snow); metal *= 1.0 - snow; }
+  float snow = 0.0; if (vI.w < -1.5 && vI.w > -9.0 && vMat != 9u && vMat != 7u) { snow = smoothstep(0.38, 0.62, n.y + (t.r - 0.5) * 0.5) * 0.92; if (vMat == 5u) snow *= vCast < -0.5 ? 0.0 : 0.16; n = normalize(mix(n, normalize(m * normalize(vM)), snow * 0.8)); alb = mix(alb, vec3(0.62, 0.66, 0.74), snow); rough = mix(rough, 0.75, snow); metal *= 1.0 - snow; }
   float chill = max(vI.y, 0.0); alb = mix(alb, vec3(0.30, 0.52, 0.72) * (0.6 + t.r * 0.8), chill * 0.8); rough = mix(rough, 0.18, chill * 0.7); metal *= 1.0 - chill;
   // Blood thrown over a tower runs and dries.
   float gore = max(-vI.z, 0.0); if (gore > 0.0 && vMat != 9u) { float k = smoothstep(0.78 - gore * 0.5, 0.86 - gore * 0.46, t.r * 0.62 + 0.38 * (0.5 + 0.5 * sin(vL.x * 13.0 + 2.0 * sin(vL.z * 9.0 + vL.y * 4.0)) * sin(vL.y * 11.0 + vL.z * 7.0))); alb = mix(alb, vec3(0.15, 0.004, 0.008), k); rough = mix(rough, 0.16, k); metal *= 1.0 - k; }
@@ -99,8 +116,12 @@ void main() {
   vec3 f0 = mix(vec3(0.045), alb, metal), dif = alb * (1.0 - metal), F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
   vec3 lamp = lamps(vW, n), amb = mix(BOUNCE, SKY, n.y * 0.5 + 0.5) * (uDirect > 0.5 ? 2.2 : 1.0);
   // Light bleeds a little way round flesh.
-  float soft = vMat == 2u || vMat == 7u || vMat == 1u ? 0.22 : 0.0; float wrap = max((dot(n, uL) + soft) / (1.0 + soft), 0.0);
-  vec3 c = dif * (MOON * wrap * mix(s, 1.0, soft * 0.4) + (amb + lamp) * ao) + MOON * s * nl * F * min(ggx(nh, nv, max(nl, 0.05), rough), 9.0);
+  float soft = vCast < -0.5 ? 0.8 : vMat == 2u || vMat == 7u || vMat == 1u ? 0.22 : 0.0; float wrap = max((dot(n, uL) + soft) / (1.0 + soft), 0.0);
+  // Light that goes in one side and comes out the other: thin and pale things glow against it.
+  float thru = vMat == 6u ? 1.0 : vMat == 7u ? 0.75 : vMat == 2u ? 0.4 : vMat == 1u ? 0.18 : 0.0; vec3 deepc = vec3(0.0);
+  if (thru > 0.0) { float back = pow(clamp(dot(v, -normalize(uL + n * 0.35)) * 0.5 + 0.55, 0.0, 1.0), 2.5) + 0.35 * pow(1.0 - nv, 2.0); vec3 stain = vMat == 6u ? (alb.r > alb.b ? vec3(1.0, 0.16, 0.18) : vec3(0.35, 0.75, 1.0)) : normalize(alb + 0.02) * vec3(1.3, 0.35, 0.3);
+    deepc = stain * thru * (MOON * back * 0.30 * (0.3 + 0.7 * s) + (uDirect > 0.5 ? vec3(0.35) : lamps(vW - n * 0.5, -n)) * 0.42) * (0.35 + 0.65 * ao) * (vMat == 6u ? 0.8 : 0.9); }
+  vec3 c = deepc + dif * (MOON * wrap * mix(s, 1.0, soft * 0.4) + (amb + lamp) * ao) + MOON * s * nl * F * min(ggx(nh, nv, max(nl, 0.05), rough), 9.0);
   // What the surface reflects: the fires around it, and a slip of sky.
   vec3 r = reflect(-v, n), env; if (uDirect > 0.5) env = SKY * 2.5 * (r.y * 0.5 + 0.5) + vec3(1.0, 0.42, 0.16) * 1.6 * pow(max(dot(r, vec3(0.80, 0.10, 0.58)), 0.0), 4.0);
   else env = lamps(vW + vec3(r.x, 0.0, r.z) * (0.4 + rough * 0.5), r) * 0.75 + mix(BOUNCE, SKY * 1.7, r.y * 0.5 + 0.5);
@@ -110,7 +131,7 @@ void main() {
   if (vI.w >= 0.0) c += vT * pow(1.0 - nv, 2.2) * 0.10;
   c += glow * (1.0 - burnt * 0.6) + vec3(1.2, 0.22, 0.14) * clamp(vI.x, 0.0, 1.4) * 0.42 * (0.3 + 0.7 * pow(1.0 - nv, 1.5)) * step(-0.5, vI.y);
   if (vI.y < -1.5) c = c * 0.3 + vec3(0.75, 0.015, 0.02); else if (vI.y < -0.5) c = c * 1.3 + vec3(0.05, 0.10, 0.18);
-  c = haze(c, vW); o = uDirect > 0.5 ? vec4(tone(c * 1.15), 1.0) : vec4(c, 1.0);
+  c = haze(c, vW); if (!(dot(c, c) < 1e6)) c = vec3(BAD); o = uDirect > 0.5 ? vec4(tone(c * 1.15), 1.0) : vec4(c, 1.0);
 }`;
 const V_DARK = COMMON + MOVE + `
 flat out float vG; void main() { vec3 p; mat3 m; pose(p, m); vG = min(iC.w, aBone.y == 205u ? -1.0 : 0.0); gl_Position = uSun * vec4(p, 1.0); }`;
@@ -118,31 +139,54 @@ const F_DARK = COMMON + `flat in float vG; void main() { if (vG < -0.5) discard;
 const F_LAND = COMMON + `
 in vec3 vW, vL, vX, vY, vM; flat in uint vMat; in vec4 vC; in float vAO; flat in vec4 vI; flat in vec3 vT; flat in float vCast; out vec4 o;
 uniform highp sampler2DArray uStain; uniform vec4 uPlan; uniform float uCols, uMine, uAt[15]; uniform vec4 uRing; uniform vec3 uCell; uniform float uGrid;
+float hsh(uint i) { uint h = i * 374761393u + 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return float((h ^ (h >> 16)) & 65535u) / 65535.0; }
 void main() {
   // Whose field this is, and where on it. Fields lie on a grid, some squares of it empty.
   vec3 w = vW; vec2 sq = floor((w.xz + uPlan.zw) / uPlan.xy), q = w.xz - sq * uPlan.xy; float who = sq.x >= 0.0 && sq.x < uCols && sq.y >= 0.0 && sq.y < 5.0 ? uAt[int(min(sq.y * uCols + sq.x, 14.0))] : -1.0;
   vec2 fq = fwidth(w.xz); float fr = max(fq.x, fq.y);
-  vec2 st = (q + 1.0) * 20.0 / vec2(260.0, 440.0), px = 1.5 / vec2(260.0, 440.0); vec2 m = vec2(0.0), slope = m; float field = 0.0;
+  vec2 st = (q + 1.0) * 20.0 / vec2(260.0, 440.0), px = 1.5 / vec2(260.0, 440.0); vec2 m = vec2(0.0), slope = m;
   bool own = who >= 0.0, mine = own && abs(who - uMine) < 0.5; bool spots = own && all(greaterThan(st, vec2(0.0))) && all(lessThan(st, vec2(1.0)));
   if (spots) { m = texture(uStain, vec3(st, who)).rg; m *= smoothstep(20.95, 19.7, q.y); vec2 k = vec2(0.34, 0.5);
     slope = clamp(vec2(dot(k, texture(uStain, vec3(st + vec2(px.x, 0), who)).rg - texture(uStain, vec3(st - vec2(px.x, 0), who)).rg), dot(k, texture(uStain, vec3(st + vec2(0, px.y), who)).rg - texture(uStain, vec3(st - vec2(0, px.y), who)).rg)), -0.45, 0.45); }
-  if (uFoc.w < 0.5) field = lie(w.xz).r; else { vec2 a = smoothstep(vec2(-0.7, -1.2), vec2(0.5, 0.3), q) * smoothstep(vec2(11.7, 18.6), vec2(10.5, 16.8), q); field = a.x * a.y; }
-  vec4 sn = texture(uTile, vec3(w.xz * 0.13, 9.0)), s2 = texture(uTile, vec3(w.zx * 0.41 + 0.37, 9.0)), fl = texture(uTile, vec3(w.xz * vec2(0.25, 0.2) + vec2(0.02, 0.1), 8.0)), broad = texture(uTile, vec3(w.xz * 0.029 + 0.21, 9.0));
-  // Old paving under the snow. Wind has bared some of it; feet and falling stone bare the rest.
-  float trod = smoothstep(0.03, 0.62, m.g), stone = fl.r * 2.0;
-  float cover = 0.33 + (broad.r - 0.47) * 13.0 + (sn.r - 0.47) * 5.0 - (stone - 0.62) * 0.9 - trod * 0.8 + (1.0 - field) * 1.6;
-  float snow = smoothstep(0.18, 0.55, cover);
-  vec2 bs = (sn.yz - 0.5) * 0.7 + (s2.yz - 0.5) * 0.45, bf = (fl.yz - 0.5) * 1.6; vec2 edge = vec2(dFdx(snow), dFdy(snow));
-  float wet = smoothstep(0.14, 0.40, m.r + (s2.r - 0.47) * 2.6 + (0.6 - stone) * 0.10), deep = smoothstep(0.42, 1.0, m.r);
+  vec4 sn = texture(uTile, vec3(w.xz * 0.13, 9.0)), s2 = texture(uTile, vec3(w.zx * 0.41 + 0.37, 9.0)), broad = texture(uTile, vec3(w.xz * 0.029 + 0.21, 9.0));
+  // Edges wander, so nothing on the ground is ruled.
+  if (spots) m.g = texture(uStain, vec3(clamp(st + ((sn.yz - 0.5) * 1.5 + (s2.yz - 0.5) * 0.9) * vec2(0.077, 0.045), 0.0, 1.0), who)).g * smoothstep(20.95, 19.7, q.y);
+  vec4 at = lie(w.xz + (broad.yz - 0.5) * 2.2 + (sn.yz - 0.5) * 0.9); float field = at.r, road = at.b, near = lie(w.xz).a;
+  // Which slab this is, how it lies, and how far it is to the joint. The tile only holds the relief.
+  vec2 tu = w.xz * vec2(0.25, 0.2) + vec2(0.02, 0.1); float row = floor(tu.y * 5.0); vec2 sl = vec2((tu.x + hsh(uint(mod(row, 5.0)) * 17u + 3u)) * 4.0, tu.y * 5.0), sf = fract(sl); sl = floor(sl);
+  vec4 fl = texture(uTile, vec3(tu, 8.0)); float one = fract(sin(dot(sl, vec2(127.1, 311.7))) * 43758.5), two = fract(one * 91.7), joint = min(min(sf.x, 1.0 - sf.x), min(sf.y, 1.0 - sf.y) * 0.8);
+  float inner = smoothstep(0.02, 0.13, joint), split = one > 0.62 ? smoothstep(0.60, 0.44, textureLod(uTile, vec3(w.xz * 0.37 + vec2(one, two) * 7.0, 0.0), log2(max(fr * 0.37 * 256.0, 1.0))).r) * inner : 0.0;
+  // Old paving under the snow. Wind has bared some of it, more on slabs that stand proud and less
+  // in the joints; feet and falling stone bare the rest.
+  float trod = smoothstep(0.10, 0.80, m.g * (1.0 + (s2.r - 0.47) * 3.4 + (sn.r - 0.47) * 2.6)), stone = fl.r * 2.0, floored = max(field, road * (0.42 + (broad.r - 0.47) * 4.0));
+  float cover = 0.35 + (broad.r - 0.47) * 13.0 + (sn.r - 0.47) * 5.0 - (stone - 0.62) * 0.5 - (two - 0.45) * 0.13 * inner + smoothstep(0.12, 0.02, joint) * 0.10 + (s2.r - 0.47) * 1.7 - trod * 0.8 + (1.0 - floored) * 1.6;
+  float snow = smoothstep(0.18, 0.44, cover), lip = clamp((cover - 0.12) / 0.7, 0.0, 1.0);
+  // The wind lays the open snow in long drifts, and ripples it.
+  // Each drift climbs slowly and drops away sharply on its lee side.
+  float bare = 1.0 - floored * 0.8, ph = (w.z * 0.83 - w.x * 0.56) * 0.31 + (broad.r - 0.47) * 7.0 + (sn.r - 0.47) * 0.9, saw = fract(ph), tide = 0.35 + 1.3 * smoothstep(0.40, 0.56, texture(uTile, vec3(w.xz * 0.019 + 0.6, 9.0)).r);
+  float ramp = mix(0.24, -0.62, smoothstep(0.60, 0.78, saw)) * smoothstep(0.0, 0.10, saw) * smoothstep(1.0, 0.9, saw) * tide;
+  float p2 = ph * 5.3 + (s2.r - 0.47) * 3.0, rip = sin(p2 * 6.2832) * 0.085 * tide * smoothstep(0.09, 0.03, fr);
+  vec2 dv = vec2(-0.56, 0.83) * (rip - ramp) * bare;
+  vec2 bs = ((sn.yz - 0.5) * 0.7 + (s2.zy - 0.5) * 0.45) * mix(0.40, 0.30, floored) + dv, bf = (fl.yz - 0.5) * 1.6 + (vec2(one, two) - 0.5) * 0.13;
+  // Trampled: the prints of many feet, one over another.
+  if (road > 0.02) { vec2 dent = vec2(0.0); for (int i = 0; i < 3; i++) { vec2 g = w.xz * (2.3 + float(i) * 0.55) + float(i) * 17.3, c = floor(g); float k = fract(sin(dot(c, vec2(12.99, 78.23))) * 43758.5), j = fract(k * 57.3), a = (k - 0.5) * 2.4; vec2 d = fract(g) - vec2(0.3 + 0.4 * k, 0.3 + 0.4 * j); d = vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) * vec2(1.75, 1.0); float l = length(d); dent += d / max(l, 0.05) * smoothstep(0.30, 0.17, l) * smoothstep(0.04, 0.15, l) * step(0.25, j); } bs += dent * 0.42 * road * smoothstep(0.09, 0.035, fr); }
+  // Snow has thickness: its edge is a soft lip that catches the moon on one side. The tiles know
+  // their own slopes, so how fast it thins out is worked out from those.
+  bs += 6.0 * lip * (1.0 - lip) * ((sn.yz - 0.5) * 4.1 + (broad.yz - 0.5) * 2.4 + (s2.zy - 0.5) * 2.6) * 0.34 * smoothstep(0.11, 0.03, fr);
+  float wet = smoothstep(0.10, 0.40, m.r + (s2.r - 0.47) * 2.2 + (0.6 - stone) * 0.10), deep = smoothstep(0.42, 1.0, m.r), soak = smoothstep(0.02, 0.24, m.r + (sn.r - 0.47) * 1.2) * snow;
   vec3 n = normalize(vM + vec3(mix(bf, bs, snow) * (1.0 - 0.55 * wet * deep), 0.0).xzy * vec3(1.0, 0.0, 1.0) - vec3(slope.x, 0.0, slope.y) * -0.8 * (0.35 + snow));
-  vec3 alb = mix(vec3(0.115, 0.112, 0.125) * stone, vec3(0.30, 0.325, 0.385) * (0.55 + 0.95 * sn.r), snow); alb = mix(alb, alb * vec3(0.62, 0.66, 0.78), trod * snow);
+  vec3 rock = mix(vec3(0.112, 0.112, 0.128), vec3(0.128, 0.114, 0.108), two) * stone * (0.62 + 0.7 * one) * (1.0 - split * 0.62) * (1.0 - 0.45 * smoothstep(-0.05, 0.2, cover));
+  vec3 alb = mix(rock, vec3(0.30, 0.325, 0.385) * (0.55 + 0.95 * sn.r), snow); alb = mix(alb, alb * vec3(0.62, 0.66, 0.78), trod * snow);
+  alb = mix(alb, alb * vec3(0.60, 0.57, 0.56) * (0.7 + 0.6 * s2.r), road * snow * 0.8); alb = mix(alb, vec3(0.36, 0.13, 0.14), soak * 0.38);
   float rough = mix(0.72, 0.68, snow);
-  alb = mix(alb, mix(mix(vec3(0.20, 0.010, 0.014), vec3(0.42, 0.030, 0.036), snow), vec3(0.055, 0.001, 0.003), deep), wet); rough = mix(rough, mix(0.42, 0.13, deep), wet);
-  vec3 v = normalize(uEye - w); float nl = max(dot(n, uL), 0.0), nv = max(dot(n, v), 0.02), s = shade(w, nl), ao = mix(0.55 + 0.45 * smoothstep(0.1, 0.7, stone), 1.0, max(snow, wet * 0.6));
+  alb = mix(alb, mix(mix(vec3(0.17, 0.008, 0.012), vec3(0.27, 0.014, 0.019), snow), vec3(0.055, 0.001, 0.003), deep), wet); rough = mix(rough, mix(0.42, 0.13, deep), wet);
+  vec3 v = normalize(uEye - w); float nl = max(dot(n, uL), 0.0), nv = max(dot(n, v), 0.02), s = shade(w, nl), ao = mix(0.55 + 0.45 * smoothstep(0.1, 0.7, stone), 1.0, max(snow, wet * 0.6)) * near; s *= 0.45 + 0.55 * near;
   vec3 lamp = lamps(w, n), h = normalize(uL + v);
   vec3 c = alb * (MOON * nl * s + (mix(BOUNCE, SKY, n.y * 0.5 + 0.5) + lamp) * ao);
   c += MOON * s * nl * (0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0)) * min(ggx(max(dot(n, h), 0.0), nv, max(nl, 0.05), rough), 8.0);
   vec3 r = reflect(-v, n); c += (calm(lampAt(w.xz + r.xz * 0.7)) * 0.8 + SKY * 1.4) * (0.05 + 0.9 * pow(1.0 - nv, 5.0)) * (1.0 - rough) * 1.9;
+  // Standing blood is a dark mirror: the fires beyond it stretch across it, broken by ripples.
+  if (wet * deep > 0.02) { vec3 f = vec3(0.0); vec2 step1 = normalize(r.xz + 1e-4) * 0.75 + n.xz * 0.9; for (int i = 1; i < 5; i++) f += calm(lampAt(w.xz + step1 * float(i))) * (1.0 - float(i) * 0.18); c += (f * 0.030 + MOON * 0.006) * wet * deep * (0.4 + 1.4 * smoothstep(0.50, 0.62, s2.r + n.x * 0.25)); }
   vec2 gc = floor(w.xz * 38.0); float gh = fract(sin(dot(gc, vec2(127.1, 311.7))) * 43758.5); c += (MOON * s * 0.5 + lamp) * step(0.988, gh) * smoothstep(0.35, 1.0, sin(gh * 9000.0 + dot(v, vec3(40.0, 60.0, 50.0)) + uTime * 0.7)) * smoothstep(0.32, 0.1, length(fract(w.xz * 38.0) - 0.5)) * snow * (1.0 - wet) * smoothstep(0.03, 0.012, fr) * 1.5;
   if (own && uGrid > 0.0 && q.x > 0.0 && q.x < 11.0 && q.y > 0.0 && q.y < 17.0) {
     vec2 g = abs(fract(q) - 0.5), fw = fq * 1.1; float ln = max(smoothstep(0.5 - fw.x, 0.5, g.x), smoothstep(0.5 - fw.y, 0.5, g.y));
@@ -151,7 +195,7 @@ void main() {
   }
   if (mine && uRing.z > 0.0) { float d = length(q - uRing.xy), k = smoothstep(uRing.z, uRing.z * 0.55, d);
     c += uRing.w * (vec3(0.9, 0.09, 0.08) * smoothstep(fr * 2.0, 0.0, abs(d - uRing.z)) + vec3(0.30, 0.02, 0.02) * step(d, uRing.z) * (1.0 - k) * 0.55); }
-  o = vec4(haze(c, w), 1.0);
+  c = haze(c, w); if (!(dot(c, c) < 1e6)) c = vec3(BAD); o = vec4(c, 1.0);
 }`;
 const V_MARK = COMMON + `
 layout(location=0) in vec2 aQ; layout(location=1) in vec4 mA; layout(location=2) in vec4 mB; layout(location=3) in vec4 mC;
@@ -191,15 +235,18 @@ void main() { vec2 p = 1.0 / vec2(textureSize(uT, 0)); vec3 c = texture(uT, uv).
 const F_LAST = COMMON + `
 in vec2 uv; out vec4 o; uniform sampler2D uT, uB; uniform float uHurt; uniform vec2 uGore;
 float rnd(float n) { return fract(sin(n * 91.345) * 47453.5453); }
-// Blood on the glass: blots round the edges, ragged, and running down as time goes on.
-float blots(vec2 q, float asp) { float m = 0.0; vec2 s = vec2(q.x * asp, q.y), p = s + 0.0045 * vec2(sin(s.y * 190.0 + sin(s.x * 130.0) * 2.0), sin(s.x * 210.0 + sin(s.y * 110.0) * 2.0)) + 0.004 * vec2(sin(s.y * 61.0), cos(s.x * 67.0));
-  for (int i = 0; i < 34; i++) { float f = float(i), a = rnd(f + 1.0) * 6.2832, e = 0.33 + 0.24 * rnd(f + 40.0), r = 0.004 + 0.044 * pow(rnd(f + 80.0), 3.0); vec2 c = vec2((0.5 + cos(a) * e) * asp, 0.5 + sin(a) * e * 1.05), d = p - c;
-    m = max(m, smoothstep(1.0, 0.88, length(d * vec2(1.0, 0.84)) / r)); float run = min(uGore.y * (0.03 + 0.15 * rnd(f + 120.0)), 0.5) * step(0.012, r), w = 0.0016 + r * 0.10; d = s - c + vec2(sin(s.y * 23.0 + f) * 0.0022, 0.0);
-    if (d.y < 0.0 && d.y > -run - w * 2.0) m = max(m, smoothstep(1.0, 0.7, length(vec2(d.x, min(d.y + run, 0.0) * 0.6)) / (w * (1.0 + 0.9 * smoothstep(-run + 0.02, -run, d.y))))); }
+// Blood on the glass: thick round the edges, each blot with its own ragged rim and flung drops, and
+// the heavy ones running down as time goes on. Returns how thick it is.
+float blots(vec2 q, float asp) { float m = 0.0; vec2 s = vec2(q.x * asp, q.y);
+  for (int i = 0; i < 30; i++) { float f = float(i), a = rnd(f + 1.0) * 6.2832, e = 0.35 + 0.22 * rnd(f + 40.0), r = 0.005 + 0.05 * pow(rnd(f + 80.0), 2.6); vec2 c = vec2((0.5 + cos(a) * e) * asp, 0.5 + sin(a) * e * 1.05), d = s - c; float l = length(d);
+    if (l < r * 3.2) { float t = atan(d.y, d.x), rim = r * (1.0 + 0.13 * sin(t * 3.0 + f * 7.0) + 0.09 * sin(t * 5.0 + f * 3.0) + 0.06 * sin(t * 11.0 + f)); m = max(m, smoothstep(1.0, 0.62, l / rim));
+      for (int j = 0; j < 5; j++) { float g = f * 5.0 + float(j), b = rnd(g + 200.0) * 6.2832, u = r * (1.25 + 1.5 * rnd(g + 300.0)); vec2 y = d - vec2(cos(b), sin(b)) * u; m = max(m, smoothstep(1.0, 0.5, length(y) / (r * (0.07 + 0.16 * rnd(g + 400.0))))); } }
+    float run = min(uGore.y * (0.02 + 0.12 * rnd(f + 120.0)), 0.42) * step(0.017, r), w = 0.0013 + r * 0.075, y = d.y + r * 0.6, x = d.x + sin(s.y * 19.0 + f) * 0.0028 + sin(s.y * 47.0 + f * 2.0) * 0.0009;
+    if (run > 0.0 && y < 0.0 && y > -run - w * 3.0) { float k = smoothstep(-run + 0.025, -run, y); m = max(m, smoothstep(1.0, 0.45, length(vec2(x, min(y + run, 0.0) * 0.7)) / (w * (0.75 + 1.1 * k))) * (0.55 + 0.45 * k)); } }
   return m; }
 void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * 0.42; vec2 d = uv - 0.5; float v = dot(d, d);
-  if (uGore.x > 0.0) { float asp = float(textureSize(uT, 0).x) / float(textureSize(uT, 0).y), m = blots(uv, asp), up = blots(uv + vec2(0.0, 0.004), asp); c = mix(c, c * vec3(0.22, 0.008, 0.010) + vec3(0.085, 0.001, 0.003), m * 0.94 * uGore.x) + vec3(0.30, 0.10, 0.10) * max(m - up, 0.0) * uGore.x; }
-  c *= 1.0 - v * 1.05; c = mix(c, vec3(0.9, 0.01, 0.03), smoothstep(0.12, 0.55, v) * uHurt); c = tone(c * 1.12);
+  if (uGore.x > 0.0) { float asp = float(textureSize(uT, 0).x) / float(textureSize(uT, 0).y), m = blots(uv, asp), up = blots(uv + vec2(0.0018, 0.0034), asp); vec3 g = mix(c * vec3(0.62, 0.05, 0.05) + vec3(0.10, 0.001, 0.003), vec3(0.036, 0.0008, 0.0016), smoothstep(0.25, 1.0, m)); c = mix(c, g, smoothstep(0.0, 0.3, m) * 0.96 * uGore.x) + vec3(0.42, 0.20, 0.19) * pow(max(m - up, 0.0), 1.6) * uGore.x; }
+  c *= 1.0 - v * 1.05; { float k = smoothstep(0.05, 0.42, v) * uHurt; c = c * mix(vec3(1.0), vec3(0.50, 0.045, 0.055), k) + vec3(0.050, 0.0, 0.002) * k; } c = tone(c * 1.12);
   float g = dot(c, vec3(0.3, 0.59, 0.11)); c = mix(c * vec3(0.94, 0.98, 1.08), c * vec3(1.05, 0.99, 0.93), smoothstep(0.1, 0.6, g));   c = mix(c, c * c * (3.0 - 2.0 * c), 0.35); o = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23))) * 43758.5) - 0.5) / 255.0, 1.0); }`;
 
 export function makeRenderer(canvas, blood) {
@@ -210,7 +257,7 @@ export function makeRenderer(canvas, blood) {
   const CF = hdr ? gl.RGBA16F : gl.RGBA8, CT = hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
   const program = (vs, fs) => {
     const p = gl.createProgram();
-    for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs.replace('300 es\n', '300 es\n#define FRAG\n')]]) {
       const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h);
       if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h);
     }
@@ -249,10 +296,10 @@ export function makeRenderer(canvas, blood) {
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); const af = gl.getExtension('EXT_texture_filter_anisotropic'); if (af) gl.texParameteri(gl.TEXTURE_2D_ARRAY, af.TEXTURE_MAX_ANISOTROPY_EXT, 4);
   const poses = texture(72, blood.poses.length / 288, gl.RGBA32F, gl.RGBA, gl.FLOAT, blood.poses, gl.NEAREST, gl.CLAMP_TO_EDGE);
   const light = texture(60, 92, gl.R11F_G11F_B10F, gl.RGB, gl.FLOAT, new Float32Array(60 * 92 * 3), gl.LINEAR, gl.CLAMP_TO_EDGE);
-  // Blood and tracks, a layer for each player's field, and the paving of a joined map.
+  // Blood and tracks, a layer for each player's field, and the map.
   const stain = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RG8, 260, 440, 9);
   for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.CLAMP_TO_EDGE);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); const pave = texture(192, 456, gl.RG8, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(192 * 912), gl.LINEAR, gl.CLAMP_TO_EDGE); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); const pave = texture(240, 456, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(240 * 456 * 4), gl.LINEAR, gl.CLAMP_TO_EDGE); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   const SH = Math.min(innerWidth, innerHeight) < 700 ? 1536 : 2048;
   const shade = texture(SH, SH, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null, gl.LINEAR, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
@@ -272,20 +319,20 @@ export function makeRenderer(canvas, blood) {
     main = target(w, h); chain = []; let a = w, b = h;
     for (let i = 0; i < 5 && Math.min(a, b) > 24; i++) { a = a >> 1; b = b >> 1; chain.push(target(a, b)); }
   };
-  const LAND = count - 2, PLAIN = count - 1, SZ = 64;
+  const PLAIN = count - 1, SZ = 64;
   const at = off => { for (let i = 0; i < 4; i++) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, SZ, off + i * 16); };
   const run = (runs, m, g) => { const n = runs[m * 2 + 1]; if (!n || !sizes[m]) return; at(runs[m * 2] * SZ); if (g) gl.uniform1f(g.u.uCheap, m >= 24 && m < 36 ? 1 : 0); gl.drawElementsInstanced(gl.TRIANGLES, sizes[m], gl.UNSIGNED_INT, first[m] * 4, n); };
   const tex = (u, i, t) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u, i); };
   const common = (g, s) => { gl.useProgram(g.p); if (g.u.uCam) gl.uniformMatrix4fv(g.u.uCam, false, s.mats.subarray(0, 16)); if (g.u.uSun) gl.uniformMatrix4fv(g.u.uSun, false, s.mats.subarray(16, 32));
     if (g.u.uEye) gl.uniform3fv(g.u.uEye, s.mats.subarray(32, 35)); if (g.u.uL) gl.uniform3fv(g.u.uL, s.mats.subarray(35, 38));
-    if (g.u.uTime) gl.uniform1f(g.u.uTime, s.time); if (g.u.uDirect) gl.uniform1f(g.u.uDirect, s.direct ? 1 : 0); if (g.u.uFoc && s.mats.length > 95) { gl.uniform4fv(g.u.uFoc, s.mats.subarray(40, 44)); gl.uniform4fv(g.u.uLamp, s.mats.subarray(44, 48)); } if (g.u.uShade) tex(g.u.uShade, 0, shade); if (g.u.uTile) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tiles); gl.uniform1i(g.u.uTile, 1); }
+    if (g.u.uTime) gl.uniform1f(g.u.uTime, s.time); if (g.u.uDirect) gl.uniform1f(g.u.uDirect, s.direct ? 1 : 0); if (g.u.uFoc && s.mats.length > 95) { gl.uniform4fv(g.u.uFoc, s.mats.subarray(40, 44)); gl.uniform4fv(g.u.uLamp, s.mats.subarray(44, 48)); } if (g.u.uMist) gl.uniform1f(g.u.uMist, s.still ? 0 : 1); if (g.u.uShade) tex(g.u.uShade, 0, shade); if (g.u.uTile) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tiles); gl.uniform1i(g.u.uTile, 1); }
     if (g.u.uPave) tex(g.u.uPave, 5, pave); if (g.u.uLight) tex(g.u.uLight, 3, light); if (g.u.uPose) tex(g.u.uPose, 4, poses); };
   const fill = (g, f, w, h) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, w, h); gl.drawArrays(gl.TRIANGLES, 0, 3); };
 
   return {
     gl, resize, hdr,
     stain(d, who = 0) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, who, 260, 440, 1, gl.RG, gl.UNSIGNED_BYTE, d); },
-    pave(d) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, pave); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 192, 456, gl.RG, gl.UNSIGNED_BYTE, d); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); },
+    pave(d) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, pave); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 240, 456, gl.RGBA, gl.UNSIGNED_BYTE, d); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); },
     draw(s) {
       let n = 0; for (let m = 0; m < count; m++) n += s.runs[m * 2 + 1];
       gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, ibo); gl.bufferData(gl.ARRAY_BUFFER, s.inst.subarray(0, n * 16), gl.DYNAMIC_DRAW);
@@ -293,10 +340,10 @@ export function makeRenderer(canvas, blood) {
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, shFbo); gl.viewport(0, 0, SH, SH); gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null); common(dark, s);
-      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); for (let m = 0; m < LAND; m++) if (m < 24 || m >= 36 || s.runs[m * 2 + 1] < 700) run(s.runs, m, dark); gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); for (let m = 0; m < PLAIN; m++) if (m < 24 || m >= 36 || s.runs[m * 2 + 1] < 700) run(s.runs, m, dark); gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.viewport(0, 0, W, H); gl.clearColor(0.045, 0.02, 0.03, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      common(body, s); for (let m = 0; m < LAND; m++) run(s.runs, m, body);
-      common(land, s); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.uniform1i(land.u.uStain, 2); gl.uniform4fv(land.u.uPlan, s.mats.subarray(48, 52)); gl.uniform1f(land.u.uCols, s.mats[52]); gl.uniform1f(land.u.uMine, s.mats[39]); gl.uniform1fv(land.u['uAt[0]'], s.mats.subarray(56, 71)); gl.uniform4fv(land.u.uRing, s.ring); gl.uniform3fv(land.u.uCell, s.cell); gl.uniform1f(land.u.uGrid, s.grid); run(s.runs, LAND, land); run(s.runs, PLAIN, land);
+      common(body, s); for (let m = 0; m < PLAIN; m++) run(s.runs, m, body);
+      common(land, s); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.uniform1i(land.u.uStain, 2); gl.uniform4fv(land.u.uPlan, s.mats.subarray(48, 52)); gl.uniform1f(land.u.uCols, s.mats[52]); gl.uniform1f(land.u.uMine, s.mats[39]); gl.uniform1fv(land.u['uAt[0]'], s.mats.subarray(56, 71)); gl.uniform4fv(land.u.uRing, s.ring); gl.uniform3fv(land.u.uCell, s.cell); gl.uniform1f(land.u.uGrid, s.grid); run(s.runs, PLAIN, land);
       if (s.marks) { gl.bindVertexArray(mvao); gl.bindBuffer(gl.ARRAY_BUFFER, mbo); gl.bufferData(gl.ARRAY_BUFFER, s.mark.subarray(0, s.marks * 12), gl.DYNAMIC_DRAW);
         common(mark, s); gl.uniform1f(mark.u.uAspect, W / H); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, s.marks); gl.depthMask(true); gl.disable(gl.BLEND); }
@@ -319,7 +366,7 @@ export function makeRenderer(canvas, blood) {
       const mats = new Float32Array(38); mats.set([k, 0, 0, 0, 0, k * C, -S * 0.3, 0, 0, -k * S, -C * 0.3, 0, 0, -my * C * k, 0, 1]); mats.set([0, 1, 3, -0.62, 0.62, 0.48], 32); mats[16] = mats[21] = mats[26] = mats[31] = 1;
       gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, px, px); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.disable(gl.BLEND);
       gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, ibo); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.DYNAMIC_DRAW);
-      common(body, { mats, time: 0.4, direct: true }); for (let m = 0; m < LAND; m++) run(runs, m, body);
+      common(body, { mats, time: 0.4, direct: true }); for (let m = 0; m < PLAIN; m++) run(runs, m, body);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, r); gl.blitFramebuffer(0, 0, px, px, 0, 0, px, px, gl.COLOR_BUFFER_BIT, gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, r); const b = new Uint8ClampedArray(px * px * 4); gl.readPixels(0, 0, px, px, gl.RGBA, gl.UNSIGNED_BYTE, b);
       const e = document.createElement('canvas'); e.width = e.height = px; const x = e.getContext('2d'), im = x.createImageData(px, px);

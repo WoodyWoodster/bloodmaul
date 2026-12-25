@@ -15,15 +15,16 @@ pub const SKULL: u64 = 139
 pub const HEART: u64 = 140
 pub const PROP: u64 = 141
 /// A bolt standing where it struck.
-pub const STAKE: u64 = 153
+pub const STAKE: u64 = 164
 /// What the Matron carries on her back.
-pub const CLUTCH: u64 = 154
+pub const CLUTCH: u64 = 165
 /// The Sexton's maul, which moves on his bones.
-pub const MAUL: u64 = 155
-pub const LAND: u64 = 156
-/// The ground under a joined map.
-pub const PLAIN: u64 = 157
-pub const COUNT: u64 = 158
+pub const MAUL: u64 = 166
+/// The crowns of the dual towers, and the same again, coarser.
+pub const CROWN: u64 = 167
+/// The ground, which has to come last.
+pub const PLAIN: u64 = 197
+pub const COUNT: u64 = 198
 
 pub fn build(id: u64, mut out: sculpt.Skin) {
     if id < PLINTH {
@@ -31,6 +32,7 @@ pub fn build(id: u64, mut out: sculpt.Skin) {
         let grade: f32 = [1.25f32, 2.3, 4.0][id / CROWD]
         let h: f32 = creatures.grain(k) * grade
         creatures.sculpt_of(k).plain(if id < CROWD { 0.0 } else if id < HORDE { h * 0.3 } else { h * 0.42 }).bake(h, mut out)
+        if k == maul.BAT { creatures.wings(if id < HORDE { 4 } else { 2 }, mut out) }
         return
     }
     let far: f32 = if id >= PLINTH + FAR { 1.75 } else { 1.0 }
@@ -62,7 +64,7 @@ pub fn build(id: u64, mut out: sculpt.Skin) {
         armory.skull(mut c, mesh.v(0.0, 0.0, 0.0), 1.9, 0.0, 0.0)
         c.bake(0.028, mut out)
     } else if id == HEART {
-        props.heart().bake(0.034, mut out)
+        props.heart().bake(0.029, mut out)
     } else if id == STAKE {
         let c = sculpt.Clay.new()
         c.of(sculpt.BONE, 0.5, 0.41, 0.29)
@@ -84,11 +86,10 @@ pub fn build(id: u64, mut out: sculpt.Skin) {
         let c = sculpt.Clay.new()
         creatures.great_maul(mut c)
         c.bake(0.032, mut out)
-    } else if id < LAND {
-        let k: u32 = (id - PROP).to_u32()
-        props.clay(k).bake(props.grain(k), mut out)
-    } else if id == LAND {
-        land.skin(mut out)
+    } else if id < STAKE {
+        props.make((id - PROP).to_u32(), mut out)
+    } else if id < PLAIN {
+        armory.crown(maul.DUALS + ((id - CROWN) % 15).to_u32()).bake(if id < CROWN + 15 { 0.023 } else { 0.04 }, mut out)
     } else {
         land.plain(mut out)
     }

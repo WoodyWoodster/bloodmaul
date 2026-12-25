@@ -310,8 +310,8 @@ pub fn trunk(kind: u32) -> sculpt.Clay {
             for i: u32 in 0..5 {
                 let x: f32 = -0.3 + i.to_f32() * 0.15
                 ice(mut c, 0.8)
-                c.gem(mesh.v(x, -0.02, 0.12), mesh.v(x * 1.1, 0.2 + mesh.hash(i + 40) * 0.12, 0.26), 0.055)
-                c.gem(mesh.v(x + 0.05, -0.02, -0.12), mesh.v(x * 1.1 + 0.05, 0.18 + mesh.hash(i + 50) * 0.12, -0.25), 0.055)
+                c.gem(mesh.v(x, -0.06, 0.1), mesh.v(x * 1.06, 0.3 + mesh.hash(i + 40) * 0.14, 0.17), 0.062)
+                c.gem(mesh.v(x + 0.05, -0.06, -0.1), mesh.v(x * 1.06 + 0.05, 0.28 + mesh.hash(i + 50) * 0.14, -0.17), 0.062)
             }
         }
         13 => {

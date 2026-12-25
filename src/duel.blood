@@ -1,13 +1,25 @@
-/// `blood run maul.duel.main`: two bots play War mode against each other.
+/// `blood run --release maul.duel.main`: whole matches of War between bots of equal skill, for
+/// every size of side. Neither side should win more than its share.
 namespace maul.duel
 
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host, maul.Show.None } {
-        for s: u64 in 1..9 {
-            let g = maul.Game.new(maul.WAR, s * 101, 2)
-            g.minds.push(maul.Brain.new(s * 17, 0, 0.42))
-            while g.over == 0 && g.tick < 60 * 60 * 40 { g.step() }
-            std.sys.Stdio.write_out("$s over ${g.over} wave ${g.boards[0].wave} lives ${g.boards[0].lives}/${g.boards[1].lives} income ${g.boards[0].income}/${g.boards[1].income} min ${g.tick / 3600}\n")?
+        std.sys.Stdio.write_out("lanes skill | won by each side | minutes: least, middle, most | level | lives left\n")?
+        for (lanes, skill, all) in [(1u64, 2u32, 60u64), (2u64, 2u32, 40u64), (3u64, 2u32, 40u64), (3u64, 1u32, 12u64), (3u64, 3u32, 12u64)] {
+            let won: [u32; 2] = [0, 0]
+            let time: Vec<u32> = []
+            let level: u32 = 0
+            let left: i32 = 0
+            for m in 0..all {
+                let g = maul.Game.party(maul.VERSUS, m * 7919 + 13, 2, Vec.filled<u32>(lanes * 2, skill))
+                while g.over == 0 && g.tick < 60 * 60 * 90 { g.step() }
+                if g.over > 9 { won[(g.over - 10).to_u64()] += 1 }
+                time.push(g.tick / 360)
+                level += g.boards[0].wave
+                left += std.num.max(g.boards[0].lives, g.boards[lanes].lives)
+            }
+            time.sort()
+            std.sys.Stdio.write_out("$lanes     $skill     | ${won[0]} ${won[1]} of $all | ${time[0].to_f32() * 0.1} ${time[all / 2].to_f32() * 0.1} ${time[all - 1].to_f32() * 0.1} | ${level / all.to_u32()} | ${left / all.to_i32()}\n")?
         }
     }
 }

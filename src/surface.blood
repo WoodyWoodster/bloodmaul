@@ -25,6 +25,13 @@ pub fn grain(u: f32, v: f32, wx: u32, wy: u32, salt: u32) -> f32 {
 /// Sharp creases: high along lines, low between them.
 priv fn crease(u: f32, v: f32, w: u32, salt: u32) -> f32 { 1.0 - (grain(u, v, w, w, salt) * 2.0 - 1.0).abs() }
 
+/// Cracks: wandering lines that start, fork and give out, instead of closing into rings.
+priv fn cracks(u: f32, v: f32, w: u32, salt: u32) -> f32 {
+    let a: f32 = u + (grain(u, v, w * 4, w * 4, salt + 1) - 0.5) * 0.05
+    let b: f32 = v + (grain(u, v, w * 4, w * 4, salt + 2) - 0.5) * 0.05
+    std.f32.smoothstep(0.935, 1.0, crease(a + 1.0, b + 1.0, w, salt)) * std.f32.smoothstep(0.46, 0.66, grain(u, v, w + 1, w + 1, salt + 3))
+}
+
 /// Paving: rows of uneven slabs. Returns height and a number for the slab.
 priv fn paving(u: f32, v: f32) -> (f32, f32) {
     let y: f32 = v.fract() * 5.0
@@ -46,7 +53,7 @@ priv fn feel(l: u32, u: f32, v: f32) -> (f32, f32, f32) {
         0 => {
             let a: f32 = grain(u, v, 5, 5, 1) * 0.5 + grain(u, v, 13, 13, 2) * 0.3 + grain(u, v, 38, 38, 3) * 0.2
             let pit: f32 = std.f32.smoothstep(0.62, 0.8, grain(u, v, 30, 30, 4))
-            let crack: f32 = std.f32.smoothstep(0.93, 1.0, crease(u, v, 5, 5))
+            let crack: f32 = std.f32.max(cracks(u, v, 5, 5), cracks(u, v, 8, 205) * 0.7)
             (a * 0.8 - pit * 0.16 - crack * 0.45, 0.62 + a * 0.72 - pit * 0.25 - crack * 0.45, 0.88 - a * 0.12)
         }
         1 => {
@@ -79,7 +86,7 @@ priv fn feel(l: u32, u: f32, v: f32) -> (f32, f32, f32) {
             (-(w * 0.6) + grain(u, v, 70, 70, 54) * 0.2, 0.75 + worn * 0.6 - w * 0.25, 0.86 - worn * 0.16)
         }
         6 => {
-            let crack: f32 = std.f32.smoothstep(0.9, 1.0, crease(u, v, 6, 61)) * 0.6 + std.f32.smoothstep(0.92, 1.0, crease(u, v, 13, 62)) * 0.4
+            let crack: f32 = cracks(u, v, 6, 61) * 0.6 + cracks(u, v, 13, 262) * 0.4
             let cloud: f32 = grain(u, v, 5, 5, 63) * 0.6 + grain(u, v, 16, 16, 64) * 0.4
             (cloud * 0.25 - crack * 0.12, 0.72 + cloud * 0.45 + crack * 0.75, 0.1 + cloud * 0.16 + crack * 0.4)
         }
@@ -91,11 +98,9 @@ priv fn feel(l: u32, u: f32, v: f32) -> (f32, f32, f32) {
         8 => {
             let (h, id) = paving(u, v)
             let wear: f32 = grain(u, v, 9, 9, 81) * 0.5 + grain(u, v, 34, 34, 82) * 0.5
-            // Only some slabs have split, along lines that wander.
-            let wu: f32 = u + (grain(u, v, 16, 16, 84) - 0.5) * 0.09 + (grain(u, v, 44, 44, 85) - 0.5) * 0.035
-            let wv: f32 = v + (grain(u, v, 16, 16, 86) - 0.5) * 0.09 + (grain(u, v, 44, 44, 87) - 0.5) * 0.035
-            let crack: f32 = std.f32.smoothstep(0.945, 1.0, crease(wu + 1.0, wv + 1.0, 9, 83)) * h * std.f32.smoothstep(0.5, 0.62, id)
-            (h * 1.35 + (id - 0.5) * 0.5 + wear * 0.42 - crack * 0.5, (0.35 + h * 0.5) * (0.7 + id * 0.5) * (0.75 + wear * 0.5) - crack * 0.2, 0.82 - h * 0.12)
+            // What sets one slab apart from another is worked out where the ground is drawn, so that
+            // the pattern never shows.
+            (h * 1.35 + (id - 0.5) * 0.4 + wear * 0.42, (0.35 + h * 0.5) * (0.75 + wear * 0.5) * 0.95, 0.82 - h * 0.12)
         }
         _ => {
             let d: f32 = grain(u, v, 5, 5, 91) * 0.5 + grain(u, v, 13, 13, 92) * 0.28 + grain(u, v, 40, 40, 93) * 0.14 + grain(u, v, 96, 96, 94) * 0.08

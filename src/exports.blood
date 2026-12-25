@@ -43,14 +43,14 @@ pub fn bm_close(h: u64) -> bool { std.hot.try_box_drop<App>(h) }
 /// to come from the host.
 @export("bm_party")
 pub fn bm_party(mode: u32, seed: u32, hard: u32, me: u32, joining: u32, seats: [u32]) -> u64 {
-    if seats.len() == 0 || seats.len() > maul.SEATS || me.to_u64() >= seats.len() { return 0 }
+    if !fair(mode, seats) || me.to_u64() >= seats.len() { return 0 }
     std.hot.box_new<App>(App.new(maul.Game.party(mode, seed.to_u64(), hard, seats), [maul.Link.new(me.to_u64(), seats.len(), joining != 0)]))
 }
 
 /// Watch a match that others are playing.
 @export("bm_watch")
 pub fn bm_watch(mode: u32, seed: u32, hard: u32, seats: [u32]) -> u64 {
-    if seats.len() == 0 || seats.len() > maul.SEATS { return 0 }
+    if !fair(mode, seats) { return 0 }
     let a = App.new(maul.Game.party(mode, seed.to_u64(), hard, seats), [])
     a.eye.push(maul.Watch.new(seats.len()))
     std.hot.box_new<App>(move a)
@@ -153,7 +153,6 @@ pub fn bm_table(h: u64, mut out: [f32]) {
         let o: u64 = 16 + s * 8
         out[o] = a.game.boards[s].lives.to_f32()
         out[o + 1] = a.game.seats[s].bot.to_f32()
-        out[o + 2] = if a.game.boards[s].fallen { 1.0 } else { 0.0 }
         out[o + 3] = a.game.boards[s].live.to_f32()
         out[o + 4] = if a.game.seats[s].ready { 1.0 } else { 0.0 }
         out[o + 5] = a.game.seats[s].team.to_f32()
@@ -245,7 +244,13 @@ pub fn bm_over(h: u64, x: f32, y: f32) -> i32 {
 
 /// The paved ground of a joined map, for a match of `n`.
 @export("bm_paving")
-pub fn bm_paving(n: u32, mut out: [u8]) { if n > 0 && n.to_u64() <= maul.SEATS { props.paving(n.to_u64(), mut out) } }
+pub fn bm_paving(n: u32, war: u32, mut out: [u8]) { if n > 0 && n.to_u64() <= maul.SEATS { props.paving(maul.Ground { n: n.to_u64(), war: war != 0 }, mut out) } }
+
+/// Is this a match that can be played? War takes as many on one side as on the other.
+priv fn fair(mode: u32, seats: [u32]) -> bool {
+    let n: u64 = seats.len()
+    n > 0 && n <= maul.SEATS && (mode != maul.VERSUS || (n % 2 == 0 && n <= maul.SIDE_MOST * 2))
+}
 
 /// Show a tower under the finger; returns why it can't be built there, or 0.
 @export("bm_ghost")
@@ -569,7 +574,7 @@ pub fn main(flag: u32) -> u32 {
         let _ = bm_zoom(h)
         let _ = bm_focus(h)
         let _ = bm_over(h, 0.0, 0.0)
-        bm_paving(2, mut b)
+        bm_paving(2, 0, mut b)
         let _ = bm_pick(h, 0.0, 0.0)
         let _ = bm_party(4, 1, 2, 0, 0, u[0..2])
         let _ = bm_pass(h, 0.1)

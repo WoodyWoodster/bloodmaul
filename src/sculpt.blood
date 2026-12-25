@@ -22,6 +22,7 @@ pub const PULSE: u32 = 204
 pub const SWIRL: u32 = 205
 pub const SPIN_BACK: u32 = 206
 pub const SPIN_FAST: u32 = 207
+pub const CLOTH: u32 = 208
 
 const LIMB: u32 = 0
 const BALL: u32 = 1
@@ -136,6 +137,25 @@ pub fn Clay.horn(mut c: Clay, pts: [mesh.V3], r0: f32, r1: f32) {
     for i: u64 in 0..n {
         c.limb(pts[i], pts[i + 1], std.f32.lerp(r0, r1, i.to_f32() / n.to_f32()), std.f32.lerp(r0, r1, (i + 1).to_f32() / n.to_f32()))
     }
+}
+
+/// The same, but bending smoothly through the points instead of turning at each.
+pub fn Clay.curve(mut c: Clay, pts: [mesh.V3], r0: f32, r1: f32) {
+    let n: u64 = pts.len() - 1
+    let out: Vec<mesh.V3> = []
+    for i: u64 in 0..n {
+        let a = pts[if i == 0 { 0 } else { i - 1 }]
+        let b = pts[i]
+        let d = pts[i + 1]
+        let e = pts[std.num.min(i + 2, n)]
+        for k: u32 in 0..3 {
+            let t: f32 = k.to_f32() / 3.0
+            let q = mesh.add(mesh.mul(b, 2.0), mesh.add(mesh.mul(mesh.sub(d, a), t), mesh.add(mesh.mul(mesh.sub(mesh.add(mesh.mul(a, 2.0), mesh.mul(d, 4.0)), mesh.add(mesh.mul(b, 5.0), e)), t * t), mesh.mul(mesh.add(mesh.sub(mesh.mul(b, 3.0), mesh.mul(d, 3.0)), mesh.sub(e, a)), t * t * t))))
+            out.push(mesh.mul(q, 0.5))
+        }
+    }
+    out.push(pts[n])
+    c.horn(out, r0, r1)
 }
 
 @inline

@@ -153,8 +153,10 @@ pub fn corners(n: u64, a: u64, b: u64) -> Vec<(f32, f32)> {
 }
 
 /// How long the road from `a` to `b` is, and the point `d` along it with the way it runs there.
-pub fn road(n: u64, a: u64, b: u64, d: f32) -> (f32, f32, f32, f32) {
-    let c = corners(n, a, b)
+pub fn road(n: u64, a: u64, b: u64, d: f32) -> (f32, f32, f32, f32) { along(corners(n, a, b), d) }
+
+/// The same for a road with these corners.
+pub fn along(c: Vec<(f32, f32)>, d: f32) -> (f32, f32, f32, f32) {
     let long: f32 = 0.0
     let at: (f32, f32, f32) = (c[0].0, c[0].1, 0.0)
     for i in 1..c.len() {

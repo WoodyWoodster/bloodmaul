@@ -13,11 +13,11 @@ pub fn main() fails { std.sys.IoError } {
         let lost: u32 = 0
         for seed: u64 in 1..61 {
             let dice = std.rand.seeded(seed * 77)
-            let n: u64 = 2 + dice.below(8)
+            let some: u64 = 2 + dice.below(8)
             let mode: u32 = if dice.below(2) == 0 { maul.TOGETHER } else { maul.VERSUS }
+            let n: u64 = if mode == maul.VERSUS { some % 3 * 2 + 2 } else { some }
             let t = maul.Net.new(mode, n, seed, dice.unit_f32() * 0.45, 0.03 + dice.unit_f32() * 0.3)
-            let seats: Vec<u32> = []
-            for s in 0..n { seats.push(if mode == maul.VERSUS { (s.to_u32() % 2) << 4 } else { 0 }) }
+            let seats: Vec<u32> = Vec.filled<u32>(n, 0)
             for _ in 0..8 {
                 t.run(3.0 + dice.unit_f32() * 9.0)
                 for _ in 0..dice.below(4) {

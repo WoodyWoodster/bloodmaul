@@ -12,8 +12,8 @@ fn lost(g: maul.Game, s: u64) -> bool {
     match g.mode {
         0 => g.over == 2,
         1 => g.boards[s].lives <= 0,
+        5 => g.boards[s].lives <= 0,
         4 => g.over == 2 && s + 1 == g.boards.len(),
-        5 => g.boards[s].fallen,
         _ => false,
     }
 }
@@ -39,23 +39,26 @@ fn Scene.mourn(mut v: Scene, g: maul.Game, mut fx: maul.Fx, dt: f32) {
             // A match opened after its end shows only what was left.
             v.ruin[s] = if v.fresh { 99.0 } else { 0.0 }
             if v.fresh { continue }
-            fx.cue(35, 5.5, 1.0, s.to_u32())
+            if v.hearts[s].1 { fx.cue(35, 5.5, 1.0, s.to_u32()) }
         }
         let was: f32 = v.ruin[s]
         let now: f32 = was + dt
         v.ruin[s] = now
         if was > 30.0 { continue }
         let side: u32 = s.to_u32()
-        let mine: bool = v.joined || s == v.mine || g.mode == maul.WAR
-        if mine {
+        let hx: f32 = v.hearts[s].0
+        let keeps: bool = v.hearts[s].1
+        let mine: bool = true
+        if mine && keeps {
             // Everyone looks at it, whatever they were doing, and then at what it did.
             v.held = false
             let near: bool = now < BLAST + 0.35
-            v.wx.to = v.at[s].0 + 5.5
+            v.wx.to = v.at[s].0 + hx
             v.wz.to = v.at[s].1 + (if v.still { 11.0 } else if near { 17.0 } else { 10.6 })
             v.zoom.to = if v.still { 1.0 } else if near { 1.9 } else { 1.06 }
             v.hx.to = v.wx.to
-            v.gore = if now < BLAST { 0.0 } else { 1.0 }
+            // The winners' glass stays clean.
+            v.gore = if now < BLAST || (g.fights() && g.seats[s].team != g.seats[v.mine].team) { 0.0 } else { 1.0 }
             v.gore_t = std.f32.max(now - BLAST, 0.0)
         }
         if now < BLAST {
@@ -63,22 +66,24 @@ fn Scene.mourn(mut v: Scene, g: maul.Game, mut fx: maul.Fx, dt: f32) {
             continue
         }
         let t: f32 = now - BLAST
-        if was < BLAST {
+        if was < BLAST && keeps {
             if mine { fx.shake = if v.still { 0.0 } else { 1.7 } }
-            fx.burst(side, 5.5, 1.0, 18.1, 330, 8.4, 0.15, (0.42, 0.006, 0.012), 1.0, true)
-            fx.burst(side, 5.5, 1.3, 18.1, 150, 4.6, 0.26, (0.3, 0.004, 0.01), 1.0, true)
-            fx.burst(side, 5.5, 1.0, 18.1, 90, 9.0, 0.09, (1.6, 0.2, 0.12), 0.0, false)
+            fx.burst(side, hx, 1.0, 18.1, 330, 8.4, 0.15, (0.42, 0.006, 0.012), 1.0, true)
+            fx.burst(side, hx, 1.3, 18.1, 150, 4.6, 0.26, (0.3, 0.004, 0.01), 1.0, true)
+            fx.burst(side, hx, 1.0, 18.1, 90, 9.0, 0.09, (1.6, 0.2, 0.12), 0.0, false)
             for i: u32 in 0..16 {
                 let a: f32 = i.to_f32() * 0.3927 + mesh.hash(i) * 0.3
-                fx.spray(side, 5.5, 1.1, 18.0, a.cos(), a.sin(), 1.25)
+                fx.spray(side, hx, 1.1, 18.0, a.cos(), a.sin(), 1.25)
             }
+        }
+        if was < BLAST {
             for i: u32 in 0..90 {
                 let k: f32 = mesh.hash(i * 11 + 5)
-                fx.splat(side, 5.5 + (mesh.hash(i * 3 + 9) - 0.5) * (4.0 + k * 9.0), 19.6 - k * k * 14.5, 0.25 + mesh.hash(i * 13) * 0.95 * (1.0 - k * 0.6), 0.75, 0)
+                fx.splat(side, hx + (mesh.hash(i * 3 + 9) - 0.5) * (4.0 + k * 9.0), 19.6 - k * k * 14.5, 0.25 + mesh.hash(i * 13) * 0.95 * (1.0 - k * 0.6), 0.75, 0)
             }
         }
         // What is left of it keeps pumping for a moment, and the rest comes back down as rain.
-        if t < 1.5 { fx.burst(side, 5.5, 0.5, 18.25, 7, 3.4 * (1.0 - t * 0.5), 0.13, (0.4, 0.006, 0.012), 1.0, true) }
+        if keeps && t < 1.5 { fx.burst(side, hx, 0.5, 18.25, 7, 3.4 * (1.0 - t * 0.5), 0.13, (0.4, 0.006, 0.012), 1.0, true) }
         if t > 0.35 && t < 2.6 {
             for i: u32 in 0..9 {
                 let h: u32 = (now * 977.0).to_u32() * 9 + i
@@ -88,10 +93,10 @@ fn Scene.mourn(mut v: Scene, g: maul.Game, mut fx: maul.Fx, dt: f32) {
         for i: u32 in 0..PIECES {
             let a = piece(i, std.f32.max(was - BLAST, 0.0))
             let b = piece(i, t)
-            if !b.3 { fx.burst(side, b.0, b.1, b.2, 2, 0.7, 0.07, (0.38, 0.006, 0.012), 1.0, true) }
+            if keeps && !b.3 { fx.burst(side, b.0 + hx - 5.5, b.1, b.2, 2, 0.7, 0.07, (0.38, 0.006, 0.012), 1.0, true) }
             if b.3 && !a.3 {
-                fx.splat(side, b.0, b.2, 0.5 + mesh.hash(i) * 0.4, 0.95, 0)
-                fx.burst(side, b.0, 0.1, b.2, 12, 1.7, 0.08, (0.38, 0.006, 0.012), 1.0, true)
+                fx.splat(side, b.0 + hx - 5.5, b.2, 0.5 + mesh.hash(i) * 0.4, 0.95, 0)
+                if keeps { fx.burst(side, b.0 + hx - 5.5, 0.1, b.2, 12, 1.7, 0.08, (0.38, 0.006, 0.012), 1.0, true) }
             }
         }
         // The shock runs up the field. Towers bend away from it, and nothing else is left standing.
@@ -99,7 +104,7 @@ fn Scene.mourn(mut v: Scene, g: maul.Game, mut fx: maul.Fx, dt: f32) {
         let to: f32 = shock(now)
         if from > 26.0 { continue }
         for b in g.boards[s].towers {
-            let dx: f32 = maul.cell_x(b.cell) - 5.5
+            let dx: f32 = maul.cell_x(b.cell) - hx
             let dz: f32 = maul.cell_z(b.cell) - 18.25
             let d: f32 = std.f32.hypot(dx, dz)
             if d <= from || d > to { continue }
@@ -110,7 +115,7 @@ fn Scene.mourn(mut v: Scene, g: maul.Game, mut fx: maul.Fx, dt: f32) {
         }
         for c in g.boards[s].creeps {
             if !c.alive { continue }
-            let d: f32 = std.f32.hypot(c.x - 5.5, c.z - 18.25)
+            let d: f32 = std.f32.hypot(c.x - hx, c.z - 18.25)
             if d <= from || d > to { continue }
             fx.burst(side, c.x, c.y + c.radius, c.z, 16, 3.2, 0.08 + c.radius * 0.12, (0.36, 0.006, 0.012), 1.0, true)
             fx.splat(side, c.x, c.z, 0.2 + c.radius, 0.9, 0)
@@ -120,11 +125,11 @@ fn Scene.mourn(mut v: Scene, g: maul.Game, mut fx: maul.Fx, dt: f32) {
 }
 
 /// Has the shock already been over this spot of the field?
-fn Scene.swept(v: Scene, s: u64, x: f32, z: f32) -> bool { v.ruin[s] >= BLAST && std.f32.hypot(x - 5.5, z - 18.25) < shock(v.ruin[s]) }
+fn Scene.swept(v: Scene, s: u64, x: f32, z: f32) -> bool { v.ruin[s] >= BLAST && std.f32.hypot(x - v.hearts[s].0, z - 18.25) < shock(v.ruin[s]) }
 
 /// How bloody the end of the Heart left a tower.
 fn Scene.soaked(v: Scene, s: u64, cell: u32) -> f32 {
-    let d: f32 = std.f32.hypot(maul.cell_x(cell) - 5.5, maul.cell_z(cell) - 18.25)
+    let d: f32 = std.f32.hypot(maul.cell_x(cell) - v.hearts[s].0, maul.cell_z(cell) - 18.25)
     if v.ruin[s] < BLAST || d > shock(v.ruin[s]) { 0.0 } else { std.f32.clamp(1.15 - d * 0.055, 0.0, 1.0) }
 }
 

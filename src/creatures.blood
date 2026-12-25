@@ -521,17 +521,6 @@ fn bat(mut c: sculpt.Clay, r: rig.Rig) {
         c.limb(w, f1, 0.0095, 0.003)
         c.on(b + 1)
         c.limb(mesh.mix(e, w, 0.8), f2, 0.0095, 0.003)
-        c.of(sculpt.FLESH, 0.235, 0.05, 0.055)
-        c.soft(0.012, 0.0)
-        c.on(b + 2)
-        c.web(w, t, f1, 0.0062)
-        c.web(w, f1, mesh.mix(f1, f2, 0.5), 0.0062)
-        c.on(b + 1)
-        c.web(w, f1, f2, 0.0062)
-        c.web(e, w, f2, 0.0062)
-        c.on(b)
-        c.web(e, f2, tail, 0.0062)
-        c.web(at(r, a), e, tail, 0.0062)
         bone_ink(mut c, 0.6)
         c.soft(0.006, 0.0)
         c.on(b + 2)
@@ -555,10 +544,51 @@ fn bat(mut c: sculpt.Clay, r: rig.Rig) {
     c.web(off(at(r, 17), 0.0, 0.0, 0.03), off(at(r, 17), -0.03, 0.0, -0.01), off(at(r, 17), 0.0, 0.0, -0.05), 0.005)
 }
 
+/// The skin of a bat's wings: one sheet from the shoulder to the last fingertip, hung from the arm
+/// and cut in curves between the fingers. It bends over two bones at a time, so it never tears.
+pub fn wings(across: u32, mut out: sculpt.Skin) {
+    let r = rig.skeleton(maul.BAT)
+    let along: u32 = across * 3
+    for s: u64 in 0..2 {
+        let k: f32 = side(s.to_u32())
+        let a: u64 = 4 + s * 6
+        let bone: u32 = 3 + (s * 3).to_u32()
+        let arm = [at(r, a), at(r, a + 1), at(r, a + 2), at(r, a + 3)]
+        let hem = [mesh.v(0.045 * k, -0.02, -0.18), mesh.v(0.29 * k, 0.02, -0.255), mesh.v(0.46 * k, 0.015, -0.225), at(r, a + 3)]
+        for face: u32 in 0..2 {
+            let from: u32 = out.count().to_u32()
+            for i: u32 in 0..(along + 1) {
+                let u: f32 = i.to_f32() / across.to_f32()
+                let n: u64 = std.num.min(u.to_u64(), 2)
+                let f: f32 = u - n.to_f32()
+                let top = mesh.mix(arm[n], arm[n + 1], f)
+                let low = mesh.mix(mesh.mix(hem[n], hem[n + 1], f), top, 0.24 * (f * 3.14159).sin())
+                // Which bone has hold of it here, and how far the next one along has taken over.
+                let give: f32 = std.f32.smoothstep(0.45, 1.0, f)
+                for j: u32 in 0..4 {
+                    let v: f32 = j.to_f32() / 3.0
+                    let p = mesh.mix(top, low, v)
+                    let sag: f32 = (v * 3.14159).sin() * (f * 3.14159).sin() * 0.022
+                    let vein: f32 = 0.5 + 0.5 * (f * 3.14159).sin()
+                    let up: f32 = if face == 0 { 1.0 } else { -1.0 }
+                    out.vertex(mesh.v(p.x, p.y - sag, p.z), mesh.unit(mesh.v((f - 0.5) * 0.7 * k, up, (v - 0.5) * 0.5)), 0.7 + 0.3 * v, (0.10 + 0.17 * vein * (0.4 + 0.6 * v), 0.022 + 0.022 * vein, 0.028 + 0.018 * vein), 0.0, sculpt.FLESH, bone + n.to_u32(), if n < 2 { bone + n.to_u32() + 1 } else { bone + 2 }, if n < 2 { give } else { 0.0 })
+                }
+            }
+            for i: u32 in 0..along {
+                for j: u32 in 0..3 {
+                    let q: u32 = from + i * 4 + j
+                    if (face == 0) == (k > 0.0) { for w in [q, q + 4, q + 5, q, q + 5, q + 1] { out.index.push(w) } } else { for w in [q, q + 5, q + 4, q, q + 1, q + 5] { out.index.push(w) } }
+                }
+            }
+        }
+    }
+}
+
+
 // ── Clots ──────────────────────────────────────────────────────────────────────────────────
 
 fn clot(mut c: sculpt.Clay, k: f32) {
-    c.of(sculpt.GORE, 0.24, 0.009, 0.015)
+    c.of(sculpt.GORE, 0.155, 0.006, 0.011)
     c.soft(0.075 * k, 0.005)
     c.on(0)
     c.ball(mesh.v(0.0, 0.10 * k, 0.0), 0.255 * k, 0.115 * k, 0.245 * k)

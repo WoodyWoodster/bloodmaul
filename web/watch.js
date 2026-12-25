@@ -38,7 +38,4 @@ export const sayHave = (p, table, now) => { const have = table[10]; if (have ===
 export const isOver = (p, table, lob) => table[3] ? performance.now() - p.from > 15000 && table[4] === 0 : table[2] > 1.5 && lob?.go?.x !== p.seed || table[2] > 20;
 
 // How it ended, for someone who had no side in it.
-export const verdict = (p, versus, results) => {
-  if (!versus) return results[0] === 1 ? 'Victory' : 'Defeat'; const won = p.names.filter((_, s) => results[s] === 1);
-  return won.length ? `${won.length > 1 ? won.slice(0, -1).join(', ') + ' and ' + won.at(-1) : won[0]} won` : 'No one won';
-};
+export const verdict = (sides, results) => !sides ? results[0] === 1 ? 'Victory' : 'Defeat' : `${sides[results[0] === 1 ? 0 : 1][0]} won`;

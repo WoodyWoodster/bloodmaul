@@ -3,7 +3,7 @@ import { wake } from './blood.js';
 import { makeRenderer } from './gl.js';
 import { makeSound } from './sound.js';
 import { WASM } from './wasm.js';
-import { makeOnline } from './online.js';
+import { makeOnline, SIDES, laneOf } from './online.js';
 import { makeDaily } from './daily.js';
 import { asked, stayed, stay } from './invite.js';
 import { watchLabel, askFor, sayHave, isOver, verdict } from './watch.js';
@@ -13,6 +13,7 @@ const MAUL = 0, WAR = 1, BATH = 2, DEMO = 3, TOGETHER = 4, VERSUS = 5, NONE = 99
 const TINT = ['#d4213d', '#e4d3a8', '#f2bb35', '#67bfe6', '#ff8226', '#9a56f5'], BEATS = e => (e + 1) % 6, FEARS = e => (e + 5) % 6;
 const HARD = [['Very easy', 100], ['Easy', 40], ['Normal', 20], ['Hard', 10], ['Perfection', 1]];
 const WHY = ['', 'That spot is taken', 'Not enough gold', 'Element not unlocked', 'That would seal the maze', 'A creep is in the way'];
+const HEART = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21C5 15.500 2 12 2 8a5.200 5.200 0 0 1 10-2.200A5.200 5.200 0 0 1 22 8c0 4-3 7.500-10 13z"/></svg>';
 const X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round"><path d="M4 4l16 16M20 4L4 20"/></svg>';
 
 const boot = async saved => {
@@ -25,13 +26,13 @@ const boot = async saved => {
 
   let h = 0n, mode = DEMO, seed = 1, hard = store.get('hard') ?? 2, hud = new Float32Array(64), speed = 1, sheet = null, tab = 'build', me = 0, looking = 0;
   let stainAt = -9, stainOf = 0; const sight = { s: 0, t: 0 }; let ghost = NONE, picked = OUT, cell = -1, why = 0, time = 0, acc = 0, hurt = 0, lastLives = 0, shopKey = '', selKey = '', overSeen = 0, doneSeen = 0, bars = [0, 0], party = null, table = new Float32Array(88);
-  const fights = () => mode === WAR || mode === VERSUS, solo = () => !party, nameOf = s => party ? (s === me && !party.watch ? 'You' : party.names[s]) : s === me ? 'You' : 'Rival';
+  const fights = () => mode === WAR || mode === VERSUS, joined = () => mode === TOGETHER || fights(), solo = () => !party, nameOf = s => party ? (s === me && !party.watch ? 'You' : party.names[s]) : s === me ? 'You' : 'Rival';
 
   // Which day's maze this is, or 0 for any other game.
   let day = 0;
   const open = (m, s, hd, run, team, d = 0) => {
     if (day && !d) hd = store.get('hard') ?? 2; day = d;
-    if (h) e.bm_close(h); mode = m; seed = s; hard = hd; party = team ?? null; h = team?.watch ? blood.watch(m, s, hd, team.seats) : team ? blood.party(m, s, hd, team.seat, team.joining, team.seats) : run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = sight.s = team?.seat ?? 0; sight.t = time + 0.5; const fields = team ? team.seats.length : m === WAR ? 2 : 1; for (let s = 0; s < fields; s++) gfx.stain(blood.stain(h, s), s); if (m === TOGETHER) gfx.pave(blood.paving(fields));
+    if (h) e.bm_close(h); mode = m; seed = s; hard = hd; party = team ?? null; h = team?.watch ? blood.watch(m, s, hd, team.seats) : team ? blood.party(m, s, hd, team.seat, team.joining, team.seats) : run ? blood.replay(m, s, hd, run.tick, run.log) : e.bm_open(m, s, hd); me = looking = sight.s = team?.seat ?? 0; sight.t = time + 0.5; const fields = team ? team.seats.length : m === WAR ? 2 : 1; for (let s = 0; s < fields; s++) gfx.stain(blood.stain(h, s), s); gfx.pave(blood.paving(fields, fights()));
     ghost = NONE; picked = OUT; cell = -1; acc = 0; hurt = 0; speed = 1; tab = 'build'; shopKey = selKey = ''; overSeen = 0; stainAt = -9; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; doneSeen = hud[20];
     const play = m !== DEMO; for (const id of ['dock', 'fields', 'top']) { $(id)._go?.cancel(); $(id).style.opacity = ''; } for (const id of ['top', 'dock']) show($(id), play); show($('title'), !play); show($('fields'), m === WAR || !!team); $('fields').replaceChildren(); show($('tabs'), fights()); show($('speed'), m !== BATH && !team); show($('chatB'), !!team); $('chatB').classList.remove('new'); $('menu').setAttribute('aria-label', team ? 'Menu' : 'Pause'); $('menu').classList.toggle('lines', !!team); closeSheet(); text($('speed'), '1x');
     if (team?.watch) show($('dock'), false); watchLabel(0, !!team?.watch);
@@ -109,7 +110,7 @@ const boot = async saved => {
   };
   // A Heart takes a while to die, and nothing should cover it: clear the screen, and hit the end
   // of the music as it bursts.
-  const ruined = () => { if (hud[1] === 1 && mode !== WAR || mode === DEMO) return false; if (mode !== TOGETHER && mode !== VERSUS && mode !== WAR && hud[1] !== 2) return false; const was = h; arm(NONE); for (const id of ['dock', 'fields', 'top']) move($(id), { opacity: 0 }, 'settle'); setTimeout(() => { if (h === was) { sound.end(); if (!calm.matches) navigator.vibrate?.([90, 40, 160]); } }, 960); return true; };
+  const ruined = () => { if (mode === DEMO || !joined() && hud[1] !== 2 || mode === TOGETHER && hud[1] === 1) return false; const was = h; arm(NONE); for (const id of ['dock', 'fields', 'top']) move($(id), { opacity: 0 }, 'settle'); setTimeout(() => { if (h === was) { sound.end(); if (!calm.matches) navigator.vibrate?.([90, 40, 160]); } }, 960); return true; };
   const finish = () => {
     if (party) { finishParty(); return; }
     if (day) { daily.finish(); return; }
@@ -124,7 +125,7 @@ const boot = async saved => {
   const stopWatching = why => { online.leave(); open(DEMO, fresh(), hard); online.open(); if (why) toast(why); };
   const finishParty = () => {
     const won = hud[1] === 1, rows = party.names.map((n, s) => [s, table[16 + s * 8 + 6], table[16 + s * 8 + 7]]);
-    card('over', make('h2', { textContent: party.watch ? verdict(party, mode === VERSUS, party.names.map((_, s) => blood.hud(h, s, OUT)[1])) : won ? 'Victory' : 'Defeat' }), make('p', { textContent: mode === TOGETHER ? `Level ${hud[3]}, ${HARD[hard][0]}` : `Level ${hud[3]}` }),
+    card('over', make('h2', { textContent: party.watch ? verdict(mode === VERSUS && SIDES, party.names.map((_, s) => blood.hud(h, s, OUT)[1])) : won ? 'Victory' : 'Defeat' }), make('p', { textContent: mode === TOGETHER ? `Level ${hud[3]}, ${HARD[hard][0]}` : `Level ${hud[3]}` }),
       make('dl', { class: 'three' }, make('dt', { textContent: '' }), make('dd', { textContent: 'Killed' }), make('dd', { textContent: 'Leaked' }), ...rows.flatMap(([s, k, l]) => [make('dt', { textContent: nameOf(s) }), make('dd', { textContent: k.toLocaleString() }), make('dd', { textContent: String(l) })])),
       party.watch ? make('div', { class: 'modes' }, big('Back', '', () => stopWatching(), true)) : make('div', { class: 'modes' }, big('Lobby', '', () => { const o = online; open(DEMO, fresh(), hard); o.after(); }, true), big('Title', '', () => { online.leave(); open(DEMO, fresh(), hard); })));
   };
@@ -177,8 +178,10 @@ const boot = async saved => {
     if (key !== shopKey) { shopKey = key; const old = new Set(row.children); row.replaceChildren(...list.map(k => { let b = tiles.get(k); if (!b) tiles.set(k, b = tileFor(k)); return b; })); cascade([...row.children].filter(b => !old.has(b)), 30, 34); }
     for (const k of list) { const t = cat.towers[k], b = tiles.get(k), shut = cap(k) === 0, s = (shut ? 1 : 0) + (hud[5] < t.cost ? 2 : 0) + (k === ghost ? 4 : 0); if (b._s === s) continue; b._s = s; b.classList.toggle('poor', s % 4 > 0); b.classList.toggle('on', s > 3); text(b._cost, shut ? cat.elems[t.a].name + ' 2' : String(t.cost)); b.setAttribute('aria-label', `${t.name}, ${shut ? 'locked' : t.cost + ' gold'}. ${t.text ?? traits(t)}`); }
   };
+  // Which lane a pack goes to: the one being looked at, or the one across.
+  const sentTo = () => { const k = table[0] / 2, i = (looking !== me && table[16 + looking * 8 + 5] !== table[16 + me * 8 + 5] ? looking : me) % k; return k > 1 ? ` to the ${laneOf(k, i)} lane` : ''; };
   const drawSends = () => { const row = $('sends');
-    if (!row.firstChild) row.append(...cat.sends.map((s, i) => make('button', { class: 'tile key', onclick() { const r = command(7, i | (party && looking !== me ? looking + 1 << 4 : 0)); r ? nope(2) : (sound.play(40), toast(`Sent to ${nameOf(party && looking !== me ? looking : mode === WAR ? 1 : table[9] - 1)}, +${s.income} income`)); } }, make('img', { src: pic(100 + s.kind), alt: '', draggable: false }), make('b', { textContent: `${s.count} ${cat.creeps[s.kind]}` }), make('span', { textContent: s.cost }))));
+    if (!row.firstChild) row.append(...cat.sends.map((s, i) => make('button', { class: 'tile key', onclick() { const r = command(7, i | (party && looking !== me ? looking + 1 << 4 : 0)); r ? nope(2) : (sound.play(40), toast(`Sent${sentTo()}, +${s.income} income`)); } }, make('img', { src: pic(100 + s.kind), alt: '', draggable: false }), make('b', { textContent: `${s.count} ${cat.creeps[s.kind]}` }), make('span', { textContent: s.cost }))));
     cat.sends.forEach((s, i) => row.children[i].classList.toggle('poor', hud[5] < s.cost)); };
   const drawSel = () => {
     const k = hud[33], t = cat.towers[k], lv = hud[34], up = hud[38], key = [picked, k, lv, hud[5] >= up, hud[39], hud[40], hud[41], hud[42].toFixed(1), hud[43], hud[45] > 0].join(); if (key === selKey) return; selKey = key;
@@ -193,7 +196,7 @@ const boot = async saved => {
   const flipTo = p => { if (p === panel) return; const from = $(panel), to = $(p), up = p === 'sel' || panel === 'sel', dir = ORDER.indexOf(p) > ORDER.indexOf(panel) ? 1 : -1, off = d => up ? `translateY(${d * 26}px) scale(.97)` : `translateX(${d * 60}px)`; panel = p;
     show(to, true); move(to, { transform: 'translate(0,0)', opacity: 1 }, 'settle', { from: { transform: off(dir), opacity: 0 } }); move(from, { transform: off(-dir), opacity: 0 }, 'quick', { done: () => { if (panel !== from.id) show(from, false); } }); };
   const arm = k => { ghost = k; picked = OUT; cell = -1; if (k === NONE) e.bm_ghost(h, me, NONE, OUT); if (k !== NONE && looking !== me) lookAt(me); refresh(); };
-  const lookAt = s => { looking = s; $('fields').children[s]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }); if (party?.watch && me !== s) { me = s; picked = OUT; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; } stainAt = -9; refresh(); };
+  const lookAt = s => { looking = s; if (party?.watch && me !== s) { me = s; picked = OUT; hud = blood.hud(h, me, OUT).slice(); lastLives = hud[4]; } stainAt = -9; refresh(); };
   const place = c => { const r = command(1, ghost, c); if (r) nope(r); else navigator.vibrate?.(8); return r; };
   $('tabs').onclick = ev => { const t = ev.target.dataset.t; if (!t) return; tab = t; if (looking !== me && t === 'build') lookAt(me); arm(NONE); sound.play(40); };
   $('speed').onclick = () => { speed = speed % 3 + 1; text($('speed'), speed + 'x'); };
@@ -237,8 +240,15 @@ const boot = async saved => {
     // Let a boss finish falling before anything covers it.
     if (hud[10] > 0 && !sheet && time - fell > 2.8 && !hud[1] && !hud[46] && mode !== BATH && !(party && performance.now() - (choose.t ?? 0) < 4000)) choose(); 
   };
-  const drawFields = () => { const box = $('fields'), n = table[0]; while (box.children.length < n) { const i = box.children.length; box.append(make('button', { class: 'key', onclick() { arm(NONE); lookAt(i); sound.play(40); } }, make('i'), make('span', {}, make('u'), make('small')), make('b'))); if (i === looking) queueMicrotask(() => box.children[i]?.scrollIntoView({ inline: 'center', block: 'nearest' })); }
-    for (let i = 0; i < n; i++) { const o = 16 + i * 8, b = box.children[i]; b.classList.toggle('on', i === looking); b.classList.toggle('out', !!table[o + 2]); b.children[0].style.background = mode === VERSUS ? ['#d4213d', '#4f9be8', '#e8b65a', '#5fb87a'][table[o + 5]] : 'none'; b.children[0].hidden = mode !== VERSUS; text(b.children[1].firstChild, nameOf(i)); text(b.children[1].lastChild, mode === TOGETHER ? cat.spots[cat.plans[n - 1][i][0]] : ''); text(b.children[2], mode === TOGETHER ? (table[o + 3] ? String(table[o + 3]) : '') : table[o + 2] ? 'out' : String(Math.max(0, table[o]))); } };
+  // With company, the map of the match in small: a square for each maze where it really lies, how many
+  // creeps are in it, and whose it is once it is the one being looked at.
+  const COL = [1, 2, 3, 1, 3, 2, 1, 3, 2], ROW = [1, 1, 1, 2, 2, 2, 3, 3, 3];
+  const drawFields = () => { const box = $('fields'), n = table[0], vs = fights(), k = n / 2, team = i => table[16 + i * 8 + 5];
+    if (box.children.length !== n + 1) { const spot = i => cat.plans[n - 1][i][0], flat = !vs && ![...Array(n)].some((_, i) => ROW[spot(i)] === 2);
+      box.style.setProperty('--cols', vs ? k : 3); box.replaceChildren(...[...Array(n)].map((_, i) => { const b = make('button', { onclick() { arm(NONE); lookAt(i); sound.play(40); } }, make('b')); b.style.gridArea = vs ? `${2 - team(i)}/${i % k + 1}` : `${flat && ROW[spot(i)] === 3 ? 2 : ROW[spot(i)]}/${COL[spot(i)]}`; if (vs) b.style.setProperty('--c', SIDES[team(i)][1]); return b; }), make('span', { id: 'whose' })); }
+    for (let i = 0; i < n; i++) { const o = 16 + i * 8, b = box.children[i], live = table[o + 3], where = vs ? laneOf(k, i % k) : cat.spots[cat.plans[n - 1][i][0]]; b.classList.toggle('on', i === looking); b.classList.toggle('mine', i === me && !party?.watch); b.classList.toggle('hot', live > 0); text(b.firstChild, live ? String(live) : ''); b.setAttribute('aria-label', `${nameOf(i)}${where ? ', ' + where : ''}, ${live} creeps`); }
+    const i = looking, foe = vs ? 1 - (party?.watch ? 0 : team(me)) : 0, lives = vs ? Math.max(0, table[16 + foe * k * 8]) : 0, where = vs ? (k > 1 ? `${SIDES[team(i)][0]} ${laneOf(k, i % k)}` : SIDES[team(i)][0]) : cat.spots[cat.plans[n - 1][i][0]], w = $('whose'), key = [nameOf(i), where, lives].join();
+    if (w._k === key) return; w._k = key; w.replaceChildren(make('u', { textContent: nameOf(i) }), make('small', { textContent: where })); if (vs) { const h = make('em', { innerHTML: HEART }); h.style.setProperty('--c', SIDES[foe][1]); h.append(String(lives)); h.title = `${SIDES[foe][0]} lives`; w.append(h); } };
 
   // ── Touch ──
   const fingers = new Map(); let pinched = false, moved = 0, startAt = null, was = null, wasT = 0;
@@ -260,8 +270,8 @@ const boot = async saved => {
     if (ghost !== NONE && looking === me) {
       const c = cellAt(ev.clientX, ev.clientY - lifted(ev)); if (c < 0) { arm(NONE); return; } const taken = blood.hud(h, me, c)[32], r = moved < 9 && taken && command(1, ghost, c) === 1 ? 1 : moved < 9 && taken ? 0 : place(c);
       if (r === 1 && taken && moved < 9) { arm(NONE); picked = c; refresh(); return; } if (ev.pointerType !== 'mouse') { cell = -1; e.bm_ghost(h, me, ghost, OUT); } else aim(ev.clientX, ev.clientY); refresh();
-    } else if (moved < 9 && mode === TOGETHER && e.bm_over(h, nx(ev.clientX), ny(ev.clientY)) !== me) { const s = e.bm_over(h, nx(ev.clientX), ny(ev.clientY)); if (s >= 0 && s !== looking) { sound.play(40); lookAt(s); } else if (picked !== OUT) { picked = OUT; refresh(); } }
-    else if (moved < 9 && (looking === me || mode === TOGETHER)) { if (looking !== me) lookAt(me); const c = cellAt(ev.clientX, ev.clientY), at = c >= 0 && blood.hud(h, me, c)[32]; picked = at && c !== picked ? c : OUT; if (at) sound.play(40); refresh(); }
+    } else if (moved < 9 && joined() && e.bm_over(h, nx(ev.clientX), ny(ev.clientY)) !== me) { const s = e.bm_over(h, nx(ev.clientX), ny(ev.clientY)); if (s >= 0 && s !== looking) { sound.play(40); lookAt(s); } else if (picked !== OUT) { picked = OUT; refresh(); } }
+    else if (moved < 9 && (looking === me || joined())) { if (looking !== me) lookAt(me); const c = cellAt(ev.clientX, ev.clientY), at = c >= 0 && blood.hud(h, me, c)[32]; picked = at && c !== picked ? c : OUT; if (at) sound.play(40); refresh(); }
   };
   canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift); let wheel = 0;
   canvas.addEventListener('wheel', ev => { ev.preventDefault(); if (mode === DEMO) return; const x = nx(ev.clientX), y = ny(ev.clientY); e.bm_drag(h, x, y, x, y, Math.exp(-ev.deltaY * 0.0016), 0.016); clearTimeout(wheel); wheel = setTimeout(() => e.bm_release(h), 90); }, { passive: false });
@@ -286,10 +296,10 @@ const boot = async saved => {
     if (n % 6 === 0 || n < 3) refresh(); if (mode === DEMO && hud[1]) open(DEMO, fresh(), hard);
     e.bm_window(h, innerWidth, innerHeight, bars[0], bars[1], calm.matches ? 1 : 0); 
     // A drag across the map ends on some field, and that is then the one being looked at.
-    if (mode === TOGETHER && !fingers.size && time > sight.t) { const f = e.bm_focus(h); if (f !== sight.s && f !== looking && looking === sight.s) lookAt(f); } e.bm_look(h, looking, sheet ? 1 : 0); sight.s = looking;
+    if (joined() && !fingers.size && time > sight.t) { const f = e.bm_focus(h); if (f !== sight.s && f !== looking && looking === sight.s) lookAt(f); } e.bm_look(h, looking, sheet ? 1 : 0); sight.s = looking;
     const f = blood.frame(h, me, time, dt, STEPS[grade][0]);
     const heard = blood.cues(h); if (mode !== DEMO) for (const [id, x, g, s] of heard) if (s === looking || id === 14 || id > 29) sound.play(id, x, s === looking ? g : g * 0.4);
-    if (n - stainAt > 3) { const now = stainAt < 0; stainAt = n; let s = looking; if (mode === TOGETHER && !now) { do stainOf = (stainOf + 1) % table[0]; while (!f.mats[72 + stainOf] && stainOf !== looking); s = stainOf; } gfx.stain(blood.stain(h, s), s); }
+    if (n - stainAt > 3) { const now = stainAt < 0; stainAt = n; let s = looking; if (joined() && !now) { do stainOf = (stainOf + 1) % table[0]; while (!f.mats[72 + stainOf] && stainOf !== looking); s = stainOf; } gfx.stain(blood.stain(h, s), s); }
     const r = ghost !== NONE && cell >= 0 ? [cell, cat.towers[ghost].range] : picked !== OUT ? [picked, hud[37]] : null;
     if (r) { ring[0] = r[0] % 11 + 0.5; ring[1] = Math.floor(r[0] / 11) + 0.5; ring[2] = r[1]; ring[3] = 1; } else ring[2] = 0;
     spot[2] = 0; if (ghost !== NONE && cell >= 0) { spot[0] = cell % 11; spot[1] = Math.floor(cell / 11); spot[2] = why ? 2 : 1; } else if (picked !== OUT) { spot[0] = picked % 11; spot[1] = Math.floor(picked / 11); spot[2] = 1; }

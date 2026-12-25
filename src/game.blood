@@ -8,7 +8,7 @@ pub const BATH: u32 = 2
 pub const DEMO: u32 = 3
 /// Everyone holds one Heart; what gets through your maze walks into the one below it.
 pub const TOGETHER: u32 = 4
-/// Teams send creeps at each other until one is left.
+/// War online: two teams, one Heart each, and packs sent at each other until one Heart is gone.
 pub const VERSUS: u32 = 5
 
 pub const SEATS: u64 = 9
@@ -18,9 +18,17 @@ pub const SEATS: u64 = 9
 @derive(Copy)
 pub struct Seat { team: u32, bot: u32, ready: bool, awake: u32 }
 
-/// A leak on the road from one maze to the next, `d` along it.
+/// Someone on the road, `d` along it: a leak on its way to the next maze or to the Heart, or one of
+/// a pack on the march.
 @derive(Copy)
-pub struct Walker { c: Creep, from: u64, to: u64, d: f32, long: f32 }
+pub struct Walker { c: Creep, from: u64, to: u64, d: f32, long: f32, pace: f32 }
+
+/// A pack still coming out of its camp, on its way to maze `to`.
+@derive(Copy)
+pub struct Pack { from: u64, to: u64, g: Group }
+
+/// The lives of a team's Heart in War, by how many lanes it has.
+pub const WAR_LIVES: [i32; 5] = [25, 40, 55, 70, 85]
 
 pub struct Game {
     mode: u32
@@ -29,10 +37,11 @@ pub struct Game {
     boards: Vec<Board>
     minds: Vec<Brain>
     seats: Vec<Seat>
-    /// Leaks between mazes, in a shared match.
+    /// Whoever is between mazes, and the packs not out of camp yet.
     road: Vec<Walker>
+    packs: Vec<Pack>
     tick: u32
-    /// 0 while playing, then 1 for a win and 2 for a loss, or 10 and up for the team that won.
+    /// 0 while playing, then 1 for a win and 2 for a loss, or 10 and 11 for the team that won.
     over: u32
     /// The tick it was first decided.
     ended: u32
@@ -46,25 +55,28 @@ pub const LIVES: [i32; 5] = [100, 40, 20, 10, 1]
 
 pub fn Game.new(mode: u32, seed: u64, hard: u32) -> Game {
     let seats: Vec<u32> = [0]
-    if mode == WAR { seats.push(18) }
+    if mode == WAR { seats.push(2) }
     if mode == DEMO { seats[0] = 3 }
     Game.party(mode, seed, hard, seats)
 }
 
-/// Start a match for these seats. Each is a bot's skill, or 0 for a person, plus 16 for its team.
+/// Start a match for these seats. Each is a bot's skill, or 0 for a person. In War the first half
+/// of them are one team and the rest the other.
 pub fn Game.party(mode: u32, seed: u64, hard: u32, seats: [u32]) -> Game {
     let n: u64 = seats.len()
     let g = Game {
-        mode, seed, hard, boards: [], minds: [], seats: [], road: [], tick: 0, over: 0, ended: 0, endless: false, log: [], flood: 1.0
+        mode, seed, hard, boards: [], minds: [], seats: [], road: [], packs: [], tick: 0, over: 0, ended: 0, endless: false, log: [], flood: 1.0
     }
+    let land = Ground { n, war: g.fights() }
     for s in 0..n {
         g.boards.push(Board.new(seed, s.to_u32()))
-        g.seats.push(Seat { team: seats[s] >> 4, bot: seats[s] & 15, ready: false, awake: 0 })
+        g.seats.push(Seat { team: land.side(s).0, bot: seats[s] & 15, ready: false, awake: 0 })
         if seats[s] & 15 > 0 { g.minds.push(Brain.new(seed ^ (if mode == DEMO { 0x77 } else { 0x51ed + s * 977 }), s, pace_of(seats[s] & 15))) }
         if g.fights() {
             g.boards[s].clock = if mode == WAR { 30.0 } else { 45.0 }
             g.boards[s].income = 14.0
-            g.boards[s].lives = 25
+            g.boards[s].lives = WAR_LIVES[land.lanes() - 1]
+            g.boards[s].relay = 1
             g.boards[s].gold += 50.0
             g.boards[s].war = true
         } else {
@@ -114,17 +126,11 @@ priv fn Game.arm_bath(mut g: Game) {
     g.boards[0].wave = 24
 }
 
-/// Who a pack goes to when no one is named: the living enemy across from this seat.
+/// Who a pack goes to when no one is named: the lane across from this one.
 pub fn Game.foe(g: Game, who: u64) -> Option<u64> {
-    let rank: u64 = 0
-    for s in 0..who { if g.seats[s].team == g.seats[who].team { rank += 1 } }
-    let list: Vec<u64> = []
-    for k in 1..g.boards.len() {
-        let s: u64 = (who + k) % g.boards.len()
-        if g.seats[s].team != g.seats[who].team && !g.boards[s].fallen { list.push(s) }
-    }
-    if list.len() == 0 { return .None }
-    .Some(list[rank % list.len()])
+    if !g.fights() { return .None }
+    let half: u64 = g.ground().lanes()
+    .Some(if who < half { std.num.min(who + half, g.boards.len() - 1) } else { who - half })
 }
 
 /// Buy pack `a & 15` and send it at seat `(a >> 4) - 1`, or at whoever is across.
@@ -137,7 +143,7 @@ pub fn Game.pack(mut g: Game, who: u64, a: u32) needs { Show } fails { Refusal }
     let to: u64 = across
     if a >> 4 > 0 {
         let t: u64 = (a >> 4).to_u64() - 1
-        if t < g.boards.len() && g.seats[t].team != g.seats[who].team && !g.boards[t].fallen { to = t }
+        if t < g.boards.len() && g.seats[t].team != g.seats[who].team { to = t }
     }
     g.boards[who].gold -= s.cost
     g.boards[who].income += s.income
@@ -145,9 +151,9 @@ pub fn Game.pack(mut g: Game, who: u64, a: u32) needs { Show } fails { Refusal }
     let base = wave(g.seed, n)
     let d = creep_def(s.kind)
     let hp: f32 = base.hp / creep_def(base.kind).hp * d.hp * (if is_boss(s.kind) { 0.8 } else { 1.3 })
-    g.boards[to].groups.push(Group {
+    g.packs.push(Pack { from: CAMPS + g.seats[who].team.to_u64(), to, g: Group {
         kind: s.kind, elem: NO_ELEM, left: s.count, hp, bounty: s.cost * 0.22 / s.count.to_f32(), gap: d.gap, t: 0.4, prize: false
-    })
+    } })
     Show.cue(32, 5.5, 0.9, to.to_u32())
 }
 
@@ -156,7 +162,7 @@ pub fn Game.command(mut g: Game, op: u32, a: u32, c: u32) needs { Show } fails {
 /// Every player action goes through here, and nothing else changes a match. That is what makes
 /// the log a complete recording, and lets far-apart machines play the same match.
 pub fn Game.act(mut g: Game, who: u64, op: u32, a: u32, c: u32) needs { Show } fails { Refusal } {
-    if who >= g.boards.len() || (g.boards[who].fallen && op < 10) { fail Refusal.Taken }
+    if who >= g.boards.len() { fail Refusal.Taken }
     match op {
         1 => g.boards[who].build(a, c)?,
         2 => g.boards[who].upgrade(c)?,
@@ -180,7 +186,7 @@ pub fn Game.act(mut g: Game, who: u64, op: u32, a: u32, c: u32) needs { Show } f
 
 /// Would this work right now? The answer the player gets at once, before the match agrees.
 pub fn Game.probe(mut g: Game, who: u64, op: u32, a: u32, c: u32) fails { Refusal } {
-    if who >= g.boards.len() || g.boards[who].fallen || g.over != 0 { fail Refusal.Taken }
+    if who >= g.boards.len() || g.over != 0 { fail Refusal.Taken }
     if op == 1 { g.boards[who].allow(a, c)? }
     if op == 7 && ((a & 15) >= SENDS || g.boards[who].gold < send_def(a & 15).cost) { fail Refusal.Poor }
     if op == 12 && g.boards[who].gold < a.to_f32() * 10.0 { fail Refusal.Poor }
@@ -218,7 +224,7 @@ priv fn Game.hurry(mut g: Game, who: u64) needs { Show } fails { Refusal } {
 }
 
 priv fn Game.all_ready(g: Game) -> bool {
-    for s in 0..g.seats.len() { if g.seats[s].bot == 0 && !g.seats[s].ready && !g.boards[s].fallen { return false } }
+    for s in 0..g.seats.len() { if g.seats[s].bot == 0 && !g.seats[s].ready { return false } }
     true
 }
 
@@ -272,7 +278,7 @@ priv fn Game.hand_back(mut g: Game, who: u64) fails { Refusal } {
 priv fn Game.gift(mut g: Game, who: u64, a: u32, c: u32) needs { Show } fails { Refusal } {
     let to: u64 = c.to_u64()
     let sum: f32 = a.to_f32() * 10.0
-    if to >= g.boards.len() || to == who || g.boards[to].fallen || g.over != 0 { fail Refusal.Taken }
+    if to >= g.boards.len() || to == who || g.over != 0 { fail Refusal.Taken }
     if g.fights() && g.seats[to].team != g.seats[who].team { fail Refusal.Taken }
     if g.boards[who].gold < sum { fail Refusal.Poor }
     g.boards[who].gold -= sum
@@ -296,9 +302,9 @@ pub fn Game.step(mut g: Game) needs { Show } {
         let pool: i32 = g.boards[0].lives
         for s in 0..g.boards.len() { g.boards[s].step() }
         if g.mode == TOGETHER { g.share(pool) }
+        if g.fights() { g.clash() }
         for i in 0..g.minds.len() {
             let s: u64 = g.minds[i].side
-            if g.boards[s].fallen { continue }
             if g.minds[i].think(mut g.boards[s], g.fights()) is .Some(p) { let _ = try g.pack(s, p) }
         }
         g.judge()
@@ -323,7 +329,7 @@ priv fn Game.share(mut g: Game, pool: i32) needs { Show } {
         while (try g.boards[s].away.pop()).ok() is .Some(c) {
             g.boards[s].forks += 1
             let to: u64 = below(n, s, g.boards[s].forks % 2 == 0) ?? (n - 1)
-            g.road.push(Walker { c, from: s, to, d: 0.0, long: road(n, s, to, 0.0).0 })
+            g.road.push(Walker { c, from: s, to, d: 0.0, long: road(n, s, to, 0.0).0, pace: c.speed })
             Show.cue(32, 5.5, 0.7, to.to_u32())
         }
     }
@@ -342,20 +348,71 @@ priv fn Game.share(mut g: Game, pool: i32) needs { Show } {
     }
 }
 
+/// War: packs file out of their camps, and whatever gets through a maze goes on to that side's
+/// Heart.
+priv fn Game.clash(mut g: Game) needs { Show } {
+    let land = g.ground()
+    for s in 0..g.boards.len() {
+        while (try g.boards[s].away.pop()).ok() is .Some(c) {
+            let to: u64 = HEARTS + g.seats[s].team.to_u64()
+            g.road.push(Walker { c, from: s, to, d: 0.0, long: land.walk(s, to, 0.0).0, pace: c.speed })
+        }
+    }
+    let i: u64 = 0
+    while i < g.packs.len() {
+        let p = g.packs[i]
+        p.g.t -= DT
+        while p.g.t <= 0.0 && p.g.left > 0 {
+            let c = g.boards[p.to].hatch(p.g.kind, p.g.elem, p.g.hp, p.g.bounty, ENTRY.to_u32(), 0.0, 0.0, false)
+            // One road to the maze, and one more from there to the Heart.
+            c.hops = 2
+            let long: f32 = land.walk(p.from, p.to, 0.0).0
+            g.road.push(Walker { c, from: p.from, to: p.to, d: 0.0, long, pace: long / land.march(p.to) })
+            p.g.left -= 1
+            p.g.t += p.g.gap
+        }
+        if p.g.left == 0 {
+            // In order, so that every machine agrees on who sets out first.
+            for k in (i + 1)..g.packs.len() { g.packs[k - 1] = g.packs[k] }
+            g.packs.truncate(g.packs.len() - 1)
+        } else {
+            g.packs[i] = p
+            i += 1
+        }
+    }
+    g.travel()
+}
+
+/// Something from maze `s` has reached the Heart.
+priv fn Game.strike(mut g: Game, s: u64, c: Creep) needs { Show } {
+    // Once one Heart is gone, nothing more can happen to the other.
+    for b in g.boards { if b.lives <= 0 { return } }
+    for k in 0..g.boards.len() {
+        if g.seats[k].team != g.seats[s].team { continue }
+        g.boards[k].lives -= creep_def(c.kind).lives
+        g.boards[k].beat = 1.0
+    }
+    g.boards[s].leaks += 1
+    let x: f32 = g.ground().heart_x(s)
+    Show.shake(0.35)
+    Show.cue(14, 5.5, 1.0, s.to_u32())
+    Show.burst(s.to_u32(), x, 0.7, 17.9, 24, 3.4, 0.09, (0.8, 0.02, 0.05), 1.0, true)
+}
+
 /// Everyone on the road takes a step, and comes in at the gate they were bound for.
-priv fn Game.travel(mut g: Game) {
+priv fn Game.travel(mut g: Game) needs { Show } {
     let i: u64 = 0
     while i < g.road.len() {
         let w = g.road[i]
         let c = w.c
-        w.d += c.speed * DT
-        c.phase += if c.kind == BAT { DT * (1.6 + c.speed * 0.7) } else { c.speed * DT / (rig.stride_of(c.kind) * bulk(c.kind, c.prize)) }
+        w.d += w.pace * DT
+        c.phase += if c.kind == BAT { DT * (1.6 + w.pace * 0.7) } else { w.pace * DT / (rig.stride_of(c.kind) * bulk(c.kind, c.prize)) }
         c.flash = 0.0
         c.jolt = 0.0
         c.busy = 0.0
         w.c = c
         if w.d >= w.long {
-            g.boards[w.to].receive(c, arrival(g.boards.len(), w.from, w.to))
+            if w.to >= HEARTS { g.strike(w.from, c) } else { g.boards[w.to].receive(c, if w.from >= CAMPS { ENTRY } else { arrival(g.boards.len(), w.from, w.to) }) }
             // In order, so that every machine agrees on who comes in first.
             for k in (i + 1)..g.road.len() { g.road[k - 1] = g.road[k] }
             g.road.truncate(g.road.len() - 1)
@@ -372,30 +429,22 @@ priv fn Game.judge(mut g: Game) needs { Show } {
         g.boards[0].picks = 0
         return
     }
-    if g.mode == VERSUS {
-        let last: u32 = 99
-        let many: bool = false
+    if g.fights() {
         for s in 0..g.boards.len() {
-            if g.boards[s].lives <= 0 && !g.boards[s].fallen {
-                g.boards[s].fall()
-            }
-            if !g.boards[s].fallen {
-                if last != 99 && last != g.seats[s].team { many = true }
-                last = g.seats[s].team
-            }
+            if g.boards[s].lives > 0 { continue }
+            let won: u32 = 1 - g.seats[s].team
+            g.over = if g.mode == VERSUS { 10 + won } else { won + 1 }
         }
-        if !many { g.over = 10 + (if last == 99 { 0 } else { last }) }
     } else {
-        if g.boards[0].lives <= 0 || (g.boards[0].doomed && !g.fights() && !g.endless) { g.over = 2 }
-        if g.mode == WAR && g.over == 0 && g.boards[1].lives <= 0 { g.over = 1 }
-        if !g.fights() && g.over == 0 && !g.endless && g.boards[0].wave >= LAST_WAVE && g.mode != DEMO {
+        if g.boards[0].lives <= 0 || (g.boards[0].doomed && !g.endless) { g.over = 2 }
+        if g.over == 0 && !g.endless && g.boards[0].wave >= LAST_WAVE && g.mode != DEMO {
             let done: bool = !g.busy() && g.road.len() == 0
             for b in g.boards { if b.live > 0 { done = false } }
             if done { g.over = 1 }
         }
     }
     // The end of a Heart has a sound of its own, and whoever draws it plays that.
-    if g.over != 0 && g.over != 2 && g.mode != WAR { Show.cue(33, 5.5, 1.0, 0) }
+    if g.over == 1 && !g.fights() { Show.cue(33, 5.5, 1.0, 0) }
 }
 
 /// How the match stands for one player: 0 still on, 1 won, 2 lost.
@@ -415,6 +464,7 @@ pub fn Game.digest(g: Game) -> u64 {
         h = ((h ^ b.gold.to_bits().to_u64()) * 0x100000001b3 ^ b.kills.to_u64()) * 0x100000001b3
         h = ((h ^ b.lives.to_u32().to_u64()) * 0x100000001b3 ^ b.towers.len()) * 0x100000001b3
     }
+    for p in g.packs { h = (h ^ p.g.t.to_bits().to_u64() ^ p.to) * 0x100000001b3 }
     for w in g.road { h = (h ^ w.d.to_bits().to_u64() ^ w.to) * 0x100000001b3 }
     h
 }
@@ -463,16 +513,40 @@ test "a leak walks on down to the Heart before it costs a life" {
     }
 }
 
-test "the last team standing wins" {
+test "a team shares one Heart, and what gets through any of its mazes walks there first" {
     provide { Show.None } {
-        let g = Game.party(VERSUS, 9, 2, [0u32, 16, 2, 18])
-        assert g.foe(0) == .Some(1u64)
-        g.boards[1].lives = 0
-        g.step()
-        assert g.boards[1].fallen && g.over == 0 && g.foe(0) == .Some(3u64)
-        g.boards[3].lives = 0
+        let g = Game.party(VERSUS, 9, 2, [0u32, 0, 0, 0, 0, 0])
+        assert g.foe(0) == .Some(3u64) && g.foe(5) == .Some(2u64) && g.seats[2].team == 0 && g.seats[3].team == 1
+        let full: i32 = g.boards[0].lives
+        g.boards[3].add_creep(BRUTE, NO_ELEM, 900.0, 0.0, EXIT.to_u32() - 11, 5.5, 15.5, false)
+        let on_road: bool = false
+        for _: u32 in 0..1800 {
+            g.step()
+            for w in g.road { if w.to == HEARTS + 1 { on_road = true } }
+            if g.road.len() > 0 { assert g.boards[4].lives == full }
+        }
+        assert on_road && g.boards[3].leaks == 1
+        for s: u64 in 0..6 { assert g.boards[s].lives == (if s < 3 { full } else { full - 1 }) }
+        for s: u64 in 3..6 { g.boards[s].lives = 0 }
         g.step()
         assert g.over == 10 && g.result(2) == 1 && g.result(3) == 2
+    }
+}
+
+test "a pack marches from its camp to the lane it was sent at" {
+    provide { Show.None } {
+        let g = Game.party(VERSUS, 9, 2, [0u32, 0, 0, 0])
+        g.boards[1].gold = 500.0
+        // At the lane across, then at the other one by name, and never at a friend.
+        g.act(1, 7, 1, 0)?
+        g.act(1, 7, 1 | (3 << 4), 0)?
+        g.act(1, 7, 1 | (1 << 4), 0)?
+        assert g.boards[1].income == 14.0 + 3.0 * send_def(1).income && g.packs.len() == 3
+        for _: u32 in 0..150 { g.step() }
+        assert g.packs.len() == 0 && g.road.len() == 12 && g.boards[2].live + g.boards[3].live == 0
+        for w in g.road { assert w.from == CAMPS }
+        for _: u32 in 0..700 { g.step() }
+        assert g.road.len() == 0 && g.boards[2].live == 4 && g.boards[3].live == 8 && g.boards[0].live == 0
     }
 }
 

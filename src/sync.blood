@@ -454,8 +454,7 @@ pub struct Net { games: Vec<Game>, links: Vec<Link>, up: Vec<bool>, mail: Vec<Ma
 
 pub fn Net.new(mode: u32, n: u64, seed: u64, loss: f32, lag: f32) -> Net {
     let t = Net { games: [], links: [], up: [], mail: [], dice: std.rand.seeded(seed), now: 0.0, loss, lag, seats: [], mended: 0, eyes: [], looks: [], chance: std.rand.seeded(seed ^ 0xe7e) }
-    let seats: Vec<u32> = []
-    for s in 0..n { seats.push(if mode == VERSUS { (s.to_u32() % 2) << 4 } else { 0 }) }
+    let seats: Vec<u32> = Vec.filled<u32>(n, 0)
     t.seats = seats.clone()
     for s in 0..n {
         t.games.push(Game.party(mode, seed, 1, seats))
@@ -609,7 +608,7 @@ test "a player who drops is replaced, and can come back" {
     t.run(12.0)
     assert t.agree() && t.games[0].seats[2].bot == 2 && t.games[3].seats[2].bot == 2
     // They load the page again, knowing nothing but which seat was theirs.
-    t.games[2] = Game.party(VERSUS, 8, 1, [0u32, 16, 0, 16])
+    t.games[2] = Game.party(VERSUS, 8, 1, [0u32, 0, 0, 0])
     t.links[2] = Link.new(2, 4, true)
     t.up[2] = true
     t.run(25.0)

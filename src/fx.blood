@@ -147,8 +147,34 @@ pub fn Fx.lay(mut fx: Fx, move c: Corpse) {
     fx.corpses.push(c)
 }
 
-/// A soft, ragged splash on the stain map. `ch` 0 is blood and 1 is trodden snow.
+/// A splash on the stain map. `ch` 0 is blood and 1 is trodden snow. Blood lands as a ragged pool
+/// with drops flung out round it; a drop on its own, and a footprint, are only round.
 pub fn Fx.splat(mut fx: Fx, side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u64) {
+    if ch != 0 || r < 0.2 {
+        fx.dab(side, x, z, r, amount, ch)
+        return
+    }
+    fx.dab(side, x, z, r * 0.62, amount, 0)
+    for _ in 0..6 {
+        let a: f32 = fx.rng.unit_f32() * 6.2832
+        let d: f32 = r * (0.3 + fx.rng.unit_f32() * 0.45)
+        fx.dab(side, x + a.cos() * d, z + a.sin() * d, r * (0.16 + fx.rng.unit_f32() * 0.28), amount, 0)
+    }
+    // Each flung drop leaves a tail pointing back at the middle.
+    for _ in 0..(3 + (r * 9.0).to_u32()) {
+        let a: f32 = fx.rng.unit_f32() * 6.2832
+        let u: f32 = fx.rng.unit_f32()
+        let d: f32 = r * (0.85 + u * u * 1.15)
+        let w: f32 = std.f32.max(r * (0.16 - u * 0.09), 0.035)
+        for i: u32 in 0..4 {
+            let k: f32 = i.to_f32() * 0.25
+            fx.dab(side, x + a.cos() * d * (1.0 - k * 0.34), z + a.sin() * d * (1.0 - k * 0.34), w * (1.0 - k * 0.62), amount, 0)
+        }
+    }
+}
+
+/// One round, soft-edged dab.
+priv fn Fx.dab(mut fx: Fx, side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u64) {
     if r <= 0.0 { return }
     let cx: f32 = (x + 1.0) * STAIN_PER
     let cz: f32 = (z + 1.0) * STAIN_PER
@@ -291,7 +317,13 @@ pub fn Fx.step(mut fx: Fx, dt: f32) {
         p.y += p.vy * dt
         p.z += p.vz * dt
         let landed: bool = p.y < 0.02 && p.vy < 0.0
-        if landed && p.wet { fx.splat(p.side, p.x, p.z, 0.05 + p.size * 1.1, 0.55, 0) }
+        if landed && p.wet {
+            // It hits at a slant and smears the way it was going.
+            let r: f32 = 0.028 + p.size * 0.62
+            fx.dab(p.side, p.x, p.z, r, 0.7, 0)
+            fx.dab(p.side, p.x + p.vx * 0.022, p.z + p.vz * 0.022, r * 0.72, 0.6, 0)
+            fx.dab(p.side, p.x + p.vx * 0.045, p.z + p.vz * 0.045, r * 0.42, 0.55, 0)
+        }
         if p.life <= 0.0 || landed {
             let last: u64 = fx.bits.len() - 1
             fx.bits[i] = fx.bits[last]

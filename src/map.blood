@@ -1,16 +1,15 @@
-/// The map of a shared match: what stands on it, where its fires burn, and which ground is paved.
+/// The map of a match: what stands on it, where its fires burn, and which ground is paved.
 namespace props
 
 /// The part of the ground the paving picture covers, and how fine it is.
-pub const MAP_X: f32 = -8.0
-pub const MAP_Z: f32 = -8.0
-pub const MAP_W: u64 = 192
+pub const MAP_X: f32 = -16.0
+pub const MAP_Z: f32 = -16.0
+pub const MAP_W: u64 = 240
 pub const MAP_H: u64 = 456
 pub const MAP_FINE: f32 = 3.0
 
 /// How far (x, z) is from the middle of the nearest road.
-fn off_road(n: u64, roads: Vec<(f32, f32, f32, f32)>, x: f32, z: f32) -> f32 {
-    let _ = n
+fn off_road(roads: Vec<(f32, f32, f32, f32)>, x: f32, z: f32) -> f32 {
     let near: f32 = 999.0
     for r in roads {
         let dx: f32 = std.f32.max(std.f32.max(r.0 - x, x - r.2), 0.0)
@@ -21,24 +20,21 @@ fn off_road(n: u64, roads: Vec<(f32, f32, f32, f32)>, x: f32, z: f32) -> f32 {
 }
 
 /// Every stretch of road, as the box its middle line runs through.
-fn stretches(n: u64) -> Vec<(f32, f32, f32, f32)> {
+fn stretches(l: maul.Ground) -> Vec<(f32, f32, f32, f32)> {
     let out: Vec<(f32, f32, f32, f32)> = []
-    for a in 0..n {
-        for right in [false, true] {
-            let .Some(b) = maul.below(n, a, right) else { continue }
-            let c = maul.corners(n, a, b)
-            for i in 1..c.len() { out.push((std.f32.min(c[i - 1].0, c[i].0), std.f32.min(c[i - 1].1, c[i].1), std.f32.max(c[i - 1].0, c[i].0), std.f32.max(c[i - 1].1, c[i].1))) }
-        }
+    for c in l.roads() {
+        for i in 1..c.len() { out.push((std.f32.min(c[i - 1].0, c[i].0), std.f32.min(c[i - 1].1, c[i].1), std.f32.max(c[i - 1].0, c[i].0), std.f32.max(c[i - 1].1, c[i].1))) }
     }
     out
 }
 
-/// How far (x, z) is outside the nearest maze and the walls round it.
-fn off_maze(n: u64, x: f32, z: f32) -> f32 {
+/// How far (x, z) is outside the nearest maze and the walls round it, or a Heart.
+fn off_maze(l: maul.Ground, x: f32, z: f32) -> f32 {
     let near: f32 = 999.0
-    for s in 0..n {
-        let c = maul.corner_of(n, s)
-        let foot: f32 = if s == n - 1 { 20.6 } else { 17.4 }
+    for h in l.hearts() { near = std.f32.min(near, std.f32.max(std.f32.max((x - h.0).abs(), (z - h.1).abs()) - 2.6, 0.0)) }
+    for s in 0..l.n {
+        let c = l.corner(s)
+        let foot: f32 = if l.keeps(s) { 20.6 } else { 17.4 }
         let dx: f32 = std.f32.max(std.f32.max(c.0 - 1.9 - x, x - c.0 - 12.9), 0.0)
         let dz: f32 = std.f32.max(std.f32.max(c.1 - 2.2 - z, z - c.1 - foot), 0.0)
         near = std.f32.min(near, std.f32.hypot(dx, dz))
@@ -47,7 +43,10 @@ fn off_maze(n: u64, x: f32, z: f32) -> f32 {
 }
 
 /// The fires that light the roads.
-pub fn road_fires(n: u64) -> Vec<(f32, f32)> {
+pub fn road_fires(l: maul.Ground) -> Vec<(f32, f32)> {
+    if l.war { return war_fires(l) }
+    let n: u64 = l.n
+    let roads = stretches(l)
     let out: Vec<(f32, f32)> = []
     for a in 0..n {
         for right in [false, true] {
@@ -67,7 +66,7 @@ pub fn road_fires(n: u64) -> Vec<(f32, f32)> {
                 list.push((p.0 + 5.5 + way * 10.0, bend + 1.7))
             }
             for f in list {
-                let clear: bool = off_road(n, stretches(n), f.0, f.1) > 1.3
+                let clear: bool = off_road(roads, f.0, f.1) > 1.3
                 for o in out { if std.f32.hypot(o.0 - f.0, o.1 - f.1) < 1.6 { clear = false } }
                 if clear { out.push(f) }
             }
@@ -76,18 +75,44 @@ pub fn road_fires(n: u64) -> Vec<(f32, f32)> {
     out
 }
 
-/// Everything standing on the map of a team of `n`.
-pub fn map_stands(n: u64) -> Vec<Stand> {
+/// In War they stand along the way the packs come, and by each Heart.
+priv fn war_fires(l: maul.Ground) -> Vec<(f32, f32)> {
+    let roads = stretches(l)
+    let out: Vec<(f32, f32)> = []
+    let list: Vec<(f32, f32)> = []
+    for h in l.hearts() {
+        list.push((h.0 - 3.9, h.1 + 2.3))
+        list.push((h.0 + 3.9, h.1 + 2.3))
+    }
+    for r in roads {
+        let long: f32 = r.2 - r.0 + r.3 - r.1
+        if long < 9.0 { continue }
+        let k: f32 = 3.0
+        while k < long {
+            for side in [-1.7f32, 1.7] { list.push(if r.2 > r.0 { (r.0 + k, r.1 + side) } else { (r.0 + side, r.1 + k) }) }
+            k += 8.0
+        }
+    }
+    for f in list {
+        let clear: bool = off_road(roads, f.0, f.1) > 1.5 && off_maze(l, f.0, f.1) > 0.3
+        for o in out { if std.f32.hypot(o.0 - f.0, o.1 - f.1) < 5.0 { clear = false } }
+        if clear { out.push(f) }
+    }
+    out
+}
+
+/// Everything standing on a map.
+pub fn map_stands(l: maul.Ground) -> Vec<Stand> {
     let out: Vec<Stand> = []
-    let roads = stretches(n)
+    let roads = stretches(l)
     let right: f32 = 0.0
     let foot: f32 = 0.0
-    for s in 0..n {
-        let c = maul.corner_of(n, s)
+    for s in 0..l.n {
+        let c = l.corner(s)
         right = std.f32.max(right, c.0 + 11.0)
         foot = std.f32.max(foot, c.1 + 17.0)
-        let door: u64 = maul.door_of(n, s)
-        let (_north, west, east) = maul.openings(n, s)
+        let door: u64 = l.door(s)
+        let (_north, west, east) = l.open(s)
         if door == maul.LEFT_DOOR || door == maul.RIGHT_DOOR {
             // A smaller gate let into the side wall, turned a little toward the viewer.
             let turn: f32 = if door == maul.LEFT_DOOR { 1.08 } else { -1.08 }
@@ -98,69 +123,236 @@ pub fn map_stands(n: u64) -> Vec<Stand> {
             if door != maul.ENTRY && (d.id == GATE || d.id == PORTAL) { continue }
             // An opening wherever something comes through a wall.
             if d.z > 1.7 && d.z < 5.5 && ((west && (d.x + 0.45).abs() < 0.3) || (east && (d.x - 11.45).abs() < 0.3)) { continue }
-            let part: bool = d.id == GATE || d.id == PORTAL || d.id == POST || d.id == WALL || d.id == WALL_LOW || (d.id == ALTAR && s == n - 1)
+            let part: bool = d.id == GATE || d.id == PORTAL || d.id == POST || d.id == WALL || d.id == WALL_LOW
             if part { out.push(Stand { x: d.x + c.0, z: d.z + c.1, ..d }) }
         }
     }
-    for f in road_fires(n) { out.push(Stand { id: POST, x: f.0, y: 0.0, z: f.1, yaw: 0.0, scale: 0.94 }) }
-    let rng = std.rand.seeded(29)
-    let area: f32 = (right + 22.0) * (foot + 24.0)
-    for _ in 0..(area * 0.17).to_u32() {
-        let x: f32 = rng.range_f32(-11.0, right + 11.0)
-        let z: f32 = rng.range_f32(-11.0, foot + 13.0)
-        let r: f32 = rng.unit_f32()
-        let turn: f32 = rng.unit_f32()
-        let size: f32 = 0.8 + rng.unit_f32() * 0.5
-        let far: f32 = std.f32.min(off_maze(n, x, z), off_road(n, roads, x, z) - 1.5)
-        if far < 0.55 { continue }
-        // Low things beside the lanes, and trees only where they can't hide one.
-        let hides: bool = off_maze(n, x, z - 3.0) < 1.2 || off_road(n, roads, x, z - 2.5) < 2.4
-        let id: u32 = if far < 2.4 || hides { if r < 0.5 { GRAVE } else if r < 0.9 { ROCK } else { COLUMN } } else if r < 0.42 { PINE } else if r < 0.74 { PINE_TALL } else if r < 0.86 { SNAG } else { ROCK }
-        out.push(Stand { id, x, y: -0.04, z, yaw: if id == GRAVE { (turn - 0.5) * 0.7 } else { turn * 6.28 }, scale: size })
+    for h in l.hearts() { out.push(Stand { id: ALTAR, x: h.0, y: 0.0, z: h.1, yaw: 0.0, scale: 1.0 }) }
+    if l.war {
+        for team: u32 in 0..2 {
+            let c = l.camp(team)
+            for id in [GATE, PORTAL] { out.push(Stand { id, x: c.0, y: 0.0, z: c.1, yaw: c.2, scale: 0.8 }) }
+        }
+    }
+    for f in road_fires(l) { out.push(Stand { id: POST, x: f.0, y: 0.0, z: f.1, yaw: 0.0, scale: 0.94 }) }
+    camps(l, mut out)
+    wilds(l, roads, right, foot, mut out)
+    out
+}
+
+/// The bonfires of the two camps in War.
+pub fn camp_fires(l: maul.Ground) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    if !l.war { return out }
+    for team: u32 in 0..2 {
+        let c = l.camp(team)
+        out.push((c.0, c.1 + 5.4))
     }
     out
 }
 
-/// Two bytes for each spot: how bare the wind and the feet have swept it, 255 for the middle of a
-/// lane, and how deep in the wilds it lies.
-pub fn paving(n: u64, mut out: [u8]) {
-    let roads = stretches(n)
+/// What a side brings to a war: its banners at the foot of every lane and beside its Heart, and a
+/// camp of stakes and bonfires round the gate its packs come out of.
+fn camps(l: maul.Ground, mut out: Vec<Stand>) {
+    if !l.war { return }
+    for s in 0..l.n {
+        let c = l.corner(s)
+        let id: u32 = if l.side(s).0 == 0 { RED_BANNER } else { BLUE_BANNER }
+        for x in [-1.35f32, 12.35] { out.push(Stand { id, x: c.0 + x, y: 0.0, z: c.1 + 15.0, yaw: 0.0, scale: 0.92 }) }
+        if l.keeps(s) {
+            for x in [-2.5f32, 2.5] { out.push(Stand { id, x: c.0 + l.heart_x(s) + x, y: 0.0, z: c.1 + 20.9, yaw: 0.0, scale: 0.8 }) }
+        }
+    }
+    for team: u32 in 0..2 {
+        let c = l.camp(team)
+        let id: u32 = if team == 0 { RED_BANNER } else { BLUE_BANNER }
+        // Which way is out, away from the road.
+        let far: f32 = if team == 0 { -1.0 } else { 1.0 }
+        for z in [-1.0f32, 1.0] {
+            out.push(Stand { id, x: c.0 - far * 0.5, y: 0.0, z: c.1 + z * 2.5, yaw: 0.0, scale: 1.0 })
+            for i: u32 in 0..3 {
+                let k: f32 = i.to_f32()
+                out.push(Stand { id: PALISADE, x: c.0 + far * (0.5 - k * 0.42), y: 0.0, z: c.1 + z * (3.6 + k * 1.42), yaw: far * (1.5708 - z * (0.12 + k * 0.26)), scale: 0.95 + k * 0.05 })
+            }
+        }
+    }
+    for f in camp_fires(l) { out.push(Stand { id: PYRE, x: f.0, y: 0.0, z: f.1, yaw: f.0, scale: 1.0 }) }
+}
+
+/// How thickly something grows at a spot: patches some `size` across, from 0 to 1.
+priv fn patch(x: f32, z: f32, size: f32, salt: u32) -> f32 {
+    let n: u32 = (128.0 / size).to_u32()
+    surface.grain((x + 40.0) / 128.0, (z + 40.0) / 128.0, n, n, salt) * 0.72 + surface.grain((x + 40.0) / 128.0, (z + 40.0) / 128.0, n * 3, n * 3, salt + 1) * 0.28
+}
+
+/// Everything beyond the walls: stands of spruce with clearings between them, dead grass, stones,
+/// small graveyards, and now and then the bones of something huge.
+fn wilds(l: maul.Ground, roads: Vec<(f32, f32, f32, f32)>, right: f32, foot: f32, mut out: Vec<Stand>) {
+    let rng = std.rand.seeded(29)
+    let taken: Vec<(f32, f32, f32)> = []
+    for s in out { if s.id == GATE || s.id == PALISADE || s.id == PYRE || s.id == RED_BANNER || s.id == BLUE_BANNER || s.id == POST { taken.push((s.x, s.z, if s.id == GATE { 2.6 * s.scale } else { 0.95 })) } }
+    // The bones, clear of every lane but near enough to be seen from one.
+    let bones: u32 = 0
+    for _ in 0..500 {
+        let x: f32 = rng.range_f32(-6.0, right + 6.0)
+        let z: f32 = rng.range_f32(-4.0, foot + 7.0)
+        let far: f32 = std.f32.min(off_maze(l, x, z), off_road(roads, x, z) - 1.0)
+        if bones == (if l.n > 1 { 3 } else { 1 }) || far < 3.0 || far > 4.6 || off_maze(l, x, z - 3.5) < 1.4 || off_road(roads, x, z - 3.5) < 2.0 { continue }
+        let clear: bool = true
+        for t in taken { if std.f32.hypot(t.0 - x, t.1 - z) < t.2 + 3.2 || (t.2 > 3.0 && std.f32.hypot(t.0 - x, t.1 - z) < 26.0) { clear = false } }
+        if !clear { continue }
+        bones += 1
+        taken.push((x, z, 3.1))
+        out.push(Stand { id: RIBS, x, y: -0.12, z, yaw: rng.range_f32(-0.9, 0.9) + (if x < right * 0.5 { 0.5 } else { -0.5 }), scale: 0.92 })
+    }
+    // Graveyards: a few short rows, set by hand and since then gone crooked.
+    let yards: u32 = 0
+    for _ in 0..500 {
+        let x: f32 = rng.range_f32(-5.0, right + 5.0)
+        let z: f32 = rng.range_f32(-2.0, foot + 6.0)
+        if yards == (if l.n > 1 { 2 + (l.n / 2).to_u32() } else { 1 }) || off_maze(l, x, z) < 1.2 || off_road(roads, x, z) < 2.2 { continue }
+        let clear: bool = true
+        for t in taken { if std.f32.hypot(t.0 - x, t.1 - z) < t.2 + 2.1 || (t.2 == 1.9 && std.f32.hypot(t.0 - x, t.1 - z) < 9.0) { clear = false } }
+        if !clear { continue }
+        yards += 1
+        taken.push((x, z, 1.9))
+        for i: u32 in 0..8 {
+            let gx: f32 = x + ((i % 4).to_f32() - 1.5) * 0.92 + rng.range_f32(-0.1, 0.1)
+            let gz: f32 = z + ((i / 4).to_f32() - 0.5) * 1.75 + rng.range_f32(-0.12, 0.12)
+            if rng.unit_f32() < 0.18 || off_maze(l, gx, gz) < 0.6 || off_road(roads, gx, gz) < 1.7 { continue }
+            out.push(Stand { id: if rng.unit_f32() < 0.3 { CROSS } else { GRAVE }, x: gx, y: -0.02, z: gz, yaw: rng.range_f32(-0.16, 0.16), scale: 0.88 + rng.unit_f32() * 0.22 })
+        }
+    }
+    let step: f32 = 0.98
+    for j: u32 in 0..((foot + 29.0) / step).to_u32() {
+        for i: u32 in 0..((right + 29.0) / step).to_u32() {
+            let x: f32 = -14.5 + (i.to_f32() + rng.unit_f32()) * step
+            let z: f32 = -14.5 + (j.to_f32() + rng.unit_f32()) * step
+            let a: f32 = rng.unit_f32()
+            let b: f32 = rng.unit_f32()
+            let turn: f32 = rng.unit_f32() * 6.28
+            let far: f32 = std.f32.min(off_maze(l, x, z), off_road(roads, x, z) - 1.5)
+            if far < 0.5 { continue }
+            let clear: bool = true
+            for t in taken { if std.f32.hypot(t.0 - x, t.1 - z) < t.2 { clear = false } }
+            if !clear { continue }
+            // Low things beside the lanes, and trees only where they can't hide one.
+            let hides: bool = off_maze(l, x, z - 3.2) < 1.3 || off_maze(l, x, z - 1.6) < 1.0 || off_road(roads, x, z - 2.7) < 2.3
+            let wood: f32 = patch(x, z, 5.5, 51) + std.f32.smoothstep(2.0, 10.0, far) * 0.22
+            if !hides && far > 1.5 && a < std.f32.smoothstep(0.45, 0.66, wood) * 0.72 {
+                let id: u32 = if b < 0.36 { PINE } else if b < 0.76 { PINE_TALL } else { SPIRE }
+                let near: bool = off_maze(l, x, z - 4.6) < 1.0
+                out.push(Stand { id: if near { PINE } else { id }, x, y: -0.05, z, yaw: turn, scale: 0.72 + b * 0.16 + rng.unit_f32() * 0.42 })
+                continue
+            }
+            let grass: f32 = patch(x, z, 3.2, 77)
+            let id: u32 = if a < 0.035 { ROCK } else if a < 0.048 && far < 4.0 { COLUMN } else if a < 0.062 && !hides { SNAG } else if a > 1.0 - std.f32.smoothstep(0.47, 0.68, grass) * 0.62 { SCRUB } else { continue }
+            out.push(Stand { id, x, y: if id == ROCK { -0.09 } else { -0.03 }, z, yaw: if id == SCRUB { (b - 0.5) * 0.9 } else { turn }, scale: if id == ROCK { 0.4 + b * b * 1.1 } else { 0.8 + b * 0.5 } })
+        }
+    }
+}
+
+/// The version of a model to draw when it is far off.
+pub fn from_afar(id: u32) -> u32 { if id == PINE { PINE_FAR } else if id == PINE_TALL { TALL_FAR } else if id == SPIRE { SPIRE_FAR } else { id } }
+
+/// How far the dark at the foot of a thing reaches, and how dark it is.
+priv fn footing(id: u32) -> (f32, f32) {
+    match id {
+        0 => (0.95, 0.62),
+        1 => (1.25, 0.68),
+        12 => (1.15, 0.68),
+        2 => (0.45, 0.5),
+        3 => (0.62, 0.62),
+        4 => (0.5, 0.55),
+        5 => (0.45, 0.45),
+        6 => (0.62, 0.6),
+        9 => (2.3, 0.6),
+        10 => (0.42, 0.55),
+        21 => (0.25, 0.4),
+        11 => (0.5, 0.6),
+        17 => (0.28, 0.45),
+        18 => (0.28, 0.45),
+        22 => (1.0, 0.6),
+        16 => (0.36, 0.25),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// Four bytes for each spot: how much of a maze's floor it is, how deep in the wilds it lies, how
+/// much of a road it is, and how much light reaches the ground there past whatever stands on it.
+pub fn paving(l: maul.Ground, mut out: [u8]) {
+    let roads = stretches(l)
+    if out.len() < MAP_W * MAP_H * 4 { return }
+    let high: f32 = 0.0
+    for s in 0..l.n { high = std.f32.max(high, l.corner(s).1 + 40.0) }
     for j in 0..MAP_H {
+        let z: f32 = MAP_Z + (j.to_f32() + 0.5) / MAP_FINE
         for i in 0..MAP_W {
-            if (j * MAP_W + i) * 2 + 1 >= out.len() { return }
+            let o: u64 = (j * MAP_W + i) * 4
+            out[o + 3] = 255
+            if z > high || i == 0 || j == 0 || i == MAP_W - 1 {
+                // The last row and column go on for ever.
+                out[o] = 0
+                out[o + 1] = 255
+                out[o + 2] = 0
+                continue
+            }
             let x: f32 = MAP_X + (i.to_f32() + 0.5) / MAP_FINE
-            let z: f32 = MAP_Z + (j.to_f32() + 0.5) / MAP_FINE
-            let k: f32 = 1.0 - std.f32.smoothstep(0.9, 2.1, off_road(n, roads, x, z))
-            for s in 0..n {
-                let c = maul.corner_of(n, s)
+            let k: f32 = 0.0
+            for s in 0..l.n {
+                let c = l.corner(s)
                 let u: f32 = x - c.0
                 let v: f32 = z - c.1
                 let a: f32 = std.f32.smoothstep(-0.7, 0.5, u) * (1.0 - std.f32.smoothstep(10.5, 11.7, u))
                 let b: f32 = std.f32.smoothstep(-1.2, 0.3, v) * (1.0 - std.f32.smoothstep(16.8, 18.6, v))
                 k = std.f32.max(k, a * b)
             }
-            let far: f32 = std.f32.min(off_maze(n, x, z), off_road(n, roads, x, z) - 0.8)
-            // The last row and column go on for ever.
-            if i == 0 || j == 0 || i == MAP_W - 1 || j == MAP_H - 1 { far = 99.0 }
-            out[(j * MAP_W + i) * 2] = (k * 255.0).to_u8()
-            out[(j * MAP_W + i) * 2 + 1] = (std.f32.smoothstep(0.4, 6.5, far) * 255.0).to_u8()
+            let road: f32 = off_road(roads, x, z)
+            let far: f32 = std.f32.min(off_maze(l, x, z), road - 0.8)
+            out[o] = (k * 255.0).to_u8()
+            out[o + 1] = (std.f32.smoothstep(1.5, 10.5, far) * 255.0).to_u8()
+            out[o + 2] = ((1.0 - std.f32.smoothstep(0.35, 1.75, road)) * 255.0).to_u8()
+        }
+    }
+    for s in map_stands(l) {
+        let (r, dark) = footing(s.id)
+        if r == 0.0 { continue }
+        let reach: f32 = r * s.scale * MAP_FINE + 0.7
+        let cx: f32 = (s.x - MAP_X) * MAP_FINE - 0.5
+        let cz: f32 = (s.z - MAP_Z) * MAP_FINE - 0.5
+        let j: i32 = (cz - reach).to_i32()
+        while j <= (cz + reach).to_i32() + 1 {
+            let i: i32 = (cx - reach).to_i32()
+            while i <= (cx + reach).to_i32() + 1 {
+                if i >= 0 && j >= 0 && i < MAP_W.to_i32() && j < MAP_H.to_i32() {
+                    let d: f32 = std.f32.hypot(i.to_f32() - cx, j.to_f32() - cz) / reach
+                    let o: u64 = (j.to_u64() * MAP_W + i.to_u64()) * 4 + 3
+                    let w: f32 = 1.0 - dark * (1.0 - std.f32.smoothstep(0.25, 1.0, d))
+                    out[o] = (out[o].to_f32() * w).to_u8()
+                }
+                i += 1
+            }
+            j += 1
         }
     }
 }
 
 test "nothing stands in a lane or on a road, and the picture covers the biggest map" {
-    for n: u64 in 1..10 {
-        let roads = stretches(n)
-        for s in map_stands(n) {
-            if s.id == GATE || s.id == PORTAL || s.id == ALTAR { continue }
-            assert off_road(n, roads, s.x, s.z) > 1.2
-            for k in 0..n {
-                let c = maul.corner_of(n, k)
+    let all: Vec<maul.Ground> = []
+    for n: u64 in 1..10 { all.push(maul.Ground { n, war: false }) }
+    for k: u64 in 1..(maul.SIDE_MOST + 1) { all.push(maul.Ground { n: k * 2, war: true }) }
+    for l in all {
+        let roads = stretches(l)
+        for s in map_stands(l) {
+            if s.id == GATE || s.id == PORTAL || s.id == ALTAR || s.id == RIBS { continue }
+            assert off_road(roads, s.x, s.z) > 1.2
+            for k in 0..l.n {
+                let c = l.corner(k)
                 assert s.x - c.0 < -0.3 || s.x - c.0 > 11.3 || s.z - c.1 < -0.3 || s.z - c.1 > 17.2
             }
         }
-        for k in 0..n {
-            let c = maul.corner_of(n, k)
+        for k in 0..l.n {
+            let c = l.corner(k)
             assert c.0 + 12.0 < MAP_X + MAP_W.to_f32() / MAP_FINE && c.1 + 20.0 < MAP_Z + MAP_H.to_f32() / MAP_FINE
         }
     }

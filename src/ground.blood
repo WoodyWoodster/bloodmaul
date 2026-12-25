@@ -1,0 +1,151 @@
+/// The map a match is played on. In a shared match every maze leads down to one Heart. In War two
+/// teams hold a row each, their lanes face to face, and each row has a Heart at its foot. The packs
+/// a team sends come out of its camp, march round the outside, and go in at the other row's gates.
+namespace maul
+
+/// Where a road can end, or begin, besides at a maze: a team's Heart, or a team's camp.
+pub const HEARTS: u64 = 100
+pub const CAMPS: u64 = 200
+
+/// The most lanes a side can have in War.
+pub const SIDE_MOST: u64 = 3
+
+const WAR_GAP: f32 = 29.0
+/// How far above a row the road runs that packs come along, and how far out it turns the corner.
+const ABOVE: f32 = 4.6
+const OUTSIDE: f32 = 4.0
+const HEART_Z: f32 = 18.25
+
+@derive(Copy)
+pub struct Ground { n: u64, war: bool }
+
+pub fn Game.ground(g: Game) -> Ground { Ground { n: g.boards.len(), war: g.fights() } }
+
+/// How many lanes a side has.
+pub fn Ground.lanes(l: Ground) -> u64 { (l.n + 1) / 2 }
+
+/// The team that holds maze `s`, and which of its lanes that is, from the left.
+pub fn Ground.side(l: Ground, s: u64) -> (u32, u64) {
+    if !l.war { return (0, s) }
+    if s < l.lanes() { (0, s) } else { (1, s - l.lanes()) }
+}
+
+/// The column and row of maze `s`. In War the second team has the upper row.
+pub fn Ground.square(l: Ground, s: u64) -> (u32, u32) {
+    if !l.war { return square_of(l.n, s) }
+    let (team, lane) = l.side(s)
+    (lane.to_u32(), 1 - team)
+}
+
+pub fn Ground.row_gap(l: Ground) -> f32 { if l.war { WAR_GAP } else { ROW_GAP } }
+
+/// Where the top left corner of maze `s` lies.
+pub fn Ground.corner(l: Ground, s: u64) -> (f32, f32) {
+    let (col, row) = l.square(s)
+    (col.to_f32() * COL_GAP, row.to_f32() * l.row_gap())
+}
+
+/// How far across from maze `s` its Heart stands.
+pub fn Ground.heart_x(l: Ground, s: u64) -> f32 {
+    if !l.war { return 5.5 }
+    let (_team, lane) = l.side(s)
+    5.5 + ((l.lanes() - 1).to_f32() * 0.5 - lane.to_f32()) * COL_GAP
+}
+
+/// Does maze `s` answer for its Heart? One maze does for each.
+pub fn Ground.keeps(l: Ground, s: u64) -> bool {
+    if l.war { l.side(s).1 == (l.lanes() - 1) / 2 } else { s == l.n - 1 }
+}
+
+/// Every Heart on the map.
+pub fn Ground.hearts(l: Ground) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    for s in 0..l.n {
+        if l.keeps(s) { out.push((l.corner(s).0 + l.heart_x(s), l.corner(s).1 + HEART_Z)) }
+    }
+    out
+}
+
+/// The gate a team's packs come out of, and which way it is turned.
+pub fn Ground.camp(l: Ground, team: u32) -> (f32, f32, f32) {
+    let z: f32 = (1 - team).to_f32() * WAR_GAP + 3.5
+    let right: f32 = (l.lanes() - 1).to_f32() * COL_GAP + W.to_f32()
+    if team == 0 { (-(OUTSIDE + 2.1), z, 1.08) } else { (right + OUTSIDE + 2.1, z, -1.08) }
+}
+
+/// The corners of the road from `a` to `b`.
+pub fn Ground.way(l: Ground, a: u64, b: u64) -> Vec<(f32, f32)> {
+    if b >= HEARTS {
+        // From a maze's foot, down to the Heart or across to it.
+        let p = l.corner(a)
+        let x: f32 = p.0 + 5.5
+        let to: f32 = p.0 + l.heart_x(a)
+        let top: f32 = p.1 + H.to_f32() - 0.5
+        if x == to { return [(x, top), (x, p.1 + H.to_f32() + 0.6)] }
+        let bend: f32 = p.1 + H.to_f32() + 1.8
+        return [(x, top), (x, bend), (if to > x { to - 1.3 } else { to + 1.3 }, bend)]
+    }
+    if a >= CAMPS {
+        let team: u32 = (a - CAMPS).to_u32()
+        let c = l.camp(team)
+        let q = l.corner(b)
+        let turn: f32 = if team == 0 { c.0 + 2.1 } else { c.0 - 2.1 }
+        return [(if team == 0 { c.0 + 0.5 } else { c.0 - 0.5 }, c.1), (turn, c.1), (turn, q.1 - ABOVE), (q.0 + 5.5, q.1 - ABOVE), (q.0 + 5.5, q.1)]
+    }
+    corners(l.n, a, b)
+}
+
+/// How fast a pack marches, at most.
+const MARCH: f32 = 6.0
+
+/// Seconds from the camp to maze `s`. The upper row's camp is nearer to the lower row than the other
+/// way about, so its packs take their time.
+pub fn Ground.march(l: Ground, s: u64) -> f32 {
+    let there: f32 = l.walk(CAMPS + 1 - l.side(s).0.to_u64(), s, 0.0).0
+    let t: u64 = l.n - 1 - s
+    std.f32.max(there, l.walk(CAMPS + 1 - l.side(t).0.to_u64(), t, 0.0).0) / MARCH
+}
+
+/// How long the road from `a` to `b` is, and the point `d` along it with the way it runs there.
+pub fn Ground.walk(l: Ground, a: u64, b: u64, d: f32) -> (f32, f32, f32, f32) { along(l.way(a, b), d) }
+
+/// Every road there is.
+pub fn Ground.roads(l: Ground) -> Vec<Vec<(f32, f32)>> {
+    let out: Vec<Vec<(f32, f32)>> = []
+    for s in 0..l.n {
+        if l.war {
+            let team: u64 = l.side(s).0.to_u64()
+            out.push(l.way(s, HEARTS + team))
+            out.push(l.way(CAMPS + 1 - team, s))
+            continue
+        }
+        for right in [false, true] {
+            if below(l.n, s, right) is .Some(t) { out.push(l.way(s, t)) }
+        }
+    }
+    out
+}
+
+/// The cell where maze `s`'s own creeps come in, and whether anything comes in at its top, or
+/// through its left and right walls.
+pub fn Ground.door(l: Ground, s: u64) -> u64 { if l.war { ENTRY } else { door_of(l.n, s) } }
+pub fn Ground.open(l: Ground, s: u64) -> (bool, bool, bool) { if l.war { (true, false, false) } else { openings(l.n, s) } }
+
+test "in War the two sides are the same, turned about" {
+    for k: u64 in 1..(SIDE_MOST + 1) {
+        let l = Ground { n: k * 2, war: true }
+        assert l.hearts().len() == 2
+        for s in 0..k {
+            let mate: u64 = k * 2 - 1 - s
+            assert l.side(s) == (0, s) && l.side(k + s) == (1, s)
+            // Across from each other, in the same column.
+            assert l.corner(s).0 == l.corner(k + s).0 && l.corner(s).1 == l.corner(k + s).1 + WAR_GAP
+            // As long a march, and as far from the Heart. The camps stand to opposite sides, so a
+            // lane matches the one turned about from it.
+            assert (l.march(s) - l.march(mate)).abs() < 0.01 && l.march(s) < 14.5
+            assert (l.walk(s, HEARTS, 0.0).0 - l.walk(mate, HEARTS + 1, 0.0).0).abs() < 0.01
+            let e = l.walk(CAMPS, k + s, 999.0)
+            assert e.1 == l.corner(k + s).0 + 5.5 && e.2 == l.corner(k + s).1
+        }
+    }
+}

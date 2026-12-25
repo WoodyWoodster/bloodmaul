@@ -114,8 +114,9 @@ pub struct Board {
     done: u32
     doomed: bool
     endless_gold: bool
-    /// Set in a shared match: the match keeps the clock, and leaks go on to the maze below.
+    /// Set in a shared match: the match keeps the clock.
     paced: bool
+    /// How many roads a leak still has to walk before it costs a life.
     relay: u32
     away: Vec<Creep>
     /// How many have been passed on, which says who gets the next one where the way forks.
@@ -128,7 +129,6 @@ pub struct Board {
     north: bool
     west: bool
     east: bool
-    fallen: bool
     newest: u32
 }
 
@@ -143,7 +143,7 @@ pub fn Board.new(seed: u64, side: u32) -> Board {
         elem: [0, 0, 0, 0, 0, 0]
         picks: 1, gold: 120.0, income: 0.0, lives: 20, wave: 0, clock: -1.0, live: 0, kills: 0, leaks: 0
         uid: 1, tick: 0, beat: 0.0, last_bonus: 0.0, payday: PAYDAY, war: false, done: 0, doomed: false, endless_gold: false
-        paced: false, relay: 0, away: [], forks: 0, guard: false, door: ENTRY, north: true, west: false, east: false, fallen: false, newest: 0
+        paced: false, relay: 0, away: [], forks: 0, guard: false, door: ENTRY, north: true, west: false, east: false, newest: 0
     }
     b.reroute()
     b
@@ -341,12 +341,13 @@ pub fn Board.pick(mut b: Board, e: u32) fails { Refusal } {
 
 // ── Creeps ─────────────────────────────────────────────────────────────────────────────────
 
-pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32, cell: u32, x: f32, z: f32, prize: bool) {
+/// A creep of this field's own making, not yet on it.
+pub fn Board.hatch(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32, cell: u32, x: f32, z: f32, prize: bool) -> Creep {
     let d = creep_def(kind)
     b.uid += 1
     let h: u64 = std.rand.splitmix_word(b.seed, b.uid.to_u64())
     let j: f32 = (h % 1000).to_f32() / 1000.0 - 0.5
-    let k = Creep {
+    Creep {
         alive: true, prize, uid: b.uid, kind, elem, cell, next: b.next[cell.to_u64()]
         x: x + j * 0.3, y: 0.0, z
         lane: j * 0.46 * (if is_boss(kind) || kind == BRUTE { 0.3 } else { 1.0 })
@@ -355,6 +356,10 @@ pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32,
         flash: 0.0, phase: j * 7.0 + 4.0, rem: 99.0, mended: 0, thrown: 0, hops: b.relay, jolt: 0.0, hit_x: 0.0, hit_z: 1.0
         act: first_deed(kind), busy: 0.0, deed: 0
     }
+}
+
+pub fn Board.add_creep(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32, cell: u32, x: f32, z: f32, prize: bool) {
+    let k = b.hatch(kind, elem, hp, bounty, cell, x, z, prize)
     b.live += 1
     if (try b.free.pop()).ok() is .Some(slot) {
         b.creeps[slot.to_u64()] = k
@@ -373,7 +378,7 @@ const DEEPER: f32 = 0.15
 /// Level `n` as it comes to this field: tougher higher up, and nothing at all at the Heart.
 pub fn Board.level(b: Board, n: u32) -> Wave {
     let w = wave(b.seed, n)
-    w.hp = w.hp * (1.0 + b.relay.to_f32() * DEEPER)
+    if !b.war { w.hp = w.hp * (1.0 + b.relay.to_f32() * DEEPER) }
     if b.guard { w.count = 0 }
     w
 }
@@ -1021,19 +1026,7 @@ pub fn Board.receive(mut b: Board, c: Creep, cell: u64) {
 /// How many have got through this maze, on to another or into the Heart.
 pub fn Board.passed(b: Board) -> u32 { b.forks + b.leaks }
 
-/// The player is out: the Heart stops and the field goes still.
-pub fn Board.fall(mut b: Board) {
-    b.fallen = true
-    b.lives = 0
-    b.creeps.clear()
-    b.free.clear()
-    b.shots.clear()
-    b.groups.clear()
-    b.live = 0
-}
-
 pub fn Board.step(mut b: Board) needs { Show } {
-    if b.fallen { return }
     b.tick = b.tick.wrapping_add(1)
     b.beat = std.f32.max(0.0, b.beat - DT * 1.5)
     if b.endless_gold { b.gold = 99999.0 }

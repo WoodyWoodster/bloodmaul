@@ -30,7 +30,7 @@ export async function wake(bytes) {
     hud(h, me, cell) { e.bm_hud(h, me, cell, pHud, 64); return f32(pHud, 64); },
     party: (mode, seed, hard, me, joining, seats) => scratch(64, p => { u32(p, seats.length).set(seats); return e.bm_party(mode, seed, hard, me, joining ? 1 : 0, p, seats.length); }),
     watch: (mode, seed, hard, seats) => scratch(64, p => { u32(p, seats.length).set(seats); return e.bm_watch(mode, seed, hard, p, seats.length); }),
-    paving: n => scratch(192 * 912, p => { e.bm_paving(n, p, 192 * 912); return u8(p, 192 * 912).slice(); }),
+    paving: (n, war) => scratch(240 * 456 * 4, p => { e.bm_paving(n, war ? 1 : 0, p, 240 * 456 * 4); return u8(p, 240 * 456 * 4).slice(); }),
     table(h) { this.pt ??= P(352); e.bm_table(h, this.pt, 88); return f32(this.pt, 88).slice(); },
     // Packets travel as text.
     pack(h) { this.pp ??= P(2400); const n = e.bm_pack(h, this.pp, 600); let s = ''; for (const c of u8(this.pp, n * 4)) s += String.fromCharCode(c); return btoa(s); },
