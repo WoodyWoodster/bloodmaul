@@ -59,6 +59,7 @@ input to the server fails with a `Fault`, which shows out that player and no one
 | `server/room/` | The whole server: who is in a room, what they show, and the limits on both |
 | `server/live/`, `server/worker.js` | The room wired to Cloudflare |
 | `web/online.js`, `web/net.js` | The channel, game list and lobby, and the line to the server. On `localhost` with no server, other tabs of the same browser stand in for other players |
+| `web/invite.js`, `tools/pictures.py` | Links that lead into a lobby, and the link preview and icons, shot with the game's own renderer |
 | `web/` | The rest of the host: WebGL drawing and shaders, buttons, touch, and the conductor that cuts the soundtrack to fit the fight |
 
 ## Check it

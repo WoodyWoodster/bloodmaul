@@ -4,6 +4,7 @@ import { makeRenderer } from './gl.js';
 import { makeSound } from './sound.js';
 import { WASM } from './wasm.js';
 import { makeOnline } from './online.js';
+import { asked, stayed, stay } from './invite.js';
 import { $, show, text, make, store, calm, tune, move, cascade, slide, roll, grab } from './ui.js';
 
 const MAUL = 0, WAR = 1, BATH = 2, DEMO = 3, TOGETHER = 4, VERSUS = 5, NONE = 99, OUT = 999;
@@ -266,7 +267,8 @@ const boot = async saved => {
   };
   const hot = window.claude?.hot; hot?.snapshot(() => { save(); return mode === MAUL && hud[3] > 0 ? { v: 3, seed, hard, tick: hud[2], log: blood.log(h) } : {}; });
   if (saved?.log && saved.v === 3) { open(MAUL, saved.seed, saved.hard, saved); pause(); } else open(DEMO, 7, hard);
-  move($('wait'), { opacity: 0 }, 'glide', { from: { opacity: 1 }, done: () => { show($('wait'), false); $('wait').style.opacity = 1; } }); requestAnimationFrame(t => { last = t; frame(t); }); if (window.claude?.use || store.get('match')) online.warm();
+  move($('wait'), { opacity: 0 }, 'glide', { from: { opacity: 1 }, done: () => { show($('wait'), false); $('wait').style.opacity = 1; } }); requestAnimationFrame(t => { last = t; frame(t); }); 
+  const link = window.claude?.use ? null : asked(), back = window.claude?.use ? null : stayed(); if (link || back) online.invited(link ?? back, !link); else { stay(null); if (window.claude?.use || store.get('match')) online.warm(); }
   window.bloodmaul = { online, get table() { return table; }, get party() { return party; }, gfx, sound, step, open, blood, command, get h() { return h; }, get hud() { return hud; }, arm, refresh, stop() { window.requestAnimationFrame = () => 0; }, pick: c => { picked = c; refresh(); }, choose, closeSheet, set side(v) { lookAt(v); }, pause };
 };
 const go = d => boot(d).catch(err => { console.error(err); text($('waitS'), 'The game could not start: ' + err.message); show($('wait'), true); });
