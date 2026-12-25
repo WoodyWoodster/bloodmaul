@@ -1,7 +1,7 @@
 /// Where everyone stands in a shared match, and whose maze a leak walks into next. The map is three
 /// rows of three: gates at the top, halls in the middle, and the Heart at the foot of the middle
-/// lane. Leaks go straight down their lane, and from the two bottom corners round into the Heart's
-/// maze. Smaller teams leave spots out, and the ways close up around them.
+/// lane. Leaks from the center split between the halls on either side, the outer lanes run down to
+/// the bottom corners, and the corners feed the Heart's maze from both sides. Smaller teams leave spots out, and the ways close up around them.
 namespace maul
 
 pub const LEFT_GATE: u32 = 0
@@ -47,8 +47,8 @@ priv fn first(n: u64, spots: [u32]) -> Option<u64> {
     .None
 }
 
-/// The seat that catches what seat `s` lets through, or none once it has reached the Heart. With no
-/// one at the crossing, the mid gate's leaks go left and right in turn.
+/// The seat that catches what seat `s` lets through, or none once it has reached the Heart. The
+/// crossing's go left and right in turn, and so do the mid gate's when no one stands there.
 pub fn below(n: u64, s: u64, right: bool) -> Option<u64> {
     let side: u32 = if right { RIGHT_HALL } else { LEFT_HALL }
     match spot_of(n, s) {
@@ -57,7 +57,7 @@ pub fn below(n: u64, s: u64, right: bool) -> Option<u64> {
         2 => first(n, [RIGHT_HALL, LOW_RIGHT, LAST_STAND]),
         3 => first(n, [LOW_LEFT, LAST_STAND]),
         4 => first(n, [LOW_RIGHT, LAST_STAND]),
-        5 => first(n, [LAST_STAND]),
+        5 => first(n, [side, LAST_STAND]),
         6 => first(n, [LAST_STAND]),
         7 => first(n, [LAST_STAND]),
         _ => .None,
@@ -110,6 +110,22 @@ pub fn beside(n: u64, a: u64, b: u64) -> bool { square_of(n, a).1 == square_of(n
 /// The cell of maze `b` where leaks from `a` come in.
 pub fn arrival(n: u64, a: u64, b: u64) -> u64 {
     if !beside(n, a, b) { ENTRY } else if square_of(n, a).0 < square_of(n, b).0 { LEFT_DOOR } else { RIGHT_DOOR }
+}
+
+/// Whether anything at all comes into maze `s` at the top, and through its left and right walls.
+pub fn openings(n: u64, s: u64) -> (bool, bool, bool) {
+    let door: u64 = door_of(n, s)
+    let north: bool = door == ENTRY
+    let west: bool = door == LEFT_DOOR
+    let east: bool = door == RIGHT_DOOR
+    for a in 0..n {
+        for right in [false, true] {
+            if below(n, a, right) != .Some(s) { continue }
+            let at: u64 = arrival(n, a, s)
+            if at == ENTRY { north = true } else if at == LEFT_DOOR { west = true } else { east = true }
+        }
+    }
+    (north, west, east)
 }
 
 /// How far down from a maze's foot the road turns aside.
@@ -166,7 +182,7 @@ pub fn steps_down(n: u64, s: u64) -> u32 {
     k
 }
 
-test "nothing but leaks comes to the Heart, and they reach it from three sides" {
+test "nothing but leaks comes to the Heart, and in a full team they reach it from both sides" {
     provide { Show.None } {
         let g = Game.party(TOGETHER, 11, 1, Vec.filled<u32>(9, 0))
         for n: u32 in 1..(LAST_WAVE + 1) {
@@ -175,8 +191,8 @@ test "nothing but leaks comes to the Heart, and they reach it from three sides" 
             assert last.count == 0
             assert is_boss(top.kind) == is_boss(wave(11, n).kind) && top.hp > wave(11, n).hp
         }
-        // Six get past the mid gate, two of its neighbors' corners leak as well, and all of them end at
-        // the Heart, each through its own way in.
+        // Six get past the mid gate, and the crossing shares them out between the halls. The corners
+        // leak one more each, and all of them end at the Heart, through its two sides.
         for _ in 0..6 { g.boards[1].add_creep(THRALL, NO_ELEM, 900.0, 0.0, EXIT.to_u32() - 11, 5.5, 15.5, false) }
         for s: u64 in [6u64, 7] { g.boards[s].add_creep(BRUTE, NO_ELEM, 900.0, 0.0, EXIT.to_u32() - 11, 5.5, 15.5, false) }
         let west: bool = false
@@ -192,7 +208,8 @@ test "nothing but leaks comes to the Heart, and they reach it from three sides" 
         }
         assert road_seen > 0 && g.road.len() == 0
         assert west && east && g.boards[1].passed() == 6 && g.boards[5].passed() == 6
-        assert g.boards[3].passed() == 0 && g.boards[4].passed() == 0 && g.boards[6].passed() == 1
+        assert g.boards[3].passed() == 3 && g.boards[4].passed() == 3 && g.boards[6].passed() == 4 && g.boards[7].passed() == 4
+        assert !g.boards[8].north
         assert g.boards[8].leaks == 8 && g.boards[0].lives == LIVES[1] - 6 - 2 * creep_def(BRUTE).lives
     }
 }
@@ -206,7 +223,7 @@ test "below the gates, a level comes through the side, and that door can be neit
             g.act(s, 6, FROST, 0)?
             g.boards[s].gold = 5000.0
             if s != 8 { assert (try g.act(s, 1, own(FROST, WALL), g.boards[s].door.to_u32())) is .Err(.Taken) }
-            assert (try g.act(s, 1, own(FROST, WALL), ENTRY.to_u32())) is .Err(.Taken)
+            if s != 8 { assert (try g.act(s, 1, own(FROST, WALL), ENTRY.to_u32())) is .Err(.Taken) }
             if side {
                 // Three walls round the door, and the last one is refused.
                 let d: u32 = g.boards[s].door.to_u32()

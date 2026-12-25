@@ -87,14 +87,7 @@ pub fn map_stands(n: u64) -> Vec<Stand> {
         right = std.f32.max(right, c.0 + 11.0)
         foot = std.f32.max(foot, c.1 + 17.0)
         let door: u64 = maul.door_of(n, s)
-        let west: bool = door == maul.LEFT_DOOR
-        let east: bool = door == maul.RIGHT_DOOR
-        for a in 0..n {
-            if maul.below(n, a, false) == .Some(s) {
-                if maul.arrival(n, a, s) == maul.LEFT_DOOR { west = true }
-                if maul.arrival(n, a, s) == maul.RIGHT_DOOR { east = true }
-            }
-        }
+        let (_north, west, east) = maul.openings(n, s)
         if door == maul.LEFT_DOOR || door == maul.RIGHT_DOOR {
             // A smaller gate let into the side wall, turned a little toward the viewer.
             let turn: f32 = if door == maul.LEFT_DOOR { 1.08 } else { -1.08 }

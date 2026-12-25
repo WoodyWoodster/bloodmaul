@@ -122,9 +122,10 @@ pub struct Board {
     forks: u32
     /// The last maze before the Heart: no creeps of its own, and paid for standing there.
     guard: bool
-    /// The cell where its own creeps come in, and whether anything comes through the left and right
-    /// walls.
+    /// The cell where its own creeps come in, and whether anything comes in at the top, or through
+    /// the left and right walls.
     door: u64
+    north: bool
     west: bool
     east: bool
     fallen: bool
@@ -142,7 +143,7 @@ pub fn Board.new(seed: u64, side: u32) -> Board {
         elem: [0, 0, 0, 0, 0, 0]
         picks: 1, gold: 120.0, income: 0.0, lives: 20, wave: 0, clock: -1.0, live: 0, kills: 0, leaks: 0
         uid: 1, tick: 0, beat: 0.0, last_bonus: 0.0, payday: PAYDAY, war: false, done: 0, doomed: false, endless_gold: false
-        paced: false, relay: 0, away: [], forks: 0, guard: false, door: ENTRY, west: false, east: false, fallen: false, newest: 0
+        paced: false, relay: 0, away: [], forks: 0, guard: false, door: ENTRY, north: true, west: false, east: false, fallen: false, newest: 0
     }
     b.reroute()
     b
@@ -240,13 +241,13 @@ pub fn Refusal.code(r: Refusal) -> u32 {
     match r { .Taken => 1, .Poor => 2, .Locked => 3, .Sealed => 4, .Blocked => 5 }
 }
 
-/// Is this cell a way in through a side wall?
-pub fn Board.way_in(b: Board, c: u64) -> bool { (b.west && c == LEFT_DOOR) || (b.east && c == RIGHT_DOOR) }
+/// Is this cell a way in?
+pub fn Board.way_in(b: Board, c: u64) -> bool { (b.north && c == ENTRY) || (b.west && c == LEFT_DOOR) || (b.east && c == RIGHT_DOOR) }
 
 /// Could this tower go here right now?
 pub fn Board.allow(mut b: Board, kind: u32, cell: u32) fails { Refusal } {
     let c: u64 = cell.to_u64()
-    if c >= CELLS || c == ENTRY || b.way_in(c) || c == EXIT || kind >= TOWER_KINDS { fail Refusal.Taken }
+    if c >= CELLS || b.way_in(c) || c == EXIT || kind >= TOWER_KINDS { fail Refusal.Taken }
     if b.cap(kind) == 0 { fail Refusal.Locked }
     let cost: f32 = def(kind, 1).cost
     if b.walls[c] != 0 {
@@ -257,7 +258,7 @@ pub fn Board.allow(mut b: Board, kind: u32, cell: u32) fails { Refusal } {
     }
     if b.gold < cost { fail Refusal.Poor }
     flood(b.walls, c, mut b.trial, mut b.queue)
-    if b.trial[ENTRY] >= FAR || (b.west && b.trial[LEFT_DOOR] >= FAR) || (b.east && b.trial[RIGHT_DOOR] >= FAR) { fail Refusal.Sealed }
+    if (b.north && b.trial[ENTRY] >= FAR) || (b.west && b.trial[LEFT_DOOR] >= FAR) || (b.east && b.trial[RIGHT_DOOR] >= FAR) { fail Refusal.Sealed }
     for i in 0..b.creeps.len() {
         let k = b.creeps[i]
         if k.alive && k.kind != BAT {

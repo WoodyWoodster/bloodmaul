@@ -843,7 +843,7 @@ priv fn Scene.trail(mut v: Scene, b: maul.Board, extra: u64, time: f32) {
     maul.flood(b.walls, extra, mut v.dist, mut v.queue)
     if v.dist[maul.ENTRY] >= maul.FAR { return }
     maul.point_ways(b.walls, extra, v.dist, mut v.next)
-    v.steps(b.side.to_u64(), maul.ENTRY, time)
+    if b.north { v.steps(b.side.to_u64(), maul.ENTRY, time) }
     if b.west && v.dist[maul.LEFT_DOOR] < maul.FAR { v.steps(b.side.to_u64(), maul.LEFT_DOOR, time) }
     if b.east && v.dist[maul.RIGHT_DOOR] < maul.FAR { v.steps(b.side.to_u64(), maul.RIGHT_DOOR, time) }
 }

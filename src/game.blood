@@ -74,14 +74,10 @@ pub fn Game.party(mode: u32, seed: u64, hard: u32, seats: [u32]) -> Game {
             g.boards[s].paced = true
             g.boards[s].relay = steps_down(n, s)
             g.boards[s].door = door_of(n, s)
-            g.boards[s].west = g.boards[s].door == LEFT_DOOR
-            g.boards[s].east = g.boards[s].door == RIGHT_DOOR
-            for a in 0..n {
-                if below(n, a, false) == .Some(s) {
-                    if arrival(n, a, s) == LEFT_DOOR { g.boards[s].west = true }
-                    if arrival(n, a, s) == RIGHT_DOOR { g.boards[s].east = true }
-                }
-            }
+            let (north, west, east) = openings(n, s)
+            g.boards[s].north = north
+            g.boards[s].west = west
+            g.boards[s].east = east
             g.boards[s].guard = n > 1 && spot_of(n, s) == LAST_STAND
         }
     }
