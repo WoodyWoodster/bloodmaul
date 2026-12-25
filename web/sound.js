@@ -47,12 +47,12 @@ export function makeSound(blood, loadTrack) {
   };
   const stereo = d => { const n = d.length / 2, b = ac.createBuffer(2, n, ac.sampleRate); b.copyToChannel(d.subarray(0, n), 0); b.copyToChannel(d.subarray(n), 1); return b; };
   // An attack comes in several takes. The first is made when it is needed and the rest soon after.
-  const attack = id => id >= 100, takes = id => id >= 140 ? 4 : id === 11 || (id < 124 && id % 4 === 3) ? 3 : 5, many = id => attack(id) || id === 11 || id === 12, last = {};
+  const attack = id => id >= 100, dies = id => id >= 50 && id < 58, takes = id => dies(id) || id >= 140 ? 4 : id === 11 || (id < 124 && id % 4 === 3) ? 3 : 5, many = id => attack(id) || dies(id) || id === 11 || id === 12, last = {};
   const next = id => { if (!many(id)) return id; const n = takes(id); let k = last[id] === undefined ? 0 : (last[id] + 1 + Math.floor(Math.random() * (n - 1))) % n; if (last[id] === undefined) for (let i = 1; i < n; i++) setTimeout(() => get(id | i << 8), 120 * i); else if (!bufs[id | k << 8]) k = 0; last[id] = k; return id | k << 8; };
   const get = id => { if (bufs[id]) return bufs[id]; const d = blood.effect(id, ac.sampleRate), b = ac.createBuffer(1, d.length, ac.sampleRate); b.copyToChannel(d, 0); return bufs[id] = b; };
   // How loud, and how much of the room it is heard in, for lights, cores, heavies and hits.
   const SIZE = id => id >= 140 ? 3 : id === 119 ? 0 : id >= 124 ? 1 : [1, 0, 1, 2][id % 4], FORCE = [0.5, 0.8, 1.25, 0.42], ROOM = [0.1, 0.3, 0.75, 0.12];
-  const LOUD = { 11: 0.75, 12: 0.4, 13: 0.8, 14: 0.9, 15: 0.62, 16: 0.7, 17: 0.62, 20: 0.4, 21: 0.6, 22: 0.6, 23: 0.5, 24: 0.7, 25: 0.6, 26: 0.7, 30: 0.62, 31: 0.75, 32: 0.6, 33: 0.8, 34: 0.8, 35: 1.05, 40: 0.35, 41: 0.8, 42: 0.8, 50: 0.4, 51: 0.38, 52: 0.4, 53: 0.55, 54: 0.4, 55: 0.42, 56: 0.36, 57: 0.42, 58: 0.8, 59: 0.75, 60: 0.8, 61: 0.6, 62: 0.75, 63: 0.75, 64: 0.55, 65: 0.8, 66: 0.6, 67: 0.95, 68: 0.55, 69: 0.75 };
+  const LOUD = { 11: 0.75, 12: 0.4, 13: 0.8, 14: 0.9, 15: 0.62, 16: 0.7, 17: 0.62, 20: 0.4, 21: 0.6, 22: 0.6, 23: 0.5, 24: 0.7, 25: 0.6, 26: 0.7, 30: 0.62, 31: 0.75, 32: 0.6, 33: 0.8, 34: 0.8, 35: 1.05, 40: 0.35, 41: 0.8, 42: 0.8, 50: 0.5, 51: 0.5, 52: 0.32, 53: 0.72, 54: 0.4, 55: 0.6, 56: 0.38, 57: 0.5, 58: 0.8, 59: 0.75, 60: 0.8, 61: 0.6, 62: 0.75, 63: 0.75, 64: 0.55, 65: 0.8, 66: 0.6, 67: 0.95, 68: 0.55, 69: 0.75 };
   const GAP = id => id >= 140 ? 0.07 : id === 119 ? 0.16 : id >= 100 ? 0.05 : id === 12 ? 0.045 : id === 17 ? 0.09 : id >= 50 && id < 58 ? 0.11 : 0.02;
   let crowd = 0, crowdAt = 0;
   const play = (id, x = 5.5, gain = 1) => {
@@ -61,7 +61,7 @@ export function makeSound(blood, loadTrack) {
     if (t - (lastAt[id] ?? -1) < GAP(id) || voices > (!a ? 30 : [16, 22, 28, 12][z])) return; lastAt[id] = t; crowd = crowd * Math.exp((crowdAt - t) * 5) + (a && z !== 2 ? 1 : 0); crowdAt = t;
     const s = ac.createBufferSource(), g = ac.createGain(), v = !a && (id < 20 || id >= 50); s.buffer = get(next(id));
     // Bigger towers sound a little lower. The takes differ by themselves, so a small shift is enough.
-    s.playbackRate.value = a ? 1.08 - Math.min(gain, 0.6) * 0.22 + (Math.random() - 0.5) * 0.08 : v ? 0.88 + Math.random() * 0.24 : 1;
+    s.playbackRate.value = a ? 1.08 - Math.min(gain, 0.6) * 0.22 + (Math.random() - 0.5) * 0.08 : dies(id) ? 0.88 + Math.random() * 0.13 : v ? 0.88 + Math.random() * 0.24 : 1;
     g.gain.value = (a ? FORCE[z] / Math.sqrt(1 + (z === 2 ? 0 : crowd) * 0.3) : LOUD[id] ?? 0.5) * Math.min(gain, 1.2) * (a || v ? 0.85 + Math.random() * 0.3 : 1);
     s.connect(g); let o = g; if (ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = Math.max(-0.75, Math.min(0.75, (x - 5.5) / 7.5)); g.connect(p); o = p; } o.connect(dry); if (a) { const w = ac.createGain(); w.gain.value = ROOM[z]; o.connect(w); w.connect(wet); } else o.connect(wet);
     voices++; s.onended = () => voices--; s.start(a && z !== 2 ? t + Math.random() * 0.014 : 0);

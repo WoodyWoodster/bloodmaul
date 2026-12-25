@@ -203,7 +203,7 @@ const boot = async saved => {
   $('tabs').onclick = ev => { const t = ev.target.dataset.t; if (!t) return; tab = t; if (looking !== me && t === 'build') lookAt(me); arm(NONE); sound.play(40); };
   $('speed').onclick = () => { speed = speed % 3 + 1; text($('speed'), speed + 'x'); };
   $('menu').onclick = () => { sound.start(); pause(); };
-  $('call').onclick = () => { sound.start(); if (mode === BATH) { command(9, 10, 0); return; } if (command(5)) toast('Still spawning'); };
+  $('call').onclick = () => { sound.start(); if (mode === BATH) { command(9, 10, 0); return; } if (command(5)) toast('More are still coming'); };
 
   const label = (el, a, b) => { const k = a + '|' + b; if (el._k === k) return; const first = !el._k; el._k = k; el.replaceChildren(make('b', { textContent: a }), b && make('small', { textContent: b })); };
   // A boss is announced once, by name, and its health stays in view until it is gone.
@@ -218,13 +218,13 @@ const boot = async saved => {
     hud = blood.hud(h, me, picked).slice(); if (mode === DEMO) { show($('boss'), false); return; } drawBoss();
     roll($('livesN'), mode === BATH ? '∞' : String(Math.max(0, hud[4]))); if (hud[4] < lastLives) { hurt = 1; const l = $('lives'); l.animate(calm.matches ? [{ background: '#b3122a' }, {}] : [{ background: '#b3122a', transform: 'scale(1.16)' }, { transform: 'scale(.97)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 480, easing: 'ease-out' }); navigator.vibrate?.(30); } lastLives = hud[4];
     roll($('gold'), mode === BATH ? '∞' : Math.floor(hud[5]).toLocaleString('en-US'));
-    const lv = hud[3], next = blood.wave(h, me, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = !next.count ? 'Leaks only' : `${next.kind > 7 ? 'The ' + bossName(next.kind, lv + 1 === 30) : next.count + ' ' + cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
+    const lv = hud[3], next = blood.wave(h, me, lv + 1), el = next.elem < 6 ? ', ' + cat.elems[next.elem].name : '', desc = `${next.kind > 7 ? 'The ' + bossName(next.kind, lv + 1 === 30) : (next.count ? next.count + ' ' : '') + cat.creeps[next.kind]}${el}${next.kind === 4 ? ', flying' : ''}`, call = $('call');
     if (!party) table = blood.table(h);
     if (mode === BATH) { text($('lvlN'), `${hud[8].toLocaleString()} creeps`); text($('lvlS'), `${hud[9].toLocaleString()} killed`); call.disabled = false; label(call, '1,000 more', ''); }
     else {
       text($('lvlN'), lv < 1 ? (party ? 'Level 1' : fights() ? 'Build your maze' : 'Level 1 of 30') : lv > 30 || hud[28] || fights() ? `Level ${lv}` : party ? `Level ${lv}` : `Level ${lv} of 30`);
       const cur = blood.wave(h, me, Math.max(lv, 1)), weak = cur.elem < 6 ? `, weak to ${cat.elems[FEARS(cur.elem)].name}` : '';
-      text($('lvlS'), fights() ? `+${Math.round(hud[6])} gold in ${Math.ceil(hud[18])} s` : hud[8] > 0 || hud[17] > 0 ? `${hud[8]} left${weak}` : lv < 1 ? (party ? 'Shared lives' : 'Build your maze') : 'Clear');
+      text($('lvlS'), fights() ? `+${Math.round(hud[6])} gold in ${Math.ceil(hud[18])} s` : hud[8] > 0 || hud[17] > 0 ? `${hud[8]} left${weak}` : lv < 1 ? 'Build your maze' : 'Clear');
       // On a narrow phone there is only room for what to build.
       if (weak && (hud[8] > 0 || hud[17] > 0) && !fights() && $('lvlS').offsetWidth > $('lvl').clientWidth - 12) text($('lvlS'), 'Weak' + weak.slice(6));
       const early = Math.floor(Math.max(0, hud[7]) * 0.6), asked = !!party && !!table[16 + me * 8 + 4], waits = party ? party.names.filter((_, s) => !table[16 + s * 8 + 4] && !table[16 + s * 8 + 1]).length : 0, spawn = hud[17] > 0, busy = fights() && !(mode === VERSUS && lv < 1) || spawn;

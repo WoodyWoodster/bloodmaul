@@ -32,14 +32,18 @@ fn omen(id: u32, sr: f32, mut out: [f32]) {
     match id {
         // Three deaths.
         60 => {
+            growl(mut out, sr, Growl { long: 2.1, f0: 82.0, f1: 34.0, a0: 560.0, b0: 900.0, a1: 240.0, b1: 540.0, grit: 0.9, air: 0.3, choke: 0.8, top: 3400.0, gain: 0.8 }, 79)
             cry(mut out, sr, Throat { long: 2.3, f0: 74.0, f1: 32.0, a0: 430.0, b0: 760.0, a1: 210.0, b1: 480.0, breath: 0.4, rasp: 1.0, gain: 1.25 }, 71)
             play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: 1.25, decay: 0.6, cut0: 1500.0, cut1: 160.0, glide: 0.4, gain: 0.8, drive: 1.6 }, 42)
             play(mut out, sr, Layer { wave: SINE, f0: 64.0, f1: 26.0, at: 1.25, glide: 0.2, decay: 1.1, gain: 1.0, drive: 2.0 }, 1)
+            settle(mut out, sr, 1.4)
         }
         61 => {
-            cry(mut out, sr, Throat { long: 1.9, f0: 880.0, f1: 150.0, a0: 1150.0, b0: 2500.0, a1: 420.0, b1: 1300.0, breath: 0.4, rasp: 0.8, shake: 0.1, gain: 0.85 }, 72)
-            cry(mut out, sr, Throat { at: 0.08, long: 1.7, f0: 620.0, f1: 96.0, a0: 900.0, b0: 2100.0, a1: 330.0, b1: 1000.0, breath: 0.5, rasp: 0.9, shake: 0.16, gain: 0.6 }, 73)
+            growl(mut out, sr, Growl { long: 2.0, f0: 210.0, f1: 58.0, a0: 860.0, b0: 1650.0, a1: 360.0, b1: 900.0, grit: 1.0, air: 0.42, choke: 0.8, gain: 0.9 }, 78)
+            cry(mut out, sr, Throat { long: 1.9, f0: 470.0, f1: 90.0, a0: 1150.0, b0: 2500.0, a1: 420.0, b1: 1300.0, breath: 0.5, rasp: 1.0, shake: 0.1, gain: 0.5 }, 72)
+            cry(mut out, sr, Throat { at: 0.08, long: 1.7, f0: 310.0, f1: 64.0, a0: 900.0, b0: 2100.0, a1: 330.0, b1: 1000.0, breath: 0.5, rasp: 0.9, shake: 0.16, gain: 0.6 }, 73)
             play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: 0.9, attack: 0.05, decay: 0.7, cut0: 900.0, cut1: 260.0, glide: 0.5, gain: 0.9, drive: 1.7 }, 43)
+            settle(mut out, sr, 1.3)
         }
         62 => {
             cry(mut out, sr, Throat { long: 2.6, f0: 118.0, f1: 44.0, a0: 620.0, b0: 1100.0, a1: 260.0, b1: 640.0, breath: 0.6, rasp: 0.7, shake: 0.05, gain: 0.95 }, 74)

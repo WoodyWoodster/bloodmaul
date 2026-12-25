@@ -164,13 +164,13 @@ pub fn length(id: u32) -> f32 {
         24 => 0.7,
         25 => 1.6,
         26 => 0.5,
-        50 => 0.75,
-        51 => 0.6,
-        52 => 0.35,
-        53 => 1.15,
-        54 => 0.4,
-        55 => 0.7,
-        57 => 0.8,
+        50 => 0.85,
+        51 => 0.7,
+        52 => 0.45,
+        53 => 1.35,
+        54 => 0.55,
+        55 => 0.95,
+        57 => 0.85,
         58 => 3.0,
         59 => 2.6,
         x if x >= 60 && x <= 69 => omen_length(x),
@@ -192,36 +192,14 @@ pub fn effect(id: u32, sr: f32, mut out: [f32]) {
             play(mut out, sr, Layer { wave: SAW, f0: 311.0, f1: 293.0, attack: 0.02, decay: 0.55, cut0: 1500.0, cut1: 420.0, glide: 0.4, gain: 0.35 }, 2)
             play(mut out, sr, Layer { wave: SAW, f0: 220.0, f1: 207.0, attack: 0.02, decay: 0.55, cut0: 1500.0, cut1: 420.0, glide: 0.4, gain: 0.35 }, 3)
         }
-        // What each creature says as it dies.
-        50 => cry(mut out, sr, Throat { long: 0.62, f0: 215.0, f1: 105.0, a0: 720.0, b0: 1250.0, a1: 380.0, b1: 850.0, breath: 0.35, rasp: 0.5 }, 50)
-        51 => {
-            cry(mut out, sr, Throat { long: 0.2, f0: 520.0, f1: 700.0, a0: 850.0, b0: 1900.0, a1: 950.0, b1: 2200.0, breath: 0.25, rasp: 0.4, gain: 0.7 }, 51)
-            cry(mut out, sr, Throat { at: 0.17, long: 0.36, f0: 640.0, f1: 240.0, a0: 900.0, b0: 2000.0, a1: 500.0, b1: 1300.0, breath: 0.35, rasp: 0.5, gain: 0.6 }, 52)
-        }
-        52 => {
-            cry(mut out, sr, Throat { long: 0.24, f0: 1500.0, f1: 700.0, a0: 2100.0, b0: 3900.0, a1: 1500.0, b1: 3000.0, breath: 0.6, rasp: 0.9, gain: 0.45 }, 53)
-            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.05, cut0: 7000.0, cut1: 2500.0, gain: 0.5 }, 18)
-        }
-        53 => {
-            cry(mut out, sr, Throat { long: 1.05, f0: 98.0, f1: 46.0, a0: 520.0, b0: 900.0, a1: 260.0, b1: 600.0, breath: 0.3, rasp: 0.8, gain: 1.1 }, 54)
-            play(mut out, sr, Layer { wave: SINE, f0: 70.0, f1: 30.0, at: 0.55, glide: 0.1, decay: 0.4, gain: 0.9, drive: 2.0 }, 1)
-        }
-        54 => cry(mut out, sr, Throat { long: 0.3, f0: 2100.0, f1: 1100.0, a0: 2300.0, b0: 4200.0, a1: 1700.0, b1: 3300.0, breath: 0.3, rasp: 0.5, shake: 0.12, gain: 0.5 }, 55)
-        55 => {
-            cry(mut out, sr, Throat { long: 0.6, f0: 130.0, f1: 52.0, a0: 300.0, b0: 700.0, a1: 850.0, b1: 1200.0, breath: 0.45, rasp: 0.9, shake: 0.3, gain: 0.8 }, 56)
-            play(mut out, sr, Layer { wave: SINE, f0: 150.0, f1: 420.0, at: 0.1, glide: 0.08, decay: 0.09, gain: 0.5 }, 2)
-            play(mut out, sr, Layer { wave: SINE, f0: 190.0, f1: 520.0, at: 0.22, glide: 0.07, decay: 0.08, gain: 0.45 }, 3)
-        }
-        56 => {
-            cry(mut out, sr, Throat { long: 0.3, f0: 240.0, f1: 110.0, a0: 450.0, b0: 1000.0, a1: 900.0, b1: 1500.0, breath: 0.5, rasp: 0.8, shake: 0.2, gain: 0.6 }, 57)
-            play(mut out, sr, Layer { wave: SINE, f0: 260.0, f1: 700.0, at: 0.05, glide: 0.06, decay: 0.07, gain: 0.4 }, 2)
-        }
-        57 => cry(mut out, sr, Throat { long: 0.72, f0: 330.0, f1: 120.0, a0: 500.0, b0: 2300.0, a1: 300.0, b1: 1500.0, breath: 0.7, rasp: 0.5, shake: 0.08, gain: 0.8 }, 58)
         58 => {
             // The long one.
             cry(mut out, sr, Throat { long: 2.9, f0: 86.0, f1: 30.0, a0: 680.0, b0: 1050.0, a1: 240.0, b1: 560.0, breath: 0.32, rasp: 0.9, gain: 1.25 }, 59)
             cry(mut out, sr, Throat { at: 0.05, long: 2.4, f0: 129.0, f1: 47.0, a0: 560.0, b0: 1400.0, a1: 300.0, b1: 700.0, breath: 0.5, rasp: 0.9, gain: 0.6 }, 60)
+            growl(mut out, sr, Growl { long: 2.6, f0: 92.0, f1: 33.0, a0: 700.0, b0: 1120.0, a1: 260.0, b1: 600.0, grit: 0.9, air: 0.3, choke: 0.75, top: 3800.0, gain: 0.9 }, 63)
+            smash(mut out, sr, 0.0, 1.0, 64)
             play(mut out, sr, Layer { wave: SINE, f0: 60.0, f1: 25.0, at: 1.3, glide: 0.3, decay: 1.4, gain: 1.0, drive: 2.0 }, 1)
+            settle(mut out, sr, 1.5)
         }
         59 => {
             // And the roar it arrives with.

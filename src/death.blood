@@ -1,0 +1,200 @@
+/// How each creature dies: something breaks, a torn throat gives out, and what is left runs wet.
+/// Every one comes in a few takes, so a crowd going down is a crowd and not an echo.
+namespace synth
+
+/// How many ways each creature has of dying.
+pub const DEATHS: u32 = 4
+
+pub fn dies(id: u32) -> bool { id >= 50 && id <= 57 }
+
+/// A growl. The cords slam shut unevenly, every other beat weaker, the folds above them flap along
+/// at their own pace, and toward the end the throat fills up.
+priv struct Growl {
+    at: f32 = 0.0
+    long: f32
+    f0: f32, f1: f32
+    a0: f32, b0: f32
+    a1: f32, b1: f32
+    /// How uneven, how much breath, how much it drowns, and how bright it is at most.
+    grit: f32 = 0.7
+    air: f32 = 0.3
+    choke: f32 = 0.6
+    top: f32 = 4200.0
+    gain: f32 = 1.0
+}
+
+priv fn growl(mut out: [f32], sr: f32, g: Growl, seed: u32) {
+    let s: u32 = seed * 7331 + 29
+    let from: u64 = (g.at * sr).to_u64()
+    let n: u64 = std.num.min(out.len(), from + (g.long * sr).to_u64())
+    let p: f32 = 0.0
+    let odd: bool = false
+    let beat: f32 = 1.0
+    let off: f32 = 1.0
+    let flap: f32 = 0.0
+    let pace: f32 = 34.0
+    let gate: f32 = 1.0
+    let want: f32 = 1.0
+    let left: f32 = 0.0
+    let low: f32 = 0.0
+    let lower: f32 = 0.0
+    let y1: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let y2: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in from..n {
+        let x: f32 = (i - from).to_f32() / sr
+        let u: f32 = x / g.long
+        // It lunges up a little as it starts and then only falls.
+        let f: f32 = g.f0 * ((g.f1 / g.f0).ln() * u).exp() * (1.0 + 0.10 * (-(x * 30.0)).exp()) * off
+        p += f / sr
+        if p >= 1.0 {
+            p -= 1.0
+            odd = !odd
+            beat = (if odd { 1.0 - 0.55 * g.grit } else { 1.0 }) * (1.0 - 0.4 * g.grit * grain(mut s).abs())
+            off = 1.0 + 0.16 * g.grit * grain(mut s)
+        }
+        flap += pace / sr
+        if flap >= 1.0 {
+            flap -= 1.0
+            pace = 30.0 + 13.0 * grain(mut s)
+        }
+        // Bubbles come up through it: the voice is let out in gulps.
+        left -= 1.0 / sr
+        if left <= 0.0 {
+            left = 0.022 + 0.034 * grain(mut s).abs()
+            want = if want > 0.5 { 0.08 } else { 1.0 }
+        }
+        gate += (want - gate) * (1.0 - (-260.0 / sr).exp())
+        let shut: f32 = (-(p * 7.0)).exp()
+        let voice: f32 = (shut * 1.6 - 0.23) * beat
+        let breath: f32 = grain(mut s) * (0.25 + 0.75 * shut)
+        let src: f32 = (voice * (1.0 - g.air) + breath * g.air) * (1.0 - 0.6 * g.grit * (0.5 - 0.5 * (flap * TAU).cos()))
+        let mix: f32 = 0.0
+        for k: u64 in 0..4 {
+            let fc: f32 = if k == 0 { std.f32.lerp(g.a0, g.a1, u) } else if k == 1 { std.f32.lerp(g.b0, g.b1, u) } else if k == 2 { 2350.0 + g.b0 * 0.25 } else { 3500.0 }
+            let w: f32 = fc / sr * TAU
+            let rr: f32 = 1.0 - [130.0f32, 170.0, 280.0, 380.0][k] / sr * 3.14
+            let y: f32 = src * (1.0 - rr) * 2.0 + 2.0 * rr * w.cos() * y1[k] - rr * rr * y2[k]
+            y2[k] = y1[k]
+            y1[k] = y
+            mix += y * [0.9f32, 1.25, 0.85, 0.4][k]
+        }
+        // Pushed until it tears, then dulled, so what is left is weight and not fizz.
+        let torn: f32 = soft(mix * 11.0)
+        let c: f32 = 1.0 - (-TAU * std.f32.lerp(g.top, g.top * 0.35, u) / sr).exp()
+        low += (torn - low) * c
+        lower += (low - lower) * c
+        let drown: f32 = std.f32.clamp((u - 0.35) * 2.4, 0.0, 1.0) * g.choke
+        let env: f32 = std.f32.min(x / 0.004, 1.0) * (if u < 0.3 { 1.0 } else { (1.0 - u) / 0.7 * (0.55 + 0.45 * (1.0 - u) / 0.7) })
+        out[i] = out[i] + lower * env * (1.0 - drown + drown * gate) * g.gain
+    }
+}
+
+/// Bone giving way: a few hard snaps close together over a blow to the body. `size` is 0 to 1.
+priv fn smash(mut out: [f32], sr: f32, at: f32, size: f32, seed: u32) {
+    let s: u32 = seed * 977 + 5
+    let t: f32 = at
+    for i: u32 in 0..4 {
+        let k: f32 = 1.0 - i.to_f32() * 0.18
+        play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: t, attack: 0.0006, decay: 0.026 + 0.03 * size, glide: 0.02, cut0: 6200.0 - 2200.0 * size, cut1: 900.0, gain: 1.0 * k, drive: 2.6 }, seed + i * 3)
+        play(mut out, sr, Layer { wave: SQUARE, f0: 420.0 - 170.0 * size + 90.0 * grain(mut s), f1: 95.0, at: t, attack: 0.0006, glide: 0.03, decay: 0.05, cut0: 2600.0, cut1: 420.0, gain: 0.42 * k, drive: 1.6 }, seed + i)
+        t += 0.012 + 0.020 * grain(mut s).abs()
+    }
+    // Driven hard, so that a phone still has something to play.
+    play(mut out, sr, Layer { wave: SINE, f0: 330.0 - 90.0 * size, f1: 84.0 - 24.0 * size, at, attack: 0.001, glide: 0.06, decay: 0.15 + 0.12 * size, gain: 0.62, drive: 7.0 }, 2)
+}
+
+/// Wet things landing.
+priv fn spill(mut out: [f32], sr: f32, at: f32, long: f32, many: u32, gain: f32, seed: u32) {
+    let s: u32 = seed * 1543 + 3
+    for i: u32 in 0..many {
+        let when: f32 = at + long * (i.to_f32() + 0.4 * grain(mut s).abs()) / many.to_f32()
+        let big: f32 = 0.5 + 0.5 * grain(mut s).abs()
+        play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: when, attack: 0.007, glide: 0.06, decay: 0.06 + 0.10 * big, cut0: 420.0, cut1: 900.0 + 1300.0 * (1.0 - big), gain: gain * big, drive: 3.4 }, seed + i * 5)
+    }
+}
+
+pub fn death(id: u32, take: u32, sr: f32, mut out: [f32]) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    let q: u32 = id * 31 + take * 101
+    let s: u32 = q * 2221 + 7
+    let _ = grain(mut s)
+    // No two are built quite alike: deeper or shorter, with another shape of mouth.
+    let f: f32 = 1.0 + 0.13 * grain(mut s)
+    let m: f32 = 1.0 + 0.10 * grain(mut s)
+    let l: f32 = 1.0 + 0.12 * grain(mut s)
+    match id {
+        50 => {
+            smash(mut out, sr, 0.0, 0.35, q)
+            growl(mut out, sr, Growl { at: 0.015, long: 0.62 * l, f0: 142.0 * f, f1: 62.0 * f, a0: 760.0 * m, b0: 1180.0 * m, a1: 420.0, b1: 820.0, grit: 0.8, air: 0.28, choke: 0.75 }, q)
+            spill(mut out, sr, 0.16, 0.38, 4, 0.5, q)
+        }
+        51 => {
+            // Jaws, then a snarl cut short.
+            smash(mut out, sr, 0.0, 0.25, q)
+            growl(mut out, sr, Growl { at: 0.01, long: 0.5 * l, f0: 112.0 * f, f1: 58.0 * f, a0: 560.0 * m, b0: 1500.0 * m, a1: 380.0, b1: 900.0, grit: 1.0, air: 0.4, choke: 0.55, top: 4800.0 }, q)
+            smash(mut out, sr, 0.27 * l, 0.5, q + 9)
+            spill(mut out, sr, 0.3, 0.25, 3, 0.45, q)
+        }
+        52 => {
+            // Mostly shell.
+            smash(mut out, sr, 0.0, 0.1, q)
+            smash(mut out, sr, 0.055, 0.3, q + 4)
+            growl(mut out, sr, Growl { at: 0.02, long: 0.24 * l, f0: 205.0 * f, f1: 92.0 * f, a0: 900.0 * m, b0: 1900.0 * m, a1: 600.0, b1: 1200.0, grit: 1.0, air: 0.62, choke: 0.4, top: 5200.0, gain: 0.55 }, q)
+            spill(mut out, sr, 0.06, 0.2, 3, 0.6, q)
+        }
+        53 => {
+            smash(mut out, sr, 0.0, 0.8, q)
+            growl(mut out, sr, Growl { at: 0.02, long: 1.02 * l, f0: 76.0 * f, f1: 34.0 * f, a0: 620.0 * m, b0: 980.0 * m, a1: 280.0, b1: 640.0, grit: 0.85, air: 0.24, choke: 0.7, top: 3600.0 }, q)
+            growl(mut out, sr, Growl { at: 0.03, long: 0.8 * l, f0: 115.0 * f, f1: 49.0 * f, a0: 700.0 * m, b0: 1250.0 * m, a1: 360.0, b1: 800.0, grit: 1.0, air: 0.45, choke: 0.6, gain: 0.5 }, q + 2)
+            smash(mut out, sr, 0.72 * l, 1.0, q + 9)
+            spill(mut out, sr, 0.3, 0.7, 6, 0.5, q)
+        }
+        54 => {
+            // A wing tears and it comes down on the stones.
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, attack: 0.03, glide: 0.09, decay: 0.09, cut0: 1200.0, cut1: 4600.0, gain: 0.7, drive: 3.0 }, q)
+            growl(mut out, sr, Growl { long: 0.3 * l, f0: 232.0 * f, f1: 96.0 * f, a0: 1000.0 * m, b0: 1750.0 * m, a1: 560.0, b1: 1050.0, grit: 1.0, air: 0.55, choke: 0.35, top: 5200.0, gain: 0.85 }, q)
+            smash(mut out, sr, 0.21 * l, 0.4, q)
+            spill(mut out, sr, 0.24, 0.18, 2, 0.5, q)
+        }
+        55 => {
+            // It bursts.
+            smash(mut out, sr, 0.0, 0.9, q)
+            spill(mut out, sr, 0.0, 0.16, 4, 1.0, q)
+            growl(mut out, sr, Growl { at: 0.03, long: 0.72 * l, f0: 88.0 * f, f1: 38.0 * f, a0: 420.0 * m, b0: 820.0 * m, a1: 300.0, b1: 620.0, grit: 0.9, air: 0.42, choke: 1.0, top: 3000.0 }, q)
+            spill(mut out, sr, 0.2, 0.55, 6, 0.6, q + 6)
+        }
+        56 => {
+            smash(mut out, sr, 0.0, 0.3, q)
+            spill(mut out, sr, 0.0, 0.2, 4, 0.9, q)
+            growl(mut out, sr, Growl { at: 0.01, long: 0.26 * l, f0: 138.0 * f, f1: 66.0 * f, a0: 480.0 * m, b0: 950.0 * m, a1: 340.0, b1: 700.0, grit: 0.9, air: 0.4, choke: 0.9, top: 3400.0, gain: 0.7 }, q)
+        }
+        _ => {
+            // Drowned from the start.
+            smash(mut out, sr, 0.0, 0.45, q)
+            growl(mut out, sr, Growl { at: 0.01, long: 0.68 * l, f0: 104.0 * f, f1: 44.0 * f, a0: 520.0 * m, b0: 1350.0 * m, a1: 330.0, b1: 780.0, grit: 1.0, air: 0.55, choke: 1.0, top: 4000.0 }, q)
+            spill(mut out, sr, 0.1, 0.5, 5, 0.6, q)
+        }
+    }
+    settle(mut out, sr, 1.0)
+}
+
+/// The deep end held back, since a phone can't play it and it only eats up the rest. Then the same
+/// strength for everything, with the peaks bent and not cut, and a clean end.
+fn settle(mut out: [f32], sr: f32, loud: f32) {
+    let k: f32 = 1.0 - (-TAU * 170.0 / sr).exp()
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let most: f32 = 0.0001
+    let n: u64 = out.len()
+    for i in 0..n {
+        a += (out[i] - a) * k
+        b += (a - b) * k
+        out[i] = out[i] - a * 0.62 - b * 0.2
+        most = std.f32.max(most, out[i].abs())
+    }
+    let tail: f32 = sr * 0.03
+    for i in 0..n {
+        let v: f32 = out[i] / most * 3.2
+        out[i] = v / (1.0 + v.abs()) * 1.25 * loud * std.f32.min((n - i).to_f32() / tail, 1.0)
+    }
+}
