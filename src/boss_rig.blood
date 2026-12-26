@@ -383,6 +383,18 @@ fn deeds(mut out: Vec<f32>) {
     }
 }
 
+/// The two blows of a maul again, a hundred frames a second, for filming: the Duke's, then the
+/// Sexton's.
+pub fn slowly(mut out: Vec<f32>) {
+    for kind: u32 in [8u32, 9] {
+        let r = skeleton(kind)
+        let film: Vec<Pose> = []
+        let n: u32 = (maul.SLAM * 100.0).to_u32()
+        for f: u32 in 0..(n + 1) { film.push(if kind == 8 { slam(r, 8, 1.24, 0.20, f.to_f32() / n.to_f32()) } else { slam(r, 9, 1.0, 0.16, f.to_f32() / n.to_f32()) }) }
+        for p in draped(r, kind, move film, 0.01, walked(r, kind)[0]) { write_pose(r, p, mut out) }
+    }
+}
+
 test "a deed starts and ends where the walk begins" {
     for kind: u32 in 9..12 {
         let r = skeleton(kind)

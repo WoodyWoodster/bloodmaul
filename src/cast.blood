@@ -1,5 +1,6 @@
 /// Write the fine sculpts out for `cast.sh`, which cuts them down to what a phone can draw.
-/// `cast <what> <id> <grain>`, the grain in ten-thousandths.
+/// `cast <what> <id> <grain>`, the grain in ten-thousandths; or `cast poses 0 0` for every frame of
+/// every skeleton, for filming.
 namespace cast
 
 fn put(mut b: Vec<u8>, x: u32) { for k: u32 in 0..4 { b.push(((x >> (k * 8)) & 255).to_u8()) } }
@@ -16,6 +17,14 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let what: str = a[0].clone()
         let id: u32 = num(a[1])
         let h: f32 = num(a[2]).to_f32() * 0.0001
+        if what == "poses" {
+            let rows = rig.record()
+            rig.slowly(mut rows)
+            let b: Vec<u8> = Vec.with_capacity<u8>(rows.len() * 4)
+            for x in rows { put(mut b, x.to_bits()) }
+            std.sys.Fs.write("cast/poses.bin", b)?
+            return 0
+        }
         let s = sculpt.Skin.new()
         if what == "demon" {
             let c = creatures.fine_of(id)
