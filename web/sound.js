@@ -43,7 +43,7 @@ export function makeSound(blood, loadTrack) {
     // Some phones only open up once something has been played from inside a touch.
     const tick0 = ac.createBufferSource(); tick0.buffer = ac.createBuffer(1, 1, sr); tick0.connect(ac.destination); tick0.start();
     if (!track) loadTrack().then(b => ac.decodeAudioData(b)).then(b => { track = b; zero = ac.currentTime + 0.1; }).catch(err => { trouble = 'track ' + err; console.warn('No soundtrack:', err); });
-    const ids = [20, 15, 12, 50, 40, 11, 30, 23, 21, 22, 51, 52, 53, 54, 55, 56, 57, 14, 41, 42, 17, 16, 26, 63, 66, 67, 59, 31, 58, 13, 64, 65, 68, 69, 60, 61, 62, 35]; const warm = () => { const id = ids.shift(); if (id === undefined) return; get(id); setTimeout(warm, 60); }; setTimeout(warm, 500);
+    const ids = [20, 15, 12, 50, 40, 11, 30, 23, 21, 22, 51, 52, 53, 54, 55, 56, 57, 14, 41, 42, 17, 16, 26, 63, 66, 67, 59, 31, 58, 13, 70, 71, 72, 73, 64, 65, 68, 69, 60, 61, 62, 35]; const warm = () => { const id = ids.shift(); if (id === undefined) return; get(id); setTimeout(warm, 60); }; setTimeout(warm, 500);
   };
   const stereo = d => { const n = d.length / 2, b = ac.createBuffer(2, n, ac.sampleRate); b.copyToChannel(d.subarray(0, n), 0); b.copyToChannel(d.subarray(n), 1); return b; };
   // An attack comes in several takes. The first is made when it is needed and the rest soon after.
@@ -52,7 +52,7 @@ export function makeSound(blood, loadTrack) {
   const get = id => { if (bufs[id]) return bufs[id]; const d = blood.effect(id, ac.sampleRate), b = ac.createBuffer(1, d.length, ac.sampleRate); b.copyToChannel(d, 0); return bufs[id] = b; };
   // How loud, and how much of the room it is heard in, for lights, cores, heavies and hits.
   const SIZE = id => id >= 140 ? 3 : id === 119 ? 0 : id >= 124 ? 1 : [1, 0, 1, 2][id % 4], FORCE = [0.5, 0.8, 1.25, 0.42], ROOM = [0.1, 0.3, 0.75, 0.12];
-  const LOUD = { 11: 0.75, 12: 0.4, 13: 0.8, 14: 0.9, 15: 0.62, 16: 0.7, 17: 0.62, 20: 0.4, 21: 0.6, 22: 0.6, 23: 0.5, 24: 0.7, 25: 0.6, 26: 0.7, 30: 0.62, 31: 0.75, 32: 0.6, 33: 0.8, 34: 0.8, 35: 1.05, 40: 0.35, 41: 0.8, 42: 0.8, 50: 0.5, 51: 0.5, 52: 0.32, 53: 0.72, 54: 0.4, 55: 0.6, 56: 0.38, 57: 0.5, 58: 0.8, 59: 0.75, 60: 0.8, 61: 0.6, 62: 0.75, 63: 0.75, 64: 0.55, 65: 0.8, 66: 0.6, 67: 0.95, 68: 0.55, 69: 0.75 };
+  const LOUD = { 11: 0.75, 12: 0.4, 13: 0.8, 14: 0.9, 15: 0.62, 16: 0.7, 17: 0.62, 20: 0.4, 21: 0.6, 22: 0.6, 23: 0.5, 24: 0.7, 25: 0.6, 26: 0.7, 30: 0.62, 31: 0.75, 32: 0.6, 33: 0.8, 34: 0.8, 35: 1.05, 40: 0.35, 41: 0.8, 42: 0.8, 50: 0.5, 51: 0.5, 52: 0.32, 53: 0.72, 54: 0.4, 55: 0.6, 56: 0.38, 57: 0.5, 58: 0.8, 59: 0.75, 60: 0.8, 61: 0.6, 62: 0.75, 63: 0.75, 64: 0.55, 65: 0.8, 66: 0.6, 67: 0.95, 68: 0.55, 69: 0.75, 70: 0.6, 71: 0.95, 72: 0.85, 73: 0.8 };
   const GAP = id => id >= 140 ? 0.07 : id === 119 ? 0.16 : id >= 100 ? 0.05 : id === 12 ? 0.045 : id === 17 ? 0.09 : id >= 50 && id < 58 ? 0.11 : 0.02;
   let crowd = 0, crowdAt = 0;
   const play = (id, x = 5.5, gain = 1) => {
@@ -68,7 +68,7 @@ export function makeSound(blood, loadTrack) {
     // Everything makes way for the end of a Heart.
     if (id === 35) { duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(0.1, t, 0.06); duck.gain.setTargetAtTime(1, t + 0.96, 0.01); }
     // Big moments push the music back for a breath.
-    if (id === 13 || id === 14 || id === 59 || id === 34 || id > 59 && id < 70 && id !== 66) { duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(id === 14 ? 0.5 : 0.35, t, 0.03); duck.gain.setTargetAtTime(1, t + (id === 14 ? 0.35 : 1.3), 0.35); }
+    if (id === 13 || id === 14 || id === 59 || id === 34 || id > 59 && id < 74 && id !== 66 && id !== 70) { duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(id === 14 ? 0.5 : 0.35, t, 0.03); duck.gain.setTargetAtTime(1, t + (id === 14 ? 0.35 : 1.3), 0.35); }
   };
   // Start a part on the bar and let the one before it go.
   const cue = (name, t) => {

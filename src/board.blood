@@ -35,6 +35,14 @@ pub struct Creep {
     act: f32
     busy: f32
     deed: u32
+    /// The Red Duke's: which power he is at, how many he has used, where the next blow is going, and
+    /// how much of his health he has drunk back.
+    trick: u32
+    turns: u32
+    aim: f32
+    drunk: f32
+    /// Seconds it still hurries, once he has roared.
+    hurry: f32
 }
 
 @derive(Copy)
@@ -55,7 +63,7 @@ pub struct Tower {
     heat: f32
     /// Only for show: how much blood is on it.
     gore: f32
-    /// Seconds until it shoots again after a blow from the Sexton.
+    /// Seconds until it shoots again after a blow from the Sexton or the Duke.
     daze: f32
 }
 
@@ -354,7 +362,7 @@ pub fn Board.hatch(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32, cel
         yaw: 0.0, hp, full: hp, speed: d.speed * (1.0 + j * 0.1), radius: d.radius, bounty
         slow: 0.0, slow_t: 0.0, stun: 0.0, burn: 0.0, burn_t: 0.0, bleed: 0.0, bleed_t: 0.0
         flash: 0.0, phase: j * 7.0 + 4.0, rem: 99.0, mended: 0, thrown: 0, hops: b.relay, jolt: 0.0, hit_x: 0.0, hit_z: 1.0
-        act: first_deed(kind), busy: 0.0, deed: 0
+        act: first_deed(kind), busy: 0.0, deed: 0, trick: 0, turns: 0, aim: 0.0, drunk: 0.0, hurry: 0.0
     }
 }
 
@@ -538,7 +546,7 @@ priv fn Board.bucket(mut b: Board) {
 @derive(Copy)
 struct Span { x0: u64, x1: u64, z0: u64, z1: u64 }
 
-priv fn span_of(x: f32, z: f32, r: f32) -> Span {
+fn span_of(x: f32, z: f32, r: f32) -> Span {
     Span {
         x0: std.f32.max(x - r, 0.0).to_u64(), x1: std.f32.clamp(x + r, 0.0, W.to_f32() - 0.01).to_u64()
         z0: std.f32.max(z - r, 0.0).to_u64(), z1: std.f32.clamp(z + r, 0.0, H.to_f32() - 0.01).to_u64()
@@ -818,6 +826,10 @@ priv fn Board.walk(mut b: Board) needs { Show } {
             c.stun -= DT
             v = 0.0
         }
+        if c.hurry > 0.0 {
+            c.hurry -= DT
+            v = v * HURRIED
+        }
         if is_boss(c.kind) { v = v * b.scheme(mut c) }
         // The risen climb out of the ground.
         if c.y < 0.0 { c.y = std.f32.min(c.y + DT * 0.95, 0.0) }
@@ -1021,6 +1033,8 @@ pub fn Board.receive(mut b: Board, c: Creep, cell: u64) {
     b.creeps[i].hp = c.hp
     b.creeps[i].hops = c.hops - 1
     b.creeps[i].deed = c.deed
+    b.creeps[i].turns = c.turns
+    b.creeps[i].drunk = c.drunk
 }
 
 /// How many have got through this maze, on to another or into the Heart.

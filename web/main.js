@@ -4,7 +4,7 @@ import { makeRenderer } from './gl.js';
 import { makeSound } from './sound.js';
 import { WASM } from './wasm.js';
 import { makeOnline, SIDES, laneOf } from './online.js';
-import { makeDaily } from './daily.js';
+import { makeDaily, holds } from './daily.js';
 import { asked, stayed, stay } from './invite.js';
 import { watchLabel, askFor, sayHave, isOver, verdict } from './watch.js';
 import { $, show, text, make, store, calm, tune, move, cascade, slide, roll, grab } from './ui.js';
@@ -68,7 +68,7 @@ const boot = async saved => {
   const titleScreen = enter => {
     const box = $('hard'); if (!box.firstChild) { const bar = make('i'); box.append(bar, ...HARD.map(([n, l], i) => make('button', { onclick() { hard = i; store.set('hard', i); titleScreen(); sound.start(); sound.play(40); } }, make('b', { textContent: l }), n))); }
     [...box.children].slice(1).forEach((b, i) => { b.classList.toggle('on', i === hard); b.setAttribute('aria-pressed', i === hard); }); slide(box.firstChild, box.children[hard + 1]);
-    let run = store.get('run'); if (run && (run.v !== 3 || run.rules !== e.bm_rules())) { store.set('run', null); run = null; } const b = $('resume'), first = document.querySelector('[data-mode="0"]'); show(b, !!run); first.classList.toggle('main', !run);
+    let run = store.get('run'); if (run && (run.v !== 3 || !holds(run, e.bm_rules()))) { store.set('run', null); run = null; } const b = $('resume'), first = document.querySelector('[data-mode="0"]'); show(b, !!run); first.classList.toggle('main', !run);
     if (run) b.replaceChildren(make('b', { textContent: 'Continue at level ' + run.level }), make('small', { textContent: `${HARD[run.hard][0]}, ${run.lives} ${run.lives === 1 ? 'life' : 'lives'} left` }));
     daily.title();
     if (enter) { cascade($('modes').children, 40, 40); move(document.querySelector('#title header'), { transform: 'translateY(0) scale(1)', opacity: 1 }, 'glide', { from: { transform: 'translateY(-24px) scale(1.06)', opacity: 0 } }); }

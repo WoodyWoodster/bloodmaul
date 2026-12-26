@@ -6,6 +6,7 @@ fn Scene.menace(mut v: Scene, c: maul.Creep, ox: f32, k: f32, near: bool, time: 
     let glow: f32 = 0.75 + 0.2 * (time * 5.0).sin()
     if near { v.light.add(c.x, c.z + 0.2, 1.9, tint, 0.5 * glow) }
     match c.kind {
+        8 => { if c.is_duke() && c.busy > 0.0 { v.wrath(c, ox, near, time) } }
         9 => {
             if c.busy <= 0.0 || c.busy > maul.SLAM_AT { return }
             // Everything in this ring is about to go quiet. It closes as the maul goes up.

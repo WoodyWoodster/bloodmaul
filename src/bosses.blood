@@ -1,6 +1,6 @@
 /// The bosses. Each asks something else of a maze: the Sexton knocks out the towers beside him,
 /// so they should not all stand in one place; the Matron comes apart into a swarm as she is hurt;
-/// and the Knell raises the dead where the snow is bloodiest.
+/// and the Knell raises the dead where the snow is bloodiest. The Red Duke has a file to himself.
 namespace maul
 
 pub fn is_boss(kind: u32) -> bool { kind >= COLOSSUS }
@@ -43,7 +43,7 @@ pub fn deed_time(kind: u32) -> f32 {
 }
 
 /// How long until a boss first does what it does.
-pub fn first_deed(kind: u32) -> f32 { if kind == SEXTON { 2.5 } else if kind == KNELL { 3.0 } else { 0.0 } }
+pub fn first_deed(kind: u32) -> f32 { if kind == SEXTON || kind == COLOSSUS { 2.5 } else if kind == KNELL { 3.0 } else { 0.0 } }
 
 /// Bring `n` small ones out of a larger one. They have as many mazes left to walk as it had.
 fn Board.spill(mut b: Board, c: Creep, kind: u32, n: u32, hp: f32, bounty: f32) {
@@ -57,6 +57,7 @@ fn Board.spill(mut b: Board, c: Creep, kind: u32, n: u32, hp: f32, bounty: f32) 
 
 /// A boss's own will, once a tick. Returns how fast it walks meanwhile.
 fn Board.scheme(mut b: Board, mut c: Creep) -> f32 needs { Show } {
+    if c.kind == COLOSSUS { return if c.is_duke() { b.reign(mut c) } else { 1.0 } }
     let was: f32 = c.busy
     if was > 0.0 {
         c.busy += DT
@@ -93,7 +94,6 @@ fn Board.scheme(mut b: Board, mut c: Creep) -> f32 needs { Show } {
         // The less she carries, the faster she goes.
         return 1.0 + 0.16 * c.deed.to_f32()
     }
-    if c.kind == COLOSSUS { return 1.0 }
     c.act -= DT
     // Both begin with their feet together.
     if c.act > 0.0 || c.phase.fract() > 0.04 { return 1.0 }

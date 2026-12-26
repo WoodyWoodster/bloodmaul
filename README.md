@@ -49,6 +49,7 @@ input to the server fails with a `Fault`, which shows out that player and no one
 | `src/path.blood` | The maze: distances to the Heart and the way each cell leads |
 | `src/board.blood` | One field: creeps, towers, shots, money |
 | `src/bosses.blood`, `src/boss_rig.blood`, `src/boss_clay.blood`, `src/boss_view.blood`, `src/boss_synth.blood` | The bosses of levels 10, 20 and 25: what each does, how it moves, looks and sounds |
+| `src/duke_will.blood`, `src/duke_view.blood`, `src/duke_synth.blood` | The Red Duke of level 30: the blow that splits the ground, the roar that wakes the hounds, and the drink |
 | `src/brain.blood` | The rival, which also plays the title screen and the balance runs |
 | `src/game.blood` | A match for up to nine, its modes, and the log that can replay it |
 | `src/spots.blood` | The nine spots of a shared match, three by three, the ones each size of team fills, and the roads down to the Heart |

@@ -1,0 +1,301 @@
+/// The Red Duke's three powers, each kept back until he has bled for it. He splits the ground
+/// through the towers he likes least; hurt, he rouses hounds and drives on whatever walks with him;
+/// and close to the end he drinks the blood out of the snow. One at a time, and never unannounced.
+namespace maul
+
+/// Which of them he is at: `trick` on a creep.
+pub const SPLIT: u32 = 0
+pub const ROUSE: u32 = 1
+pub const DRINK: u32 = 2
+
+// Seconds, unless it says otherwise.
+/// The maul lands at SLAM_AT, and the ground opens for LONG cells ahead of him, WIDE to each side.
+pub const LONG: f32 = 5.0
+pub const WIDE: f32 = 0.72
+const NUMB: f32 = 4.0
+/// He roars, and at ROUSED_AT they come.
+pub const ROAR: f32 = 2.0
+pub const ROUSED_AT: f32 = 0.55
+pub const EARSHOT: f32 = 4.2
+const PACK: u32 = 6
+const PACK_SHARE: f32 = 0.04
+const HURRY: f32 = 4.5
+pub const HURRIED: f32 = 1.45
+/// He stands and drinks between these two moments, from everything within SIP.
+pub const DRINKING: f32 = 3.3
+pub const DRINK_FROM: f32 = 0.85
+pub const DRINK_TO: f32 = 2.75
+pub const SIP: f32 = 2.7
+/// How fast each cell gives up its blood, what a cell's worth heals, and all it can ever heal.
+const DRAWN: f32 = 1.1
+const FEEDS: f32 = 0.006
+pub const FILL: f32 = 0.25
+const RESPITE: f32 = 4.4
+const BETWEEN: f32 = 0.7
+
+/// The Duke himself, and not the Colossus that a rival can send.
+pub fn Creep.is_duke(c: Creep) -> bool { c.kind == COLOSSUS && c.prize }
+
+/// How long the thing a boss is doing takes.
+pub fn Creep.deed_long(c: Creep) -> f32 { if c.kind == COLOSSUS { [SLAM, ROAR, DRINKING][c.trick.to_u64()] } else { deed_time(c.kind) } }
+
+/// His will, once a tick. Returns how fast he walks meanwhile.
+fn Board.reign(mut b: Board, mut c: Creep) -> f32 needs { Show } {
+    if c.busy > 0.0 {
+        let was: f32 = c.busy
+        c.busy += DT
+        match c.trick {
+            0 => {
+                if c.busy < SLAM_AT {
+                    let turn: f32 = c.aim - c.yaw
+                    while turn > 3.14159 { turn -= 6.28318 }
+                    while turn < -3.14159 { turn += 6.28318 }
+                    c.yaw += turn * std.f32.min(DT * 7.0, 1.0)
+                }
+                if was < SLAM_AT && c.busy >= SLAM_AT { b.split(c) }
+            }
+            1 => { if was < ROUSED_AT && c.busy >= ROUSED_AT { b.rouse(c) } }
+            _ => { if c.busy >= DRINK_FROM && c.busy < DRINK_TO { b.drink(mut c) } }
+        }
+        if c.busy >= c.deed_long() {
+            c.busy = 0.0
+            c.act = RESPITE
+        }
+        return 0.0
+    }
+    // Two thirds and one third of his health each bring out something new, and soon.
+    let owed: bool = c.deed < 2 && c.hp < c.full * (2 - c.deed).to_f32() / 3.0
+    c.act = std.f32.min(c.act, if owed { BETWEEN } else { RESPITE }) - DT
+    // He begins with his feet together.
+    if c.act > 0.0 || c.phase.fract() > 0.04 { return 1.0 }
+    let what: u32 = SPLIT
+    if owed {
+        c.deed += 1
+        what = c.deed
+    } else if c.turns % 3 == 2 && c.deed > 0 {
+        what = if c.deed > 1 && c.drunk < FILL && c.turns % 6 == 2 { DRINK } else { ROUSE }
+    }
+    if what == SPLIT {
+        if b.worst(c) is .Some(a) { c.aim = a } else { return 1.0 }
+    }
+    if !owed { c.turns += 1 }
+    c.trick = what
+    c.busy = DT
+    Show.cue([70u32, 72, 73][what.to_u64()], c.x, 1.0, b.side)
+    1.0
+}
+
+/// Is this spot on the line he splits?
+pub fn on_line(c: Creep, a: f32, x: f32, z: f32) -> bool {
+    let dx: f32 = x - c.x
+    let dz: f32 = z - c.z
+    let on: f32 = dx * a.sin() + dz * a.cos()
+    on > 0.0 && on <= LONG && (dx * a.cos() - dz * a.sin()).abs() <= WIDE
+}
+
+/// The way he faces to put the most gold's worth of towers on one line, if there are any.
+priv fn Board.worst(b: Board, c: Creep) -> Option<f32> {
+    let best: Option<f32> = .None
+    let most: f32 = 0.0
+    for k: u32 in 0..24 {
+        let a: f32 = k.to_f32() * 0.2618
+        let sum: f32 = 0.0
+        for t in b.towers { if !is_wall(t.kind) && on_line(c, a, cell_x(t.cell), cell_z(t.cell)) { sum += 1.0 + t.spent } }
+        if sum > most {
+            most = sum
+            best = .Some(a)
+        }
+    }
+    best
+}
+
+/// The ground opens in front of him. Nothing is broken, but nothing along it shoots for a while.
+priv fn Board.split(mut b: Board, c: Creep) needs { Show } {
+    for i in 0..b.towers.len() {
+        let t = b.towers[i]
+        let x: f32 = cell_x(t.cell)
+        let z: f32 = cell_z(t.cell)
+        if !on_line(c, c.aim, x, z) { continue }
+        b.towers[i].daze = NUMB
+        b.towers[i].heat = 0.0
+        if !is_wall(t.kind) { Show.burst(b.side, x, 0.9, z, 12, 2.8, 0.05, (1.5, 0.5, 0.12), 0.0, false) }
+    }
+    let sx: f32 = c.aim.sin()
+    let sz: f32 = c.aim.cos()
+    Show.shake(b.side, 1.0)
+    Show.cue(71, c.x, 1.15, b.side)
+    Show.burst(b.side, c.x + sx * 1.6, 0.05, c.z + sz * 1.6, 40, 4.4, 0.13, (0.66, 0.69, 0.8), 1.0, false)
+    // A crack that never runs quite straight, with fire at the bottom of it.
+    let px: f32 = c.x + sx * 0.9
+    let pz: f32 = c.z + sz * 0.9
+    for i: u32 in 1..15 {
+        let d: f32 = 0.9 + (LONG - 0.9) * i.to_f32() / 14.0
+        let off: f32 = (i.to_f32() * 2.3 + c.x * 7.0).sin() * 0.17
+        let qx: f32 = c.x + sx * d + sz * off
+        let qz: f32 = c.z + sz * d - sx * off
+        let wide: f32 = 0.13 * (1.0 - i.to_f32() / 19.0)
+        Show.beam(Beam { ax: px, ay: 0.30, az: pz, bx: qx, by: 0.30, bz: qz, life: 1.7, span: 1.7, size: wide, r: 2.2, g: 0.60, b: 0.14, side: b.side })
+        // Side cracks.
+        if i % 3 == 1 {
+            let s: f32 = if i % 2 == 0 { 0.5 } else { -0.5 }
+            Show.beam(Beam { ax: qx, ay: 0.30, az: qz, bx: qx + sx * 0.3 + sz * s, by: 0.30, bz: qz + sz * 0.3 - sx * s, life: 0.9, span: 0.9, size: wide * 0.5, r: 1.4, g: 0.32, b: 0.06, side: b.side })
+        }
+        Show.burst(b.side, qx, 0.05, qz, 5, 3.0, 0.1, (0.62, 0.65, 0.76), 1.0, false)
+        Show.mote(b.side, qx, 0.1, qz, 1.7, 0.8, 0.06, (1.6, 0.5, 0.1))
+        Show.splat(b.side, qx, qz, 0.24, 0.7, 1)
+        px = qx
+        pz = qz
+    }
+}
+
+/// Everything in earshot goes faster, and hounds dig themselves out of the snow round him.
+priv fn Board.rouse(mut b: Board, c: Creep) needs { Show } {
+    Show.shake(b.side, 0.6)
+    for i in 0..b.creeps.len() {
+        let o = b.creeps[i]
+        if o.alive && !is_boss(o.kind) && std.f32.hypot(o.x - c.x, o.z - c.z) <= EARSHOT { b.creeps[i].hurry = HURRY }
+    }
+    let used: Vec<u64> = []
+    for _ in 0..PACK {
+        let best: u64 = CELLS
+        let near: f32 = EARSHOT
+        for at: u64 in 0..CELLS {
+            if b.walls[at] != 0 || at == ENTRY || b.way_in(at) || at == EXIT || b.dist[at] >= FAR { continue }
+            // Never closer to the Heart than he is himself.
+            if b.dist[at].to_f32() * 0.1 < c.rem - 0.5 { continue }
+            let d: f32 = std.f32.hypot(cell_x(at.to_u32()) - c.x, cell_z(at.to_u32()) - c.z)
+            if d >= near || d < 0.9 { continue }
+            let taken: bool = false
+            for u in used { if u == at { taken = true } }
+            if taken { continue }
+            best = at
+            near = d
+        }
+        // With no room, they come up where he stands.
+        let at: u64 = if best == CELLS { c.cell.to_u64() } else { best }
+        used.push(at)
+        let x: f32 = cell_x(at.to_u32())
+        let z: f32 = cell_z(at.to_u32())
+        b.add_creep(RUNNER, c.elem, c.full * PACK_SHARE, 0.0, at.to_u32(), x, z, false)
+        let i: u64 = b.newest.to_u64()
+        b.creeps[i].hops = c.hops
+        b.creeps[i].y = -0.6
+        b.creeps[i].stun = 0.65
+        b.creeps[i].hurry = HURRY
+        Show.burst(b.side, x, 0.05, z, 14, 2.4, 0.09, (0.62, 0.65, 0.76), 1.0, false)
+        Show.burst(b.side, x, 0.1, z, 8, 1.8, 0.05, (1.5, 0.22, 0.08), 0.0, false)
+        Show.splat(b.side, x, z, 0.3, 0.6, 1)
+    }
+}
+
+/// One tick's drinking. Clean snow gives him nothing.
+priv fn Board.drink(mut b: Board, mut c: Creep) needs { Show } {
+    let got: f32 = 0.0
+    let s = span_of(c.x, c.z, SIP)
+    for cz: u64 in s.z0..(s.z1 + 1) {
+        for cx: u64 in s.x0..(s.x1 + 1) {
+            let at: u64 = cz * W + cx
+            if b.soak[at] <= 0.0 || std.f32.hypot(cell_x(at.to_u32()) - c.x, cell_z(at.to_u32()) - c.z) > SIP { continue }
+            let sip: f32 = std.f32.min(b.soak[at], DRAWN * DT)
+            b.soak[at] -= sip
+            got += sip
+        }
+    }
+    let heal: f32 = std.f32.min(got * FEEDS, FILL - c.drunk)
+    if heal > 0.0 {
+        c.drunk += heal
+        c.hp = std.f32.min(c.hp + heal * c.full, c.full)
+    }
+    Show.sup(b.side, c.x, c.z, SIP, 1.9)
+}
+
+// ── Tests ──────────────────────────────────────────────────────────────────────────────────
+
+priv fn lone(hp: f32, last: bool) -> Board {
+    let b = Board.new(3, 0)
+    b.gold = 1.0e5
+    b.elem = [3, 3, 3, 3, 3, 3]
+    b.add_creep(COLOSSUS, NO_ELEM, hp, 1.0, ENTRY.to_u32(), 5.5, 0.5, last)
+    b
+}
+priv fn Board.hounds(b: Board) -> u32 {
+    let n: u32 = 0
+    for c in b.creeps { if c.alive && c.kind == RUNNER { n += 1 } }
+    n
+}
+
+test "the Duke's blow follows the line he faced, silences what is on it and breaks nothing" {
+    provide { Show.None } {
+        let b = lone(1.0e8, true)
+        // Three in a row beside his way and one behind them, out of the line.
+        for x: u32 in 7..10 { b.build(own(FROST, CORE), 4 * 11 + x)? }
+        b.build(own(FROST, CORE), 12 * 11 + 1)?
+        let hit: bool = false
+        for _ in 0..1500 {
+            b.step()
+            let c = b.creeps[0]
+            for t in b.towers { if t.daze > 0.0 {
+                hit = true
+                assert c.trick == SPLIT && c.busy >= SLAM_AT
+                assert on_line(c, c.aim, cell_x(t.cell), cell_z(t.cell))
+            } }
+            if hit { break }
+        }
+        assert hit && b.towers.len() == 4 && b.towers[3].daze <= 0.0
+        // Long over before he can do it again.
+        assert NUMB < SLAM - SLAM_AT + RESPITE
+    }
+}
+
+test "he keeps the roar until two thirds, and the drink until one third" {
+    provide { Show.None } {
+        let b = lone(9000.0, true)
+        for _ in 0..900 { b.step() }
+        assert b.creeps[0].deed == 0 && b.hounds() == 0
+        b.creeps[0].hp = 5900.0
+        for _ in 0..600 { if b.hounds() == 0 { b.step() } }
+        assert b.creeps[0].deed == 1 && b.hounds() == PACK
+        for c in b.creeps { if c.alive && c.kind == RUNNER { assert c.bounty == 0.0 && b.walls[c.cell.to_u64()] == 0 } }
+        for i in 0..CELLS { b.soak[i] = 2.0 }
+        b.creeps[0].hp = 2900.0
+        for _ in 0..720 { b.step() }
+        let c = b.creeps[0]
+        assert c.deed == 2 && c.hp > 3400.0 && c.drunk > 0.05 && c.drunk <= FILL + 0.0001
+        let left: f32 = 0.0
+        for s in b.soak { left += s }
+        assert left < 2.0 * CELLS.to_f32() - 15.0
+    }
+}
+
+test "clean snow gives the Duke nothing, and bloody snow only so much" {
+    provide { Show.None } {
+        for wet: f32 in [0.0f32, 12.0] {
+            let b = lone(9000.0, true)
+            b.creeps[0].deed = 1
+            b.creeps[0].hp = 2000.0
+            for _ in 0..3600 {
+                for i in 0..CELLS { b.soak[i] = wet }
+                b.step()
+                if b.live == 0 { break }
+                let c = b.creeps[0]
+                assert c.hp <= 2000.0 + 9000.0 * FILL + 1.0 && (wet > 0.0 || c.hp <= 2000.0)
+                if c.rem < 1.0 { break }
+            }
+            assert wet == 0.0 || b.creeps[0].drunk > 0.1
+        }
+    }
+}
+
+test "a Colossus sent by a rival has no such powers" {
+    provide { Show.None } {
+        let b = lone(9000.0, false)
+        b.build(own(FROST, WALL), 4 * 11 + 7)?
+        b.build(own(FROST, CORE), 4 * 11 + 8)?
+        b.creeps[0].hp = 1000.0
+        for _ in 0..200 {
+            b.step()
+            assert b.creeps[0].busy == 0.0 && b.live == 1
+            for t in b.towers { assert t.daze <= 0.0 }
+        }
+    }
+}

@@ -13,6 +13,8 @@ pub service Show {
     fn spray(side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32, power: f32);
     fn mote(side: u32, x: f32, y: f32, z: f32, up: f32, span: f32, size: f32, rgb: (f32, f32, f32));
     fn bolt(side: u32, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, rgb: (f32, f32, f32));
+    /// Lift blood out of the snow anywhere within `r`, and draw it up to `y` over the middle.
+    fn sup(side: u32, x: f32, z: f32, r: f32, y: f32);
     /// Shake the camera at least this hard, for something that happened on this field.
     fn shake(side: u32, least: f32);
     /// One tick has passed.
@@ -29,6 +31,7 @@ pub layer Show.None: Show {
     fn spray(_side: u32, _x: f32, _y: f32, _z: f32, _dx: f32, _dz: f32, _power: f32) {}
     fn mote(_side: u32, _x: f32, _y: f32, _z: f32, _up: f32, _span: f32, _size: f32, _rgb: (f32, f32, f32)) {}
     fn bolt(_side: u32, _a: (f32, f32, f32), _b: (f32, f32, f32), _size: f32, _rgb: (f32, f32, f32)) {}
+    fn sup(_side: u32, _x: f32, _z: f32, _r: f32, _y: f32) {}
     fn shake(_side: u32, _least: f32) {}
     fn tick() {}
 }
@@ -47,6 +50,7 @@ pub layer Show.Stage(on: view std.sync.Mutex<Fx>): Show {
         on.with { mut fx => fx.mote(side, x, y, z, up, span, size, rgb) }
     }
     fn bolt(side: u32, a: (f32, f32, f32), b: (f32, f32, f32), size: f32, rgb: (f32, f32, f32)) { on.with { mut fx => fx.bolt(side, a, b, size, rgb) } }
+    fn sup(side: u32, x: f32, z: f32, r: f32, y: f32) { on.with { mut fx => fx.sup(side, x, z, r, y) } }
     fn shake(side: u32, least: f32) { on.with { mut fx => fx.jolt(side, least) } }
     fn tick() { on.with { mut fx => fx.step(DT) } }
 }
@@ -258,6 +262,47 @@ pub fn Fx.rain(mut fx: Fx, side: u32, x: f32, y: f32, z: f32) {
         x, y, z, vx: 0.0, vy: -5.0, vz: 0.0, life: 1.6, span: 1.6, size: 0.05 + fx.rng.unit_f32() * 0.05
         r: 0.36, g: 0.006, b: 0.012, solid: 1.0, grav: 9.0, wet: true, side
     })
+}
+
+/// Blood drawn out of the snow and through the air. Where it came from, the snow goes white again.
+pub fn Fx.sup(mut fx: Fx, side: u32, x: f32, z: f32, r: f32, y: f32) {
+    for _ in 0..9 {
+        let a: f32 = fx.rng.unit_f32() * 6.2832
+        let d: f32 = fx.rng.unit_f32().sqrt() * r
+        let px: f32 = x + a.cos() * d
+        let pz: f32 = z + a.sin() * d
+        let had: f32 = fx.blot(side, px, pz, 0.24, 0.10)
+        if had < 40.0 || fx.bits.len() > 2200 || fx.rng.unit_f32() > 0.5 { continue }
+        // It rises first and then goes in, faster the nearer it gets.
+        let span: f32 = 0.5 + 0.35 * fx.rng.unit_f32()
+        let up: f32 = -4.2
+        fx.bits.push(Bit {
+            x: px, y: 0.04, z: pz, vx: (x - px) / span, vy: y / span + up * 0.5 * span, vz: (z - pz) / span
+            life: span, span: span, size: 0.075 + 0.075 * fx.rng.unit_f32()
+            r: 0.50, g: 0.008, b: 0.014, solid: 1.0, grav: up, wet: false, side
+        })
+    }
+}
+
+/// Take blood off the snow, softly at the edges. Returns how much there was in the middle.
+priv fn Fx.blot(mut fx: Fx, side: u32, x: f32, z: f32, r: f32, part: f32) -> f32 {
+    let cx: f32 = (x + 1.0) * STAIN_PER
+    let cz: f32 = (z + 1.0) * STAIN_PER
+    let pr: f32 = r * STAIN_PER
+    if cx < pr || cz < pr || cx + pr + 1.0 >= SX.to_f32() || cz + pr + 1.0 >= SZ.to_f32() { return 0.0 }
+    let s: u64 = side.to_u64()
+    let had: f32 = fx.stain[s][(cz.to_u64() * SX + cx.to_u64()) * 2].to_f32()
+    for pz: u64 in (cz - pr).to_u64()..((cz + pr).to_u64() + 1) {
+        for px: u64 in (cx - pr).to_u64()..((cx + pr).to_u64() + 1) {
+            let dx: f32 = px.to_f32() - cx
+            let dz: f32 = pz.to_f32() - cz
+            let d: f32 = (dx * dx + dz * dz) / (pr * pr)
+            if d >= 1.0 { continue }
+            let i: u64 = (pz * SX + px) * 2
+            fx.stain[s][i] = (fx.stain[s][i].to_f32() * (1.0 - part * (1.0 - d))).to_u8()
+        }
+    }
+    had
 }
 
 /// One rising ember or mote.

@@ -8,6 +8,8 @@ const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', '
 const date = d => { const t = new Date(d * DAY); return `${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}`; };
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, levels = n => `${n} ${n === 1 ? 'level' : 'levels'}`;
 const result = r => r.won ? `Won, ${r.lives} ${r.lives === 1 ? 'life' : 'lives'}` : levels(r.levels);
+// Does a saved run still play out the same? The last change touched nothing before level 30.
+export const holds = (r, now) => r.rules === now || now === 3 && r.rules === 2 && r.level < 30;
 const clean = s => s.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f]/g, '').trim().slice(0, 14);
 
 export const makeDaily = ({ blood, sound, card, big, open, home, state }) => {
@@ -19,7 +21,7 @@ export const makeDaily = ({ blood, sound, card, big, open, home, state }) => {
     const r = await fetch('/daily/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Player': key }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(wait) });
     if (!/json/.test(r.headers.get('Content-Type') ?? '')) throw new Error('no board here'); const b = await r.json(); return r.ok ? b : { why: b.why ?? 'bad' };
   };
-  const saved = () => { const r = store.get('daily'); if (!r) return null; if (r.rules !== rules || !blood.e.bm_daily || (board && r.day !== board.day && !r.done)) { store.set('daily', null); return null; } return r; };
+  const saved = () => { const r = store.get('daily'); if (!r) return null; if (!holds(r, rules) || !blood.e.bm_daily || (board && r.day !== board.day && !r.done)) { store.set('daily', null); return null; } return r; };
 
   // ── Title ──
   const draw = () => {

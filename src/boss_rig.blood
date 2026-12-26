@@ -7,9 +7,9 @@ pub const KINDS: u64 = 12
 pub const ACT: u64 = 40
 pub const ACTS: u64 = 1020
 
-/// Which frame shows creature `kind` a share `u` of the way through its deed. The Duke's blow and
-/// his roar come after the others'.
-pub fn act_row(kind: u32, u: f32) -> f32 { (ACTS + (if kind == 8 { 3 } else { kind.to_u64() - 9 }) * (ACT + 1)).to_f32() + std.f32.clamp(u, 0.0, 0.999) * ACT.to_f32() }
+/// Which frame shows creature `kind` a share `u` of the way through its deed. The Duke's three come
+/// after the others', and `trick` says which.
+pub fn act_row(kind: u32, trick: u32, u: f32) -> f32 { (ACTS + (if kind == 8 { 3 + trick.to_u64() } else { kind.to_u64() - 9 }) * (ACT + 1)).to_f32() + std.f32.clamp(u, 0.0, 0.999) * ACT.to_f32() }
 
 priv fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t: f32 = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
@@ -93,7 +93,7 @@ fn walk_duke(r: Rig, t: f32) -> Pose {
 
 /// He throws his head back and lets them all hear him.
 fn roar(r: Rig, u: f32) -> Pose {
-    let s: f32 = u * 2.0
+    let s: f32 = u * maul.ROAR
     let on: f32 = smooth(0.0, 0.45, s) * (1.0 - smooth(1.55, 2.0, s))
     let shake: f32 = on * 0.014 * (s * 47.0).sin()
     let p = braced(r, 8, mesh.v(shake, on * 0.05, on * -0.07), on * -0.36, on * -0.10)
@@ -104,6 +104,36 @@ fn roar(r: Rig, u: f32) -> Pose {
     // The free hand spreads wide, claws up.
     reach(r, mut p, 4, mesh.mix(p[6], mesh.v(0.98 + shake, 1.16, 0.42), on), mesh.v(0.3, -1.0, -0.5))
     p[7] = mesh.add(p[6], mesh.mix(mesh.sub(p[7], p[6]), mesh.v(0.08, 0.15, 0.11), on))
+    stand(move p)
+}
+
+/// He leans on the maul, lays a hand on the snow, and draws the blood up out of it into himself.
+fn quaff(r: Rig, u: f32) -> Pose {
+    let s: f32 = u * maul.DRINKING
+    let on: f32 = smooth(0.0, 0.6, s) * (1.0 - smooth(maul.DRINK_TO, maul.DRINKING, s))
+    let rise: f32 = smooth(maul.DRINK_FROM - 0.1, maul.DRINK_FROM + 0.75, s) * (1.0 - smooth(maul.DRINK_TO, maul.DRINKING, s))
+    let low: f32 = on * (1.0 - rise)
+    // Great slow gulps, and a shudder under them.
+    let gulp: f32 = rise * (s * 9.4).sin()
+    let shake: f32 = rise * 0.008 * (s * 53.0).sin()
+    let p = braced(r, 8, mesh.v(low * -0.03 + shake, low * -0.30 + rise * 0.02 + gulp * 0.014, low * -0.06 - rise * 0.05), low * 0.66 - rise * 0.30 - gulp * 0.025, on * -0.16)
+    p[3] = mesh.add(p[2], rx(mesh.sub(p[3], p[2]), low * -0.30 - rise * 0.42 + gulp * 0.05))
+    // The maul comes off his shoulder and stands on its head.
+    let long: f32 = sculpt.len(mesh.sub(r.rest[24], r.rest[23]))
+    let a0 = worn(r, p, 23, (1, 2), (4, 8))
+    let a1 = worn(r, p, 24, (1, 2), (4, 8))
+    let foot = mesh.v(-0.86, 0.24, 0.52)
+    let top = mesh.add(foot, mesh.mul(mesh.unit(mesh.v(0.16, 1.0, -0.12)), long))
+    let near = mesh.mix(a0, top, on)
+    let arc = mesh.mul(mesh.v(-0.55, 0.0, 0.40), (on * 3.14159).sin())
+    p[23] = near
+    p[24] = mesh.add(near, mesh.mul(mesh.unit(mesh.sub(mesh.add(mesh.mix(a1, foot, on), arc), near)), long))
+    reach(r, mut p, 8, mesh.mix(p[23], p[24], 0.20), mesh.v(-0.9, -0.3, -0.5))
+    // The free hand: down flat on the snow, then up with the fingers hooked.
+    let down = mesh.v(0.60, 0.16, 0.74)
+    let up = mesh.v(0.82, 1.42 + gulp * 0.07, 0.50 - gulp * 0.05)
+    reach(r, mut p, 4, mesh.mix(p[6], mesh.mix(down, up, rise), on), mesh.v(0.6, 0.1 - rise, -0.6))
+    p[7] = mesh.add(p[6], mesh.mix(mesh.sub(p[7], p[6]), mesh.mix(mesh.v(0.05, -0.10, 0.16), mesh.v(0.03, 0.16, 0.10), rise), on))
     stand(move p)
 }
 
@@ -163,6 +193,11 @@ fn slam(r: Rig, kind: u32, g: f32, hold: f32, u: f32) -> Pose {
     let far = mesh.mix(a1, mesh.add(swung, mesh.v(0.0, turn.cos() * long, turn.sin() * long)), free)
     p[23] = low
     p[24] = mesh.add(low, mesh.mul(mesh.unit(mesh.sub(far, low)), long))
+    // The maul goes no further than his arm does.
+    let to = mesh.sub(mesh.mix(p[23], p[24], hold), p[8])
+    let arm: f32 = (sculpt.len(mesh.sub(r.rest[9], r.rest[8])) + sculpt.len(mesh.sub(r.rest[10], r.rest[9]))) * 0.985
+    let over: f32 = std.f32.max(sculpt.len(to) - arm, 0.0)
+    for i: u64 in 23..25 { p[i] = mesh.sub(p[i], mesh.mul(mesh.unit(to), over)) }
     reach(r, mut p, 8, mesh.mix(p[23], p[24], hold), mesh.v(-0.9, -0.3, -0.3))
     reach(r, mut p, 4, mesh.mix(p[6], mesh.mix(p[23], p[24], hold + 0.19), free), mesh.v(0.9, -0.3, -0.3))
     stand(move p)
@@ -335,6 +370,7 @@ fn deeds(mut out: Vec<f32>) {
     let r = skeleton(8)
     for f: u64 in 0..(ACT + 1) { write_pose(r, slam(r, 8, 1.24, 0.20, f.to_f32() / ACT.to_f32()), mut out) }
     for f: u64 in 0..(ACT + 1) { write_pose(r, roar(r, f.to_f32() / ACT.to_f32()), mut out) }
+    for f: u64 in 0..(ACT + 1) { write_pose(r, quaff(r, f.to_f32() / ACT.to_f32()), mut out) }
 }
 
 test "a deed starts and ends where the walk begins" {
@@ -348,6 +384,19 @@ test "a deed starts and ends where the walk begins" {
                 _ => toll(r, u),
             }
             for i in 0..p.at.len() { assert sculpt.len(mesh.sub(p.at[i], from.at[i])) < 0.2 }
+        }
+    }
+}
+
+test "the Duke's three deeds start and end where he walks, and his hand never leaves the haft" {
+    let r = duke()
+    let from = walk(r, 8, 0.0)
+    for f: u32 in 0..41 {
+        let u: f32 = f.to_f32() / 40.0
+        for k: u32 in 0..3 {
+            let p = (if k == 0 { slam(r, 8, 1.24, 0.20, u) } else if k == 1 { roar(r, u) } else { quaff(r, u) }).at
+            if f == 0 || f == 40 { for i in 0..p.len() { assert sculpt.len(mesh.sub(p[i], from.at[i])) < 0.25 } }
+            assert sculpt.len(mesh.sub(p[10], mesh.mix(p[23], p[24], 0.20))) < 0.16
         }
     }
 }

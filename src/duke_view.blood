@@ -1,0 +1,78 @@
+/// What the Red Duke's powers look like before they land and while they last.
+namespace view
+
+/// A spot on the line he is about to split: `d` ahead of him and `w` to the side, and high enough
+/// to clear the feet of the towers.
+priv fn along(c: maul.Creep, x: f32, d: f32, w: f32) -> (f32, f32, f32) { (x + c.aim.sin() * d + c.aim.cos() * w, 0.42, c.z + c.aim.cos() * d - c.aim.sin() * w) }
+
+/// The warning for whichever one he is at.
+fn Scene.wrath(mut v: Scene, c: maul.Creep, ox: f32, near: bool, time: f32) {
+    let x: f32 = ox + c.x
+    match c.trick {
+        0 => {
+            if c.busy > maul.SLAM_AT { return }
+            // The strip that is about to open, marked on the snow and filling from his feet.
+            let u: f32 = c.busy / maul.SLAM_AT
+            let hot: f32 = 0.35 + 0.65 * u * u
+            let s: f32 = c.aim.sin()
+            let k: f32 = c.aim.cos()
+            let rim: (f32, f32, f32) = (2.3 * hot, 0.62 * hot, 0.26 * hot)
+            for w: f32 in [-maul.WIDE, maul.WIDE] {
+                for i: u32 in 0..8 { v.mark(along(c, x, 0.7 + (maul.LONG - 0.7) * i.to_f32() / 8.0, w), along(c, x, 0.7 + (maul.LONG - 0.7) * (i + 1).to_f32() / 8.0, w), 0.034 + 0.022 * u, 0.0, rim, 1.0) }
+            }
+            v.mark(along(c, x, maul.LONG, -maul.WIDE), along(c, x, maul.LONG, maul.WIDE), 0.034 + 0.022 * u, 0.0, rim, 1.0)
+            // Teeth across it, one after another, all pointing the way it will run.
+            for i: u32 in 0..9 {
+                let d: f32 = 0.9 + (maul.LONG - 1.2) * i.to_f32() / 8.0
+                let lit: f32 = std.f32.clamp(u * 11.0 - i.to_f32(), 0.0, 1.0) * hot
+                if lit <= 0.0 { continue }
+                let glow: (f32, f32, f32) = (2.4 * lit, 0.80 * lit, 0.36 * lit)
+                v.mark(along(c, x, d, -maul.WIDE * 0.62), along(c, x, d + 0.26, 0.0), 0.048, 0.0, glow, 1.0)
+                v.mark(along(c, x, d, maul.WIDE * 0.62), along(c, x, d + 0.26, 0.0), 0.048, 0.0, glow, 1.0)
+            }
+            if near {
+                for i: u32 in 1..4 { v.light.add(c.x + s * maul.LONG * i.to_f32() / 3.5, c.z + k * maul.LONG * i.to_f32() / 3.5, 1.5, (1.6, 0.36, 0.06), 1.3 * u * u) }
+            }
+        }
+        1 => {
+            // The roar goes out in rings.
+            let t: f32 = c.busy - maul.ROUSED_AT * 0.7
+            for i: u32 in 0..4 {
+                let u: f32 = (t - i.to_f32() * 0.2) / 0.75
+                if u <= 0.0 || u >= 1.0 { continue }
+                let g: f32 = (1.0 - u) * (1.0 - u)
+                v.hoop(x, c.z, 0.5 + (maul.EARSHOT - 0.5) * u, 0.03 + 0.07 * (1.0 - u), (1.7 * g, 0.16 * g, 0.10 * g), 44)
+            }
+            if near { v.light.add(c.x, c.z, 3.4, (1.5, 0.20, 0.10), 1.1 * std.f32.clamp(t * 4.0, 0.0, 1.0) * std.f32.clamp((maul.ROAR - c.busy) * 2.0, 0.0, 1.0)) }
+        }
+        _ => {
+            // Everything inside this ring is his to drink. It draws in, again and again.
+            let on: f32 = std.f32.clamp(c.busy / maul.DRINK_FROM, 0.0, 1.0) * std.f32.clamp((maul.DRINK_TO + 0.3 - c.busy) * 3.3, 0.0, 1.0)
+            let beat: f32 = 0.7 + 0.3 * (time * 9.4).sin()
+            v.hoop(x, c.z, maul.SIP, 0.045, (1.1 * on * beat, 0.035 * on, 0.06 * on), 48)
+            if c.busy > maul.DRINK_FROM {
+                for i: u32 in 0..3 {
+                    let u: f32 = (time * 0.9 + i.to_f32() / 3.0).fract()
+                    let g: f32 = on * u * (1.0 - u) * 3.4
+                    v.hoop(x, c.z, maul.SIP * (1.0 - u), 0.03 + 0.03 * u, (0.95 * g, 0.03 * g, 0.05 * g), 36)
+                }
+            }
+            if near { v.light.add(c.x, c.z, maul.SIP, (1.5, 0.05, 0.08), 1.25 * on * beat) }
+        }
+    }
+}
+
+/// Something that hurries for him, with its fire streaming out behind it.
+fn Scene.driven(mut v: Scene, c: maul.Creep, time: f32) {
+    let k: f32 = std.f32.min(c.hurry, 1.0)
+    let bx: f32 = -c.yaw.sin()
+    let bz: f32 = -c.yaw.cos()
+    for i: u32 in 0..3 {
+        let w: f32 = (i.to_f32() - 1.0) * c.radius * 0.55
+        let y: f32 = c.y + c.radius * (1.1 + 0.5 * (time * 13.0 + i.to_f32() * 2.1).sin())
+        let long: f32 = c.radius * (1.9 + 0.7 * (time * 21.0 + i.to_f32() * 4.0).sin())
+        let x: f32 = c.x + bx * c.radius * 0.6 + bz * w
+        let z: f32 = c.z + bz * c.radius * 0.6 - bx * w
+        v.mark((x, y, z), (x + bx * long, y + 0.05, z + bz * long), 0.035, 0.0, (1.0 * k, 0.055 * k, 0.03 * k), 1.0)
+    }
+}

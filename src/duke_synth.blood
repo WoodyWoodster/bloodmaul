@@ -1,0 +1,70 @@
+/// The Red Duke at work: the heave, the ground splitting, the roar that brings the hounds, and the
+/// drink.
+namespace synth
+
+fn ducal(id: u32) -> bool { id >= 70 && id <= 73 }
+fn ducal_length(id: u32) -> f32 { [1.25f32, 2.2, 2.7, 3.5][(id - 70).to_u64()] }
+
+/// A hound far off, picking up the call: up, held, and down again.
+priv fn howl(mut out: [f32], sr: f32, at: f32, f: f32, gain: f32, seed: u32) {
+    cry(mut out, sr, Throat { at, long: 0.26, f0: f * 0.62, f1: f, a0: 420.0, b0: 900.0, a1: 620.0, b1: 1250.0, breath: 0.24, rasp: 0.45, gain }, seed)
+    cry(mut out, sr, Throat { at: at + 0.22, long: 0.62, f0: f, f1: f * 0.94, a0: 620.0, b0: 1250.0, a1: 560.0, b1: 1050.0, breath: 0.26, rasp: 0.5, shake: 0.02, gain }, seed + 1)
+    cry(mut out, sr, Throat { at: at + 0.76, long: 0.42, f0: f * 0.94, f1: f * 0.5, a0: 560.0, b0: 1050.0, a1: 360.0, b1: 760.0, breath: 0.42, rasp: 0.6, gain: gain * 0.8 }, seed + 2)
+}
+
+fn ducal_sound(id: u32, sr: f32, mut out: [f32]) {
+    match id {
+        70 => {
+            // Breath in through the teeth, then all that weight going up.
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, attack: 0.26, decay: 0.12, cut0: 700.0, cut1: 2600.0, glide: 0.4, gain: 0.5 }, 81)
+            growl(mut out, sr, Growl { at: 0.24, long: 0.95, f0: 58.0, f1: 96.0, a0: 330.0, b0: 760.0, a1: 620.0, b1: 1180.0, grit: 0.95, air: 0.4, choke: 0.35, top: 3200.0, gain: 0.95 }, 82)
+            play(mut out, sr, Layer { wave: SAW, f0: 55.0, f1: 140.0, at: 0.2, glide: 0.75, attack: 0.55, decay: 0.3, cut0: 320.0, cut1: 1500.0, gain: 0.34, drive: 1.8, wobble: 0.14 }, 83)
+            settle(mut out, sr, 0.9)
+        }
+        71 => {
+            // The blow.
+            smash(mut out, sr, 0.0, 1.0, 84)
+            play(mut out, sr, Layer { wave: SINE, f0: 150.0, f1: 30.0, glide: 0.12, decay: 0.9, gain: 1.2, drive: 3.6 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, decay: 0.07, cut0: 9000.0, cut1: 2200.0, gain: 1.1, drive: 2.0 }, 85)
+            // The crack runs away from him, each break a little further off and duller.
+            for i: u32 in 0..11 {
+                let k: f32 = i.to_f32()
+                let at: f32 = 0.05 + k * 0.047 + (i * i % 7).to_f32() * 0.006
+                play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at, attack: 0.0008, decay: 0.05 + (i % 3).to_f32() * 0.025, glide: 0.03, cut0: 5600.0 - k * 330.0, cut1: 700.0, gain: 0.95 - k * 0.055, drive: 2.8 }, 86 + i)
+                play(mut out, sr, Layer { wave: SQUARE, f0: 310.0 - k * 13.0, f1: 88.0, at, attack: 0.0008, glide: 0.05, decay: 0.08, cut0: 1900.0, cut1: 380.0, gain: 0.32, drive: 1.6 }, 100 + i)
+            }
+            // What was under it, coming up.
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: 0.1, attack: 0.08, decay: 1.5, cut0: 1500.0, cut1: 210.0, glide: 1.1, gain: 0.85, drive: 2.2, wobble: 0.2 }, 112)
+            settle(mut out, sr, 1.45)
+        }
+        72 => {
+            growl(mut out, sr, Growl { long: 0.5, f0: 54.0, f1: 88.0, a0: 300.0, b0: 700.0, a1: 560.0, b1: 1000.0, grit: 0.9, air: 0.4, choke: 0.3, gain: 0.7 }, 113)
+            cry(mut out, sr, Throat { at: 0.34, long: 1.45, f0: 98.0, f1: 61.0, a0: 700.0, b0: 1150.0, a1: 420.0, b1: 820.0, breath: 0.36, rasp: 1.0, shake: 0.03, gain: 1.3 }, 114)
+            growl(mut out, sr, Growl { at: 0.36, long: 1.5, f0: 131.0, f1: 74.0, a0: 780.0, b0: 1320.0, a1: 380.0, b1: 860.0, grit: 1.0, air: 0.36, choke: 0.5, top: 4400.0, gain: 1.0 }, 115)
+            howl(mut out, sr, 0.95, 392.0, 0.30, 116)
+            howl(mut out, sr, 1.18, 466.0, 0.24, 120)
+            howl(mut out, sr, 1.36, 330.0, 0.22, 124)
+            settle(mut out, sr, 1.35)
+        }
+        _ => {
+            // His hand goes down on the snow.
+            play(mut out, sr, Layer { wave: SINE, f0: 180.0, f1: 62.0, at: 0.42, glide: 0.06, decay: 0.2, gain: 0.8, drive: 3.0 }, 1)
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: 0.42, decay: 0.12, cut0: 1600.0, cut1: 500.0, gain: 0.6, drive: 1.8 }, 130)
+            // One long pull, climbing the whole way.
+            play(mut out, sr, Layer { wave: NOISE, f0: 1.0, f1: 1.0, at: 0.8, attack: 1.5, decay: 0.28, cut0: 380.0, cut1: 2400.0, glide: 1.8, gain: 0.62, drive: 1.7, wobble: 0.3 }, 131)
+            play(mut out, sr, Layer { wave: SAW, f0: 49.0, f1: 98.0, at: 0.8, attack: 1.4, decay: 0.3, glide: 1.8, cut0: 260.0, cut1: 1100.0, gain: 0.42, drive: 2.2, wobble: 0.05 }, 132)
+            // Three swallows, each wetter than the last, over a heart that is getting stronger.
+            for i: u32 in 0..3 {
+                let at: f32 = 0.98 + i.to_f32() * 0.62
+                let k: f32 = 0.75 + i.to_f32() * 0.2
+                spill(mut out, sr, at, 0.26, 5, 0.75 * k, 133 + i * 9)
+                play(mut out, sr, Layer { wave: SINE, f0: 128.0, f1: 262.0, at: at + 0.12, attack: 0.02, glide: 0.09, decay: 0.09, gain: 0.5 * k, drive: 2.4 }, 3)
+                play(mut out, sr, Layer { wave: SINE, f0: 118.0, f1: 48.0, at: at + 0.30, glide: 0.07, decay: 0.16, gain: 0.85 * k, drive: 3.4 }, 4)
+                play(mut out, sr, Layer { wave: SINE, f0: 104.0, f1: 44.0, at: at + 0.44, glide: 0.07, decay: 0.2, gain: 0.7 * k, drive: 3.0 }, 5)
+            }
+            // And the breath after it.
+            growl(mut out, sr, Growl { at: 2.72, long: 0.74, f0: 82.0, f1: 48.0, a0: 520.0, b0: 900.0, a1: 300.0, b1: 640.0, grit: 0.8, air: 0.62, choke: 0.5, gain: 0.45 }, 160)
+            settle(mut out, sr, 1.15)
+        }
+    }
+}

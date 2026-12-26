@@ -49,7 +49,7 @@ pub const CREEP_KINDS: u32 = 12
 
 /// Goes up whenever the same moves would play out differently, so an old recording is never
 /// replayed under new rules.
-pub fn rules() -> u32 { 2 }
+pub fn rules() -> u32 { 3 }
 
 @derive(Copy)
 pub struct Def {
@@ -307,7 +307,7 @@ pub fn wave(seed: u64, n: u32) -> Wave {
     let grow: f32 = std.f32.pow(1.172, x) * (1.0 + x * 0.21)
     let boss: bool = is_boss(k)
     let pay: f32 = (if boss { 60.0 } else { 32.0 }) + x * 9.0
-    let hard: f32 = if n == 17 { 1.25 } else if n == LAST_WAVE { 0.58 } else { 1.0 }
+    let hard: f32 = if n == 17 { 1.25 } else if n == LAST_WAVE { 0.62 } else { 1.0 }
     Wave {
         kind: k
         elem: if n < 5 { NO_ELEM } else { e }
