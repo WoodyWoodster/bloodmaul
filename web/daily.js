@@ -8,8 +8,8 @@ const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', '
 const date = d => { const t = new Date(d * DAY); return `${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}`; };
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, levels = n => `${n} ${n === 1 ? 'level' : 'levels'}`;
 const result = r => r.won ? `Won, ${r.lives} ${r.lives === 1 ? 'life' : 'lives'}` : levels(r.levels);
-// Does a saved run still play out the same? The last change touched nothing before level 30.
-export const holds = (r, now) => r.rules === now || now === 3 && r.rules === 2 && r.level < 30;
+// Does a saved run still play out the same? Nothing since the second rules has touched a level before 30.
+export const holds = (r, now) => r.rules === now || r.rules > 1 && r.rules < now && r.level < 30;
 const clean = s => s.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f]/g, '').trim().slice(0, 14);
 
 export const makeDaily = ({ blood, sound, card, big, open, home, state }) => {

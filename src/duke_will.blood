@@ -31,6 +31,10 @@ const DRAWN: f32 = 1.1
 const FEEDS: f32 = 0.006
 pub const FILL: f32 = 0.25
 const RESPITE: f32 = 4.4
+/// The share of his health he can lose in a second before his hide hardens, and how long he feels a
+/// wound.
+const LIMIT: f32 = 0.013
+const SMART: f32 = 2.5
 const BETWEEN: f32 = 0.7
 
 /// The Duke himself, and not the Colossus that a rival can send.
@@ -39,8 +43,20 @@ pub fn Creep.is_duke(c: Creep) -> bool { c.kind == COLOSSUS && c.prize }
 /// How long the thing a boss is doing takes.
 pub fn Creep.deed_long(c: Creep) -> f32 { if c.kind == COLOSSUS { [SLAM, ROAR, DRINKING][c.trick.to_u64()] } else { deed_time(c.kind) } }
 
+/// What gets through to him of `dmg`. Up to LIMIT all of it does; the faster he is losing beyond
+/// that, the less, so that a great maze still kills him sooner but never at a stroke. And he will
+/// not go below two thirds or one third of his health before he has answered for it.
+fn Creep.bear(mut c: Creep, dmg: f32) -> f32 {
+    let rate: f32 = c.pain / SMART
+    let hit: f32 = if rate > LIMIT { dmg * (LIMIT / rate) * (LIMIT / rate) } else { dmg }
+    if c.deed < 2 { hit = std.f32.clamp(c.hp - c.full * ((2 - c.deed).to_f32() / 3.0 - 0.002), 0.0, hit) }
+    c.pain += hit / c.full
+    hit
+}
+
 /// His will, once a tick. Returns how fast he walks meanwhile.
 fn Board.reign(mut b: Board, mut c: Creep) -> f32 needs { Show } {
+    c.pain -= c.pain * DT / SMART
     if c.busy > 0.0 {
         let was: f32 = c.busy
         c.busy += DT
@@ -297,5 +313,29 @@ test "a Colossus sent by a rival has no such powers" {
             assert b.creeps[0].busy == 0.0 && b.live == 1
             for t in b.towers { assert t.daze <= 0.0 }
         }
+    }
+}
+
+test "no maze kills the Duke at a stroke, and he answers at two thirds and one third" {
+    provide { Show.None } {
+        // The same blows each second, from a trickle to a flood.
+        let took: Vec<f32> = []
+        for share: f32 in [0.008f32, 0.05, 0.5] {
+            let b = lone(1.0e6, true)
+            let t: u32 = 0
+            while b.creeps[0].alive && t < 60 * 200 {
+                b.creeps[0].rem = 40.0
+                b.creeps[0].z = 0.5
+                let was = b.creeps[0]
+                b.hurt(0, was.full * share / 60.0, CORE)
+                b.step()
+                let c = b.creeps[0]
+                if c.deed == 0 { assert c.hp > c.full * 0.66 }
+                if c.deed == 1 && c.alive { assert c.hp > c.full * 0.32 }
+                t += 1
+            }
+            took.push(t.to_f32() / 60.0)
+        }
+        assert took[0] > took[1] && took[1] > took[2] && took[2] > 14.0
     }
 }

@@ -14,6 +14,8 @@ export class Board extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env); this.sql = ctx.storage.sql; this.seen = new Map();
     this.sql.exec('CREATE TABLE IF NOT EXISTS best (id TEXT PRIMARY KEY, name TEXT, hi INTEGER, lo INTEGER, won INTEGER, levels INTEGER, lives INTEGER, kills INTEGER, seconds INTEGER, rules INTEGER, at INTEGER)');
+    // The fourth rules only made the last boss tougher, so the day's scores stand.
+    this.sql.exec('UPDATE best SET rules = ?1 WHERE rules = 3 AND ?1 = 4', RULES);
   }
   // The day's leaders, and this player's own place.
   table(id) {

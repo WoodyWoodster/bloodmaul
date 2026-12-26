@@ -10,7 +10,7 @@ export const TOGETHER = 4, VERSUS = 5;
 export const SIDES = [['Red', '#d4213d'], ['Blue', '#4f9be8']], laneOf = (k, i) => [[''], ['left', 'right'], ['left', 'middle', 'right']][k - 1]?.[i] ?? '';
 const HARD = ['Very easy', 'Easy', 'Normal', 'Hard', 'Perfection'], BOT = ['', 'Easy bot', 'Bot', 'Hard bot'], MOST = 9;
 // Pages with other rules can't share a match, so they don't share a list of games either.
-const RULES = 7, ROOM = 'g' + RULES + '-';
+const RULES = 8, ROOM = 'g' + RULES + '-';
 const OPEN = 0, MAN = 2;
 const str = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f]/g, '').slice(0, n) : '', int = (v, a, b, d = a) => Number.isInteger(v) && v >= a && v <= b ? v : d;
 

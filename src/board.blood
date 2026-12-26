@@ -41,6 +41,8 @@ pub struct Creep {
     turns: u32
     aim: f32
     drunk: f32
+    /// How much of his health he has lost lately, which is what his hide hardens against.
+    pain: f32
     /// Seconds it still hurries, once he has roared.
     hurry: f32
 }
@@ -362,7 +364,7 @@ pub fn Board.hatch(mut b: Board, kind: u32, elem: u32, hp: f32, bounty: f32, cel
         yaw: 0.0, hp, full: hp, speed: d.speed * (1.0 + j * 0.1), radius: d.radius, bounty
         slow: 0.0, slow_t: 0.0, stun: 0.0, burn: 0.0, burn_t: 0.0, bleed: 0.0, bleed_t: 0.0
         flash: 0.0, phase: j * 7.0 + 4.0, rem: 99.0, mended: 0, thrown: 0, hops: b.relay, jolt: 0.0, hit_x: 0.0, hit_z: 1.0
-        act: first_deed(kind), busy: 0.0, deed: 0, trick: 0, turns: 0, aim: 0.0, drunk: 0.0, hurry: 0.0
+        act: first_deed(kind), busy: 0.0, deed: 0, trick: 0, turns: 0, aim: 0.0, drunk: 0.0, pain: 0.0, hurry: 0.0
     }
 }
 
@@ -510,7 +512,7 @@ pub fn Board.hurt(mut b: Board, i: u64, dmg: f32, kind: u32) -> bool needs { Sho
     let m: f32 = versus(ea, b.creeps[i].elem)
     if eb != NO_ELEM { m = std.f32.max(m, versus(eb, b.creeps[i].elem)) }
     if b.touch[cell_at(b.creeps[i].x, b.creeps[i].z)] & 32 != 0 { m = m * 1.08 }
-    b.creeps[i].hp -= dmg * m
+    b.creeps[i].hp -= if b.creeps[i].is_duke() { b.creeps[i].bear(dmg * m) } else { dmg * m }
     b.creeps[i].flash = 1.0
     if b.creeps[i].hp <= 0.0 {
         b.die(i)
@@ -802,7 +804,7 @@ priv fn Board.walk(mut b: Board) needs { Show } {
             if c.bleed_t <= 0.0 { c.bleed = 0.0 }
             if (b.tick + c.uid) % 9 == 0 { Show.splat(b.side, c.x, c.z, 0.09, 0.35, 0) }
         }
-        c.hp -= dot
+        c.hp -= if c.is_duke() { c.bear(dot) } else { dot }
         if c.hp <= 0.0 {
             b.creeps[i] = c
             b.die(i)
