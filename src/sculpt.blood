@@ -34,6 +34,7 @@ const GEM: u32 = 6
 const CAP: u32 = 7
 const MEAT: u32 = 8
 const DOME: u32 = 9
+const SHARD: u32 = 10
 
 @derive(Copy)
 pub struct Part {
@@ -194,13 +195,13 @@ pub fn Part.scale(mut q: Part, o: mesh.V3, k: f32) {
     q.a = mesh.add(o, mesh.mul(mesh.sub(q.a, o), k))
     q.mid = mesh.add(o, mesh.mul(mesh.sub(q.mid, o), k))
     match q.kind {
-        0 | 4 | 5 | 6 | 8 => { q.b = mesh.add(o, mesh.mul(mesh.sub(q.b, o), k)) }
+        0 | 4 | 5 | 6 | 8 | 10 => { q.b = mesh.add(o, mesh.mul(mesh.sub(q.b, o), k)) }
         1 | 2 | 7 | 9 => { q.b = mesh.mul(q.b, k) }
         _ => {}
     }
     if q.kind == WEB || q.kind == CAP { q.c = mesh.add(o, mesh.mul(mesh.sub(q.c, o), k)) }
     if q.kind != CAP { q.r0 = q.r0 * k }
-    if q.kind != BOX { q.r1 = q.r1 * k }
+    if q.kind != BOX && q.kind != SHARD { q.r1 = q.r1 * k }
     q.swell = q.swell * k
     q.k = q.k * k
     q.rough = q.rough * k
@@ -261,6 +262,7 @@ priv fn Part.dist(q: Part, p: mesh.V3) -> f32 {
             let d = mesh.sub(p, q.a)
             std.f32.max(egg(d, q.b), q.r1 - mesh.dot(d, q.c))
         }
+        10 => q.shard(p),
         7 => std.f32.max(egg(mesh.sub(p, q.a), q.b), -egg(mesh.sub(p, q.c), mesh.mul(q.b, q.r0))),
         _ => {
             let ab = mesh.sub(q.b, q.a)
@@ -278,6 +280,46 @@ priv fn Part.dist(q: Part, p: mesh.V3) -> f32 {
             if h < 0.0 { std.f32.max(side, -h * l) } else if h > 1.0 { std.f32.max(hex, (h - 1.0) * l) } else { side }
         }
     }
+}
+
+/// A crystal as it really grows: six faces no two the same distance out, a point where faces of
+/// different slopes happen to meet, steps across them where growth stopped and started, and edges
+/// that have been knocked. `r1` is which crystal.
+priv fn Part.shard(q: Part, p: mesh.V3) -> f32 {
+    let ab = mesh.sub(q.b, q.a)
+    let l: f32 = len(ab) + 0.0000001
+    let ax = mesh.mul(ab, 1.0 / l)
+    let u = mesh.unit(mesh.cross(ax, if ax.x.abs() < 0.8 { mesh.v(1.0, 0.0, 0.0) } else { mesh.v(0.0, 0.0, 1.0) }))
+    let w = mesh.cross(ax, u)
+    let ap = mesh.sub(p, q.a)
+    let h: f32 = mesh.dot(ap, ax)
+    let x: f32 = mesh.dot(ap, u)
+    let y: f32 = mesh.dot(ap, w)
+    let salt: u32 = q.r1.to_u32() * 97
+    let d: f32 = -h
+    let next: f32 = -1000.0
+    for i: u32 in 0..6 {
+        let a: f32 = (i.to_f32() + (mesh.hash(salt + i * 7) - 0.5) * 0.42) * 1.0472
+        let out: f32 = x * a.cos() + y * a.sin()
+        let far: f32 = q.r0 * (0.78 + 0.26 * mesh.hash(salt + i * 7 + 1))
+        // Where the growth stopped, the face steps in by a hair.
+        let lift: f32 = h / l * (3.0 + 4.0 * mesh.hash(salt + i * 7 + 2)) + mesh.hash(salt + i * 7 + 3)
+        let e: f32 = out + (h / l) * q.r0 * 0.16 + lift.floor() * q.r0 * 0.014 - far
+        // The faces of the point, each at its own slope.
+        let s: f32 = 0.62 + 0.75 * mesh.hash(salt + i * 7 + 4)
+        let tip: f32 = (out * 1.0 + (h - l * (0.97 + 0.03 * mesh.hash(salt + i))) * s) / (1.0 + s * s).sqrt()
+        for f in [e, tip] {
+            if f > d {
+                next = d
+                d = f
+            } else if f > next { next = f }
+        }
+    }
+    // Knocked along the edges, hardest where two faces are nearly level.
+    let size: f32 = q.r0
+    let near: f32 = clamp01(1.0 - (d - next) / (size * 0.20))
+    let bite: f32 = noise(mesh.mul(p, 1.5 / size)) * 0.6 + noise(mesh.mul(p, 4.1 / size)) * 0.4
+    d + size * 0.012 * near + size * 0.12 * near * clamp01(bite * 2.2 - 0.35)
 }
 
 priv fn egg(d: mesh.V3, r: mesh.V3) -> f32 {
@@ -991,6 +1033,18 @@ priv fn Clay.nick(mut c: Clay, at: mesh.V3, out: mesh.V3, way: mesh.V3, long: f3
         c.cut = true
         c.limb(hop(p, out, r0 * 0.15), hop(q, out, r1 * 0.15), r0, r1)
         p = q
+    }
+}
+/// Turn every crystal big enough to look at into one worth looking at.
+pub fn Clay.quarry(mut c: Clay, seed: u32, least: f32) {
+    for i in 0..c.parts.len() {
+        if c.parts[i].kind != GEM || c.parts[i].r0 < least { continue }
+        c.parts[i].kind = SHARD
+        c.parts[i].r1 = (seed * 31 + i.to_u32() * 7 % 4000).to_f32()
+        c.parts[i].k = std.f32.min(c.parts[i].k, c.parts[i].r0 * 0.03)
+        c.parts[i].rough = 0.0
+        c.parts[i].layer = 100 + i.to_u32()
+        c.parts[i].fine = 0.5
     }
 }
 /// Work a finished sculpt over by what it is made of: fibers and veins on flesh, cuts and dents on

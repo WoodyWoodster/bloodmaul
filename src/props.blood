@@ -34,9 +34,9 @@ pub const COUNT: u32 = 26
 /// Make model `id`, by hand or from clay.
 pub fn make(id: u32, mut out: sculpt.Skin) {
     match id {
-        0 => spruce(mut out, 2.2, 0.72, 9, 3, 0.55, false),
-        1 => spruce(mut out, 3.6, 0.92, 13, 11, 0.45, false),
-        12 => spruce(mut out, 4.8, 0.82, 17, 23, 0.38, false),
+        0 => spruce(mut out, 2.2, 0.72, 12, 3, 0.55, false),
+        1 => spruce(mut out, 3.6, 0.92, 18, 11, 0.45, false),
+        12 => spruce(mut out, 4.8, 0.82, 23, 23, 0.38, false),
         13 => spruce(mut out, 2.2, 0.72, 6, 3, 0.55, true),
         14 => spruce(mut out, 3.6, 0.92, 7, 11, 0.45, true),
         15 => spruce(mut out, 4.8, 0.82, 9, 23, 0.38, true),
@@ -45,8 +45,8 @@ pub fn make(id: u32, mut out: sculpt.Skin) {
             basin(mut out)
         }
         16 => scrub(mut out),
-        17 => banner(mut out, (0.62, 0.028, 0.040)),
-        18 => banner(mut out, (0.075, 0.21, 0.60)),
+        17 => banner(mut out, (0.34, 0.012, 0.018)),
+        18 => banner(mut out, (0.030, 0.075, 0.215)),
         23 => clay(GATE).bake(0.15, mut out),
         24 => clay(POST).bake(0.1, mut out),
         25 => clay(WALL).bake(0.095, mut out),

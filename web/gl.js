@@ -116,7 +116,24 @@ void main() {
   vec3 alb = vC.rgb * t.r * 2.0, glow = vec3(0.0);
   if (vMat == 9u) { alb = vC.rgb * 0.5; rough = 0.16; }
   if (vC.a < -0.5) { alb = vT * 0.2; glow = vT * 1.25; } else glow = vC.rgb * vC.a;
-  if (vMat == 6u) { alb = mix(alb, vC.rgb * 1.1, 0.35); glow += vC.rgb * pow(1.0 - max(dot(n, v), 0.0), 2.0) * 0.32; }
+  if (vMat == 6u) {
+    // Ice: look through the face at what is caught inside it, three depths down. Cracks are thin bright sheets, and cloud hangs in the middle.
+    vec3 r = transpose(m) * refract(-v, n, 0.76), c = vec3(0.0); float white = 0.0, thick = 0.0;
+    for (int i = 0; i < 3; i++) {
+      float d = 0.035 + 0.075 * float(i); vec3 p = vL + r * d; float a = textureLod(uTile, vec3(p.xy * 1.3 + p.z * 0.7, 6.0), 2.5).r, b = textureLod(uTile, vec3(p.zy * 1.9 - p.x * 0.6, 0.0), 2.0).r;
+      float s = dot(p, vec3(7.1, 4.3, -5.7)) + a * 3.2, q = dot(p, vec3(-4.9, 6.7, 6.1)) + b * 2.6;
+      white += (smoothstep(0.955, 1.0, sin(s * 2.1)) * b + smoothstep(0.965, 1.0, sin(q * 2.7)) * a) * (0.95 - 0.25 * float(i)); thick += smoothstep(0.42, 0.66, a * 0.55 + b * 0.45);
+    }
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0); vec3 deep = vC.rgb * vC.rgb * 1.15 + vec3(0.004, 0.014, 0.030);
+    alb = mix(deep, vC.rgb * 1.25 + 0.06, clamp(white * 0.62 + thick * 0.13, 0.0, 1.0)); rough = mix(0.10, 0.40, clamp(thick * 0.3, 0.0, 1.0)); rough = mix(rough, 0.6, smoothstep(0.55, 0.75, t.r));
+    glow += vC.rgb * (rim * 0.40 + white * 0.10 + pow(max(dot(-v, uL), 0.0), 3.0) * 0.5);
+  }
+  if (vMat == 5u && vCast < -0.5) {
+    // Woven, worn thin, and eaten away at the foot.
+    float hole = textureLod(uTile, vec3(vL.xy * 0.62, 1.0), 1.0).r * 0.6 + textureLod(uTile, vec3(vL.yx * 1.7 + 0.3, 5.0), 1.0).r * 0.4; if (hole < smoothstep(1.75, 0.85, vL.y) * 0.44 - 0.06) discard;
+    vec2 w = vL.xy * 210.0; float far = clamp(1.0 - length(fwidth(w)) * 0.45, 0.0, 1.0), k = (sin(w.x) * sin(w.y) * 0.5 + 0.5) * far + 0.5 * (1.0 - far); n = normalize(vM); n = normalize(m * normalize(n + bend * 0.7));
+    alb = vC.rgb * (0.62 + 0.55 * k) * (0.72 + 0.55 * hole); rough = 0.86; alb = mix(alb, vC.rgb * 0.22 + vec3(0.012, 0.008, 0.007), smoothstep(0.52, 0.30, hole) * 0.8);
+  }
   if (vCast > 0.5) { vec2 d = vL.xy - vec2(0.0, 1.12); float r = length(d * vec2(1.0, 0.9)), a = atan(d.y, d.x);
     float k = sin(a * 3.0 + r * 9.0 - uTime * 3.4) * 0.5 + 0.5; k *= sin(a * 5.0 - r * 14.0 + uTime * 2.2) * 0.5 + 0.7;
     glow = mix(vec3(0.02, 0.0, 0.003), vec3(1.5, 0.03, 0.05), k * smoothstep(0.05, 0.7, r)) + vec3(1.7, 0.16, 0.08) * smoothstep(0.82, 1.1, r); alb = vec3(0.0); ao = 1.0; }

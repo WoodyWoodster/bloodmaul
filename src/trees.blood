@@ -73,7 +73,7 @@ fn spruce(mut out: sculpt.Skin, tall: f32, wide: f32, tiers: u32, seed: u32, sno
     let base: u32 = out.count().to_u32()
     for i: u32 in 0..(sides + 1) {
         let a: f32 = i.to_f32() / sides.to_f32() * 6.283185
-        out.vertex(mesh.v(a.cos() * wide * 0.36, tall * 0.13, a.sin() * wide * 0.36), mesh.v(a.cos() * 0.8, 0.5, a.sin() * 0.8), 0.32, NEEDLE, 0.0, sculpt.HIDE, 0, 0, 0.0)
+        out.vertex(mesh.v(a.cos() * wide * 0.20, tall * 0.13, a.sin() * wide * 0.20), mesh.v(a.cos() * 0.8, 0.5, a.sin() * 0.8), 0.32, NEEDLE, 0.0, sculpt.HIDE, 0, 0, 0.0)
         out.vertex(mesh.v(0.0, tall * 0.97, 0.0), mesh.v(a.cos() * 0.8, 0.5, a.sin() * 0.8), 0.8, blend(NEEDLE, FROST, snow * 0.6), 0.0, sculpt.HIDE, 0, 0, 0.0)
     }
     for i: u32 in 0..sides {
@@ -95,7 +95,7 @@ fn spruce(mut out: sculpt.Skin, tall: f32, wide: f32, tiers: u32, seed: u32, sno
         let u: f32 = (i.to_f32() + 0.35) / tiers.to_f32()
         let y: f32 = tall * (0.13 + 0.84 * std.f32.pow(u, 0.92))
         let r: f32 = wide * (std.f32.pow(1.0 - u, 0.92) * 0.95 + 0.05)
-        let n: u32 = if rough { 5 - (u * 2.2).to_u32() } else { 8 - (u * 4.4).to_u32() }
+        let n: u32 = if rough { 6 - (u * 2.2).to_u32() } else { 9 - (u * 4.0).to_u32() }
         for j: u32 in 0..n {
             let id: u32 = seed * 131 + i * 17 + j * 3
             let a: f32 = (j.to_f32() + mesh.hash(id + 2) * 0.55) / n.to_f32() * 6.283185 + i.to_f32() * 2.399
@@ -146,8 +146,8 @@ fn banner(mut out: sculpt.Skin, rgb: (f32, f32, f32)) {
     }
     c.bake(0.032, mut out)
     // The cloth, front and back. Its foot is torn into tails.
-    let across: u32 = 10
-    let down: u32 = 12
+    let across: u32 = 24
+    let down: u32 = 26
     for face: u32 in 0..2 {
         let from: u32 = out.count().to_u32()
         let k: f32 = if face == 0 { 1.0 } else { -1.0 }
@@ -155,14 +155,14 @@ fn banner(mut out: sculpt.Skin, rgb: (f32, f32, f32)) {
             for i: u32 in 0..(across + 1) {
                 let u: f32 = i.to_f32() / across.to_f32()
                 let v: f32 = j.to_f32() / down.to_f32()
-                let tail: f32 = 1.45 + 0.42 * ((u * 9.42).sin().abs()) - 0.16 * mesh.hash(i * 7 + 2)
+                let tail: f32 = 1.42 + 0.30 * ((u * 9.42).sin().abs()) + 0.34 * mesh.hash(i / 2 * 7 + 2) * mesh.hash(i / 2 * 3 + 5) + 0.06 * mesh.hash(i * 5 + 1)
                 let x: f32 = (u - 0.5) * (0.94 - v * 0.08)
-                let fold: f32 = (u * 15.7).sin() * 0.035 * (0.3 + v)
+                let fold: f32 = ((u * 15.7 + v * 0.9).sin() * 0.030 + (u * 37.0 - v * 1.6).sin() * 0.010) * (0.35 + v)
                 // A pale heart in the middle of it.
                 let hx: f32 = (u - 0.5) * 2.7
                 let hy: f32 = (0.44 - v) * 3.0
                 let mark: f32 = hx * hx + (hy - 0.55 * hx.abs().sqrt()) * (hy - 0.55 * hx.abs().sqrt())
-                let dye: (f32, f32, f32) = if mark < 0.42 { (0.62, 0.54, 0.42) } else { blend(rgb, (0.02, 0.016, 0.02), v * 0.3) }
+                let dye: (f32, f32, f32) = if mark < 0.42 { (0.40, 0.33, 0.24) } else { blend(rgb, (0.02, 0.016, 0.02), v * v * 0.75 + 0.18 * mesh.hash(i * 11 + j / 3)) }
                 let slope: f32 = (u * 15.7).cos() * 0.5
                 out.vertex(mesh.v(x, 2.70 - v * tail, 0.09 + fold + k * 0.004), mesh.unit(mesh.v(-slope * k, 0.12, k)), 0.75 + 0.25 * (u * 15.7).sin(), dye, 0.0, sculpt.HIDE, sculpt.CLOTH, 0, v)
             }
