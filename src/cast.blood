@@ -1,0 +1,44 @@
+/// Write the fine sculpts out for `cast.sh`, which cuts them down to what a phone can draw.
+/// `cast <what> <id> <grain>`, the grain in ten-thousandths.
+namespace cast
+
+fn put(mut b: Vec<u8>, x: u32) { for k: u32 in 0..4 { b.push(((x >> (k * 8)) & 255).to_u8()) } }
+
+fn num(s: str) -> u32 {
+    let n: u32 = 0
+    for c in std.bytes.of_str(s) { if c >= 48 && c <= 57 { n = n * 10 + (c - 48).to_u32() } }
+    n
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let what: str = a[0].clone()
+        let id: u32 = num(a[1])
+        let h: f32 = num(a[2]).to_f32() * 0.0001
+        let s = sculpt.Skin.new()
+        if what == "demon" {
+            creatures.fine_of(id).bake(h, mut s)
+            if id == maul.BAT { creatures.wings(4, mut s) }
+        } else {
+            let (c, seed, size): (sculpt.Clay, u32, f32) = match what {
+                "plinth" => (armory.plinth(id), 120, 0.9),
+                "trunk" => (armory.trunk(id), 40, 1.0),
+                "head" => (armory.head(id), 80, 0.8),
+                "crown" => (armory.crown(maul.DUALS + id), 210, 0.8),
+                "heart" => (props.heart(), 200, 1.4),
+                _ => (props.clay(id), 160, 2.0),
+            }
+            c.age(seed + id, size)
+            c.bake(h, mut s)
+        }
+        // Corners, then triangles, as the game holds them.
+        let b: Vec<u8> = Vec.with_capacity<u8>(s.verts.len() * 4 + s.index.len() * 4 + 8)
+        put(mut b, (s.verts.len() / 6).to_u32())
+        put(mut b, s.index.len().to_u32())
+        for x in s.verts { put(mut b, x) }
+        for i in s.index { put(mut b, i) }
+        std.sys.Fs.write("cast/$what$id.pack", b)?
+        0
+    }
+}

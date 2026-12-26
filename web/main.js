@@ -21,6 +21,18 @@ const boot = async saved => {
   const blood = await wake(raw), e = blood.e, cat = blood.catalog(), canvas = $('c'); tune(blood);
   await blood.cast(p => { $('bar2').firstChild.style.transform = `scaleX(${p})`; });
   const gfx = makeRenderer(canvas, blood); if (!gfx) { text($('waitS'), 'This browser has WebGL 2 turned off, and the game needs it.'); return; }
+  // The finest sculpts come after the game is up, so nobody waits for them.
+  const flesh = async () => {
+    const [{ FLESH }, { MeshoptDecoder: M }] = await Promise.all([import('./flesh.js'), import('./meshopt.js')]), z = Uint8Array.from(atob(FLESH), c => c.charCodeAt(0)); await M.ready;
+    const d = await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), u = new Uint32Array(d), list = []; let o = 1, t = performance.now();
+    for (let k = u[0]; k > 0; k--) {
+      const [m, nv, ni, a, b] = u.subarray(o, o + 5), v = new Uint8Array(nv * 24), x = new Uint32Array(ni); o += 5;
+      M.decodeVertexBuffer(v, nv, 24, new Uint8Array(d, o * 4, a)); o += a + 3 >> 2; M.decodeIndexBuffer(new Uint8Array(x.buffer), ni, 4, new Uint8Array(d, o * 4, b)); o += b + 3 >> 2; list.push([m, v, x]);
+      if (performance.now() - t > 8) { await new Promise(r => setTimeout(r)); t = performance.now(); }
+    }
+    gfx.swap(list);
+  };
+  setTimeout(() => flesh().catch(() => {}), 600);
   const sound = makeSound(blood, async () => { const { TRACK } = await import('./track.js'); return Uint8Array.from(atob(TRACK), c => c.charCodeAt(0)).buffer; }); sound.on = store.get('sound') ?? true; sound.music = store.get('music') ?? true;
   const pics = {}, pic = (k, l = 1) => pics[k + '.' + l] ??= (() => { const p = blood.portrait(k, l); return gfx.portrait(p.inst, p.runs, k >= 100 ? [1, 0.8, 0.5, 1.2, 1.05, 0.8, 0.55, 0.95, 2.4, 2.1, 2.15, 2.95][k - 100] : [1, 1.2, 1.62, 1.72][cat.towers[k].role] + (k > 23 ? 0.3 : 0), 168); })();
 

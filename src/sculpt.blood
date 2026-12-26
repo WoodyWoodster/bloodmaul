@@ -908,3 +908,237 @@ priv fn corner(s: Skin, i: u32) -> mesh.V3 {
     let o: u64 = i.to_u64() * 6
     mesh.v(std.f32.from_bits(s.verts[o]), std.f32.from_bits(s.verts[o + 1]), std.f32.from_bits(s.verts[o + 2]))
 }
+
+/// Where lines drawn in the air at `pts` land on one piece when pushed along `way`.
+pub fn Clay.land(c: Clay, layer: u32, pts: [mesh.V3], way: mesh.V3) -> Vec<mesh.V3> {
+    let near: Vec<u32> = []
+    // Only what moves with the bone in hand: a line on the ribs must not catch on the arm beside them.
+    let trunk = c.bone <= 2
+    for i in 0..c.parts.len() {
+        let q = c.parts[i]
+        if q.layer == layer && (if trunk { q.bone <= 2 } else { q.bone == c.bone }) { near.push(i.to_u32()) }
+    }
+    let out: Vec<mesh.V3> = []
+    if near.len() == 0 { return out }
+    for q in pts {
+        let t: f32 = 0.0
+        let hit = false
+        for _ in 0..110 {
+            let d: f32 = c.dist(near.view_of(), mesh.add(q, mesh.mul(way, t)))
+            if d < 0.0005 { hit = true; break }
+            t += std.f32.max(d * 0.75, 0.0005)
+            if t > 1.2 { break }
+        }
+        if hit { out.push(mesh.add(q, mesh.mul(way, t))) }
+    }
+    out
+}
+
+priv fn hop(a: mesh.V3, b: mesh.V3, k: f32) -> mesh.V3 { mesh.add(a, mesh.mul(b, k)) }
+/// Any direction square to `d`.
+priv fn aside(d: mesh.V3) -> mesh.V3 { mesh.unit(mesh.cross(d, if d.y.abs() < 0.9 { mesh.v(0.0, 1.0, 0.0) } else { mesh.v(1.0, 0.0, 0.0) })) }
+/// How big round a shape is at its thickest.
+priv fn Part.stout(q: Part) -> f32 {
+    match q.kind {
+        0 | 4 => std.f32.max(q.r0, q.r1),
+        8 => (q.r0 + q.r1) * 0.5 + q.swell,
+        1 | 7 | 9 => std.f32.min(q.b.x, std.f32.min(q.b.y, q.b.z)),
+        2 => std.f32.min(q.b.x, std.f32.min(q.b.y, q.b.z)) * 1.3,
+        _ => 0.0,
+    }
+}
+/// A spot on a shape's skin and which way is out from it. `u` and `w` pick the spot, 0 to 1.
+priv fn Part.skin_at(q: Part, u: f32, w: f32) -> (mesh.V3, mesh.V3) {
+    let t: f32 = w * 6.2832
+    match q.kind {
+        1 | 7 | 9 => {
+            let y: f32 = u * 2.0 - 1.0
+            let s: f32 = (1.0 - y * y).sqrt()
+            let d = mesh.v(s * t.cos(), y, s * t.sin())
+            let p = mesh.v(d.x * q.b.x, d.y * q.b.y, d.z * q.b.z)
+            (mesh.add(q.a, p), mesh.unit(mesh.v(d.x / q.b.x, d.y / q.b.y, d.z / q.b.z)))
+        }
+        2 => {
+            // A face of the block, turned as it is turned.
+            let f: u32 = (w * 5.999).to_u32()
+            let a: f32 = u * 1.7 - 0.85
+            let b: f32 = (w * 5.999).fract() * 1.7 - 0.85
+            let s: f32 = if f % 2 == 0 { 1.0 } else { -1.0 }
+            let (p, n) = if f < 2 { (mesh.v(s * q.b.x, a * q.b.y, b * q.b.z), mesh.v(s, 0.0, 0.0)) } else if f < 4 { (mesh.v(a * q.b.x, b * q.b.y, s * q.b.z), mesh.v(0.0, 0.0, s)) } else { (mesh.v(a * q.b.x, s * q.b.y, b * q.b.z), mesh.v(0.0, s, 0.0)) }
+            let co: f32 = q.r1.cos()
+            let si: f32 = q.r1.sin()
+            (mesh.add(q.a, mesh.v(p.x * co + p.z * si, p.y, p.z * co - p.x * si)), mesh.v(n.x * co + n.z * si, n.y, n.z * co - n.x * si))
+        }
+        _ => {
+            let ax = mesh.unit(mesh.sub(q.b, q.a))
+            let e = aside(ax)
+            let g = mesh.cross(ax, e)
+            let d = mesh.add(mesh.mul(e, t.cos()), mesh.mul(g, t.sin()))
+            let r: f32 = q.r0 + (q.r1 - q.r0) * u + q.swell * 4.0 * u * (1.0 - u)
+            (hop(mesh.mix(q.a, q.b, u), d, r), d)
+        }
+    }
+}
+/// A line cut into a shape, wandering, and gone at both ends.
+priv fn Clay.nick(mut c: Clay, at: mesh.V3, out: mesh.V3, way: mesh.V3, long: f32, r: f32, salt: u32, n: u32) {
+    let side = mesh.cross(out, way)
+    let p = hop(at, way, long * -0.5)
+    for i: u32 in 0..n {
+        let u: f32 = (i + 1).to_f32() / n.to_f32()
+        let q = hop(hop(hop(at, way, long * (u - 0.5)), side, (mesh.hash(salt + i) - 0.5) * long * 0.22), out, 0.0)
+        let r0: f32 = r * (0.2 + 0.8 * (1.0 - ((u - 1.0 / n.to_f32()) * 2.0 - 1.0).abs()))
+        let r1: f32 = r * (0.2 + 0.8 * (1.0 - (u * 2.0 - 1.0).abs()))
+        c.cut = true
+        c.limb(hop(p, out, r0 * 0.15), hop(q, out, r1 * 0.15), r0, r1)
+        p = q
+    }
+}
+/// Work a finished sculpt over by what it is made of: fibers and veins on flesh, cuts and dents on
+/// iron, cracks and chips on stone, splits along wood, cracks down bone. `size` is how tall it is.
+pub fn Clay.age(mut c: Clay, seed: u32, size: f32) {
+    let n: u64 = c.parts.len()
+    let keep = (c.layer, c.fine, c.bone)
+    for i: u64 in 0..n {
+        let q = c.parts[i]
+        let r: f32 = q.stout()
+        if q.cut || q.glow != 0.0 || r < size * 0.0065 { continue }
+        let s: u32 = seed * 7919 + i.to_u32() * 211
+        c.piece(q.layer, q.fine)
+        c.on(q.bone)
+        let l: f32 = len(mesh.sub(q.b, q.a))
+        match q.mat {
+            FLESH | GORE => {
+                if q.kind == MEAT || (q.kind == LIMB && l > r * 1.4) {
+                    let ax = mesh.unit(mesh.sub(q.b, q.a))
+                    let k: f32 = len(q.c)
+                    let face = if q.kind == MEAT && k > 0.01 { mesh.mul(q.c, 1.0 / k) } else { aside(ax) }
+                    let flat: f32 = if q.kind == MEAT { 1.0 / (1.0 + k) } else { 1.0 }
+                    let e = mesh.unit(mesh.cross(ax, face))
+                    let m: u32 = if q.kind == MEAT { 7 } else { 9 }
+                    let t: f32 = r * (if q.kind == MEAT { 0.19 } else { 0.13 })
+                    c.of(q.mat, q.r * 0.92, q.g * 0.86, q.bl * 0.86)
+                    c.soft(t * 0.75, 0.0)
+                    for j: u32 in 0..m {
+                        let a0: f32 = (j.to_f32() + 0.5) / m.to_f32() * 6.2832 + mesh.hash(s + j) * 0.3
+                        let last = q.a
+                        for g: u32 in 0..6 {
+                            let u: f32 = 0.08 + 0.84 * g.to_f32() / 5.0
+                            let a: f32 = a0 + (mesh.hash(s + j * 13 + g) - 0.5) * 0.30
+                            let w: f32 = q.r0 + (q.r1 - q.r0) * u + q.swell * 4.0 * u * (1.0 - u) - t * 0.42
+                            let p = hop(hop(mesh.mix(q.a, q.b, u), e, a.cos() * w), face, a.sin() * w * flat)
+                            let f0: f32 = t * (0.35 + 0.65 * (1.0 - ((g.to_f32() - 1.0) / 2.5 - 1.0).abs()))
+                            let f1: f32 = t * (0.35 + 0.65 * (1.0 - (g.to_f32() / 2.5 - 1.0).abs()))
+                            if g > 0 { c.limb(last, p, f0, f1) }
+                            last = p
+                        }
+                    }
+                    // A vein over the top of it.
+                    if q.mat == FLESH && r > size * 0.011 {
+                        c.of(FLESH, q.r * 0.55, q.g * 0.50, q.bl * 0.72)
+                        let v: f32 = std.f32.max(r * 0.075, size * 0.0011)
+                        c.soft(v * 0.7, 0.0)
+                        for j: u32 in 0..2 {
+                            let a: f32 = mesh.hash(s + 90 + j) * 6.2832
+                            let last = q.a
+                            for g: u32 in 0..9 {
+                                let u: f32 = 0.10 + 0.80 * g.to_f32() / 8.0
+                                a += (mesh.hash(s + 91 + j * 17 + g) - 0.5) * 0.95
+                                let w: f32 = q.r0 + (q.r1 - q.r0) * u + q.swell * 4.0 * u * (1.0 - u) + v * 0.25
+                                let p = hop(hop(mesh.mix(q.a, q.b, u), e, a.cos() * w), face, a.sin() * w * flat)
+                                if g > 0 { c.limb(last, p, v, v * 0.92) }
+                                last = p
+                            }
+                        }
+                    }
+                }
+            }
+            IRON | BRASS => {
+                if q.kind == RING || q.kind == WEB { continue }
+                let m: u32 = std.num.min(3 + (r / size * 90.0).to_u32(), 14)
+                c.of(q.mat, q.r, q.g, q.bl)
+                for j: u32 in 0..m {
+                    let (p, o) = q.skin_at(mesh.hash(s + j * 5), mesh.hash(s + j * 5 + 1))
+                    let a: f32 = mesh.hash(s + j * 5 + 2) * 6.2832
+                    let e = aside(o)
+                    let w = mesh.add(mesh.mul(e, a.cos()), mesh.mul(mesh.cross(o, e), a.sin()))
+                    if j % 3 == 2 {
+                        let g: f32 = r * (0.14 + 0.20 * mesh.hash(s + j * 5 + 3))
+                        c.soft(g * 0.45, 0.0)
+                        c.cut = true
+                        c.ball(hop(p, o, g * 0.70), g, g, g)
+                    } else {
+                        c.soft(size * 0.0006, 0.0)
+                        c.nick(p, o, w, r * (0.35 + 0.75 * mesh.hash(s + j * 5 + 3)), std.f32.min(r * 0.045, size * 0.0032), s + j * 31, 4)
+                    }
+                }
+            }
+            STONE => {
+                if q.kind == RING { continue }
+                let m: u32 = std.num.min(4 + (r / size * 40.0).to_u32(), 12)
+                for j: u32 in 0..m {
+                    let (p, o) = q.skin_at(mesh.hash(s + j * 5), mesh.hash(s + j * 5 + 1))
+                    let a: f32 = mesh.hash(s + j * 5 + 2) * 6.2832
+                    let e = aside(o)
+                    let w = mesh.add(mesh.mul(e, a.cos()), mesh.mul(mesh.cross(o, e), a.sin()))
+                    if j % 2 == 0 {
+                        c.soft(size * 0.0010, 0.0)
+                        c.nick(p, o, w, r * (0.9 + 1.2 * mesh.hash(s + j * 5 + 3)), std.f32.min(r * 0.050, size * 0.0060), s + j * 31, 7)
+                    } else {
+                        // A chip, struck off an edge.
+                        let g: f32 = r * (0.12 + 0.26 * mesh.hash(s + j * 5 + 3))
+                        c.soft(size * 0.0012, 0.0)
+                        c.cut = true
+                        c.box(hop(p, o, g * 0.55), g, g * 0.7, g, g * 0.08, a)
+                    }
+                }
+                if q.kind == BOX {
+                    for j: u32 in 0..6 {
+                        let h: u32 = s + 400 + j * 3
+                        let co: f32 = q.r1.cos()
+                        let si: f32 = q.r1.sin()
+                        let x: f32 = q.b.x * (if j % 2 == 0 { 1.0 } else { -1.0 })
+                        let z: f32 = q.b.z * (if (j / 2) % 2 == 0 { 1.0 } else { -1.0 })
+                        let y: f32 = q.b.y * (if j < 4 { 1.0 } else { -1.0 })
+                        let g: f32 = r * (0.10 + 0.22 * mesh.hash(h))
+                        c.soft(size * 0.0012, 0.0)
+                        c.cut = true
+                        c.box(hop(q.a, mesh.v(x * co + z * si, y, z * co - x * si), 1.0), g * 1.3, g, g * 0.9, g * 0.08, mesh.hash(h + 1) * 3.0)
+                    }
+                }
+            }
+            WOOD | BONE => {
+                if q.kind != LIMB && q.kind != MEAT && q.kind != POST { continue }
+                if l < r * 1.2 { continue }
+                let ax = mesh.unit(mesh.sub(q.b, q.a))
+                let m: u32 = if q.mat == WOOD { 6 } else { 2 }
+                for j: u32 in 0..m {
+                    let (p, o) = q.skin_at(0.15 + 0.7 * mesh.hash(s + j * 5), mesh.hash(s + j * 5 + 1))
+                    c.soft(size * 0.0005, 0.0)
+                    c.nick(p, o, ax, l * (0.30 + 0.45 * mesh.hash(s + j * 5 + 3)), std.f32.min(r * 0.070, size * 0.0034), s + j * 31, 5)
+                }
+            }
+            _ => {}
+        }
+    }
+    c.piece(keep.0, keep.1)
+    c.on(keep.2)
+    c.cut = false
+}
+
+/// Move or shrink everything on one piece about a point.
+pub fn Clay.nudge(mut c: Clay, layer: u32, by: mesh.V3, about: mesh.V3, k: f32) {
+    for i in 0..c.parts.len() {
+        if c.parts[i].layer != layer { continue }
+        let q = c.parts[i]
+        q.scale(about, k)
+        q.a = mesh.add(q.a, by)
+        if q.kind != BALL && q.kind != BOX && q.kind != RING && q.kind != CAP && q.kind != DOME { q.b = mesh.add(q.b, by) }
+        if q.kind == WEB || q.kind == CAP { q.c = mesh.add(q.c, by) }
+        q.mid = mesh.add(q.mid, by)
+        c.parts[i] = q
+    }
+}
+/// Every light on a piece, made smaller where it is.
+pub fn Clay.dim(mut c: Clay, layer: u32, k: f32) {
+    for i in 0..c.parts.len() { if c.parts[i].layer == layer && c.parts[i].glow != 0.0 { let q = c.parts[i]; q.b = mesh.mul(q.b, k); c.parts[i] = q } }
+}

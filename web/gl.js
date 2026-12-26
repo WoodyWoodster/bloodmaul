@@ -285,7 +285,7 @@ export function makeRenderer(canvas, blood) {
   const down = program(V_FULL, F_DOWN), up = program(V_FULL, F_UP), last = program(V_FULL, F_LAST);
 
   // Models: one buffer of corners, one of triangles, one entry per model.
-  const { count, first, sizes, verts, index } = blood.models;
+  const { count, first, sizes } = blood.models; let { verts, index } = blood.models;
   const vbo = gl.createBuffer(), ebo = gl.createBuffer(), ibo = gl.createBuffer(), mbo = gl.createBuffer(), qbo = gl.createBuffer();
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
@@ -346,6 +346,13 @@ export function makeRenderer(canvas, blood) {
 
   return {
     gl, resize, hdr,
+    // Put finer models in place of some of these: [which, corners, triangles] for each.
+    swap(list) {
+      let nv = verts.length, ni = index.length; for (const [, v, x] of list) { nv += v.length; ni += x.length; }
+      const a = new Uint8Array(nv), b = new Uint32Array(ni); a.set(verts); b.set(index); let o = verts.length, q = index.length;
+      for (const [m, v, x] of list) { a.set(v, o); const from = o / 24; for (let i = 0; i < x.length; i++) b[q + i] = x[i] + from; first[m] = q; sizes[m] = x.length; o += v.length; q += x.length; }
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, b, gl.STATIC_DRAW); gl.bindVertexArray(null); verts = a; index = b;
+    },
     stain(d, who = 0) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, stain); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, who, 260, 440, 1, gl.RG, gl.UNSIGNED_BYTE, d); },
     pave(d) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, pave); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 240, 456, gl.RGBA, gl.UNSIGNED_BYTE, d); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); },
     draw(s) {

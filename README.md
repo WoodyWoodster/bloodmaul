@@ -20,6 +20,8 @@ any open spot:
     python3 -m http.server -d web          # then open http://localhost:8000
     npm install && npm run dev             # the same, with the online server
 
+`./cast.sh` sculpts every model again at its finest and cuts it down for the screen. It is slow, and only needed after changing a sculpt.
+
 ## Deploy
 
 The site and its server run as one Cloudflare Worker, at [bloodmaul.com](https://bloodmaul.com). In the Cloudflare dashboard, open Workers &

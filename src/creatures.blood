@@ -20,7 +20,7 @@ pub fn sculpt_of(kind: u32) -> sculpt.Clay {
         9 => sexton(mut c, r),
         10 => matron(mut c, r),
         11 => knell(mut c, r),
-        _ => duke(mut c, r),
+        _ => duke(mut c, r, false),
     }
     part_out(mut c)
     c

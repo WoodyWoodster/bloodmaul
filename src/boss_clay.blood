@@ -7,6 +7,7 @@ fn stone_ink(mut c: sculpt.Clay, k: f32) { c.of(sculpt.STONE, 0.155 * k, 0.155 *
 
 /// A small skull, looking along `z`.
 fn deathhead(mut c: sculpt.Clay, p: mesh.V3, k: f32, z: f32) {
+    if z > 0.5 { old_skull(mut c, p, k * 1.05); return }
     bone_ink(mut c, 1.05)
     c.soft(0.014 * k, 0.002)
     c.ball(p, 0.06 * k, 0.062 * k, 0.062 * k)

@@ -17,7 +17,7 @@ fn rivets(mut c: sculpt.Clay, a: mesh.V3, b: mesh.V3, bow: mesh.V3, n: u32, r: f
     }
 }
 
-fn duke(mut c: sculpt.Clay, r: rig.Rig) {
+fn duke(mut c: sculpt.Clay, r: rig.Rig, fine: bool) {
     // ── The body ──
     oxblood(mut c, 1.0)
     c.piece(0, 0.72)
@@ -96,8 +96,11 @@ fn duke(mut c: sculpt.Clay, r: rig.Rig) {
             c.box(off(q, 0.0, -0.06, 0.05), 0.2, 0.012, 0.2, 0.002, 0.0)
         }
     }
-    face_of_duke(mut c, h)
-    armor_of_duke(mut c, r, h)
+    if fine { fine_body(mut c, r) }
+    face_of_duke(mut c, h, fine)
+    if fine { fine_face(mut c, h, (0.150, 0.026, 0.022), true) }
+    armor_of_duke(mut c, r, h, fine)
+    if fine { fine_armor(mut c, r, h) }
     c.piece(0, 0.72)
     c.on(15)
     oxblood(mut c, 0.6)
@@ -114,7 +117,7 @@ fn duke(mut c: sculpt.Clay, r: rig.Rig) {
 }
 
 /// Everything above the neck, with horns that meet in a boss across the forehead.
-fn face_of_duke(mut c: sculpt.Clay, h: mesh.V3) {
+fn face_of_duke(mut c: sculpt.Clay, h: mesh.V3, fine: bool) {
     c.on(2)
     snarl(mut c, h, (0.156, 0.024, 0.020), 4)
     // A beard of matted cords under the jaw.
@@ -147,6 +150,7 @@ fn face_of_duke(mut c: sculpt.Clay, h: mesh.V3) {
     let crown = off(h, 0.0, 0.128, -0.010)
     c.ring(crown, mesh.v(0.0, 1.0, 0.18), 0.100, 0.0115)
     c.ring(off(crown, 0.0, 0.022, 0.004), mesh.v(0.0, 1.0, 0.18), 0.100, 0.0060)
+    if fine { return }
     for i: u32 in 0..9 {
         let a: f32 = (i.to_f32() - 4.0) * 0.44
         let o = mesh.v(a.sin(), 0.0, a.cos())
@@ -162,7 +166,7 @@ fn face_of_duke(mut c: sculpt.Clay, h: mesh.V3) {
     }
 }
 
-fn armor_of_duke(mut c: sculpt.Clay, r: rig.Rig, h: mesh.V3) {
+fn armor_of_duke(mut c: sculpt.Clay, r: rig.Rig, h: mesh.V3, fine: bool) {
     // Mantle: a dead thing's pelt under the plates.
     c.piece(20, 0.8)
     c.on(1)
@@ -179,18 +183,29 @@ fn armor_of_duke(mut c: sculpt.Clay, r: rig.Rig, h: mesh.V3) {
             pelt(mut c, mesh.v(0.0, 1.500 - u * 0.030, -0.010), 0.262 + u * 0.026, 0.205 + u * 0.026, 26 + i * 4, 0.120, 0.024, 1.1 - u * 0.17, 11 + i * 97 + q * 41)
         }
     }
-    // Whatever burns in him shows through a wound he never let close.
-    c.piece(22, 0.6)
-    c.of(sculpt.GLASS, 1.0, 1.0, 1.0)
-    c.lit(-1.0)
-    c.soft(0.003, 0.0)
-    let split = [mesh.v(0.012, 1.300, 0.262), mesh.v(-0.010, 1.262, 0.276), mesh.v(0.014, 1.225, 0.276), mesh.v(-0.012, 1.176, 0.268), mesh.v(0.010, 1.130, 0.246), mesh.v(-0.006, 1.070, 0.226), mesh.v(0.008, 1.010, 0.214)]
-    c.horn([split[0], split[1], split[2], split[3]], 0.0055, 0.0115)
-    c.horn([split[3], split[4], split[5], split[6]], 0.0115, 0.0020)
-    c.horn([split[1], off(split[1], 0.050, 0.022, 0.006), off(split[1], 0.092, 0.012, 0.008), off(split[1], 0.140, 0.034, -0.006)], 0.0070, 0.0014)
-    c.horn([split[2], off(split[2], -0.046, 0.004, 0.006), off(split[2], -0.086, 0.026, 0.006), off(split[2], -0.118, 0.018, 0.000)], 0.0075, 0.0014)
-    c.horn([split[4], off(split[4], 0.040, -0.024, 0.000), off(split[4], 0.070, -0.020, -0.010)], 0.0060, 0.0014)
-    c.horn([split[5], off(split[5], -0.034, -0.016, -0.004), off(split[5], -0.062, -0.040, -0.014)], 0.0050, 0.0012)
+    if fine {
+        // Whatever burns in him shows through a wound he never let close.
+        c.piece(22, 0.6)
+        c.of(sculpt.GLASS, 1.0, 1.0, 1.0)
+        c.lit(-1.0)
+        c.soft(0.003, 0.0)
+        let split = [mesh.v(0.012, 1.300, 0.250), mesh.v(-0.010, 1.262, 0.263), mesh.v(0.014, 1.225, 0.263), mesh.v(-0.012, 1.176, 0.255), mesh.v(0.010, 1.130, 0.234), mesh.v(-0.006, 1.070, 0.214), mesh.v(0.008, 1.010, 0.202)]
+        c.horn([split[0], split[1], split[2], split[3]], 0.0045, 0.0085)
+        c.horn([split[3], split[4], split[5], split[6]], 0.0085, 0.0020)
+    } else {
+        // Whatever burns in him shows through a wound he never let close.
+        c.piece(22, 0.6)
+        c.of(sculpt.GLASS, 1.0, 1.0, 1.0)
+        c.lit(-1.0)
+        c.soft(0.003, 0.0)
+        let split = [mesh.v(0.012, 1.300, 0.262), mesh.v(-0.010, 1.262, 0.276), mesh.v(0.014, 1.225, 0.276), mesh.v(-0.012, 1.176, 0.268), mesh.v(0.010, 1.130, 0.246), mesh.v(-0.006, 1.070, 0.226), mesh.v(0.008, 1.010, 0.214)]
+        c.horn([split[0], split[1], split[2], split[3]], 0.0055, 0.0115)
+        c.horn([split[3], split[4], split[5], split[6]], 0.0115, 0.0020)
+        c.horn([split[1], off(split[1], 0.050, 0.022, 0.006), off(split[1], 0.092, 0.012, 0.008), off(split[1], 0.140, 0.034, -0.006)], 0.0070, 0.0014)
+        c.horn([split[2], off(split[2], -0.046, 0.004, 0.006), off(split[2], -0.086, 0.026, 0.006), off(split[2], -0.118, 0.018, 0.000)], 0.0075, 0.0014)
+        c.horn([split[4], off(split[4], 0.040, -0.024, 0.000), off(split[4], 0.070, -0.020, -0.010)], 0.0060, 0.0014)
+        c.horn([split[5], off(split[5], -0.034, -0.016, -0.004), off(split[5], -0.062, -0.040, -0.014)], 0.0050, 0.0012)
+    }
     for s: u64 in 0..2 {
         let k: f32 = side(s.to_u32())
         let a: u64 = 4 + s * 4
@@ -245,7 +260,7 @@ fn armor_of_duke(mut c: sculpt.Clay, r: rig.Rig, h: mesh.V3) {
         c.post(off(d, 0.0, 0.0, -0.014), off(d, 0.012 * k, 0.0, 0.016), 0.070, 0.062)
         c.ring(off(d, 0.004 * k, 0.0, 0.006), mesh.v(0.15 * k, 0.0, 1.0), 0.064, 0.0085)
         c.piece(60, 0.26)
-        deathhead(mut c, off(d, 0.008 * k, 0.012, 0.014), 0.66, 1.0)
+        old_skull(mut c, off(d, 0.008 * k, 0.012, 0.014), 0.66)
         // Couter at the elbow, vambrace below it.
         c.piece(29, 0.5)
         c.on(b + 1)
@@ -324,7 +339,7 @@ fn armor_of_duke(mut c: sculpt.Clay, r: rig.Rig, h: mesh.V3) {
     c.ring(mesh.v(0.0, 0.862, 0.242), mesh.v(0.0, 0.0, 1.0), 0.076, 0.0105)
     rivets(mut c, mesh.v(-0.205, 0.862, 0.085), mesh.v(0.205, 0.862, 0.085), mesh.v(0.0, 0.0, 0.150), 12, 0.0100)
     c.piece(61, 0.30)
-    deathhead(mut c, mesh.v(0.0, 0.872, 0.252), 0.98, 1.0)
+    old_skull(mut c, mesh.v(0.0, 0.872, 0.252), 0.98)
     // A long cloth, torn at the hem, over a shorter one.
     c.piece(47, 0.50)
     c.soft(0.008, 0.004)
@@ -338,8 +353,8 @@ fn armor_of_duke(mut c: sculpt.Clay, r: rig.Rig, h: mesh.V3) {
     chain(mut c, mesh.v(-0.150, 0.800, 0.150), 6, 0.018)
     chain(mut c, mesh.v(0.150, 0.800, 0.150), 5, 0.018)
     c.piece(62, 0.30)
-    deathhead(mut c, mesh.v(-0.150, 0.610, 0.158), 0.85, 1.0)
-    deathhead(mut c, mesh.v(0.150, 0.630, 0.158), 0.78, 1.0)
+    old_skull(mut c, mesh.v(-0.150, 0.610, 0.158), 0.85)
+    old_skull(mut c, mesh.v(0.150, 0.630, 0.158), 0.78)
     let _ = h
 }
 

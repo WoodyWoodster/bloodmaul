@@ -2,7 +2,7 @@ Package {
     name: "bloodmaul"
     src: "src"
     entry: "maul.web.main"
-    caps: [.Stdio]
+    caps: [.Stdio, .Fs, .Env, .Clock, .Process]
     test_caps: [.Stdio]
     ffi: Ffi { symbols: ["bm_*", "jd_*"] }
 }
