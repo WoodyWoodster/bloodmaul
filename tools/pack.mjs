@@ -14,7 +14,8 @@ add(8, 'demon8', 70000); add(20, 'demon8', 14000);
 for (let l = 1; l < 4; l++) { add(35 + l, 'plinth' + l, 4200); add(86 + l, 'plinth' + l, 1300); }
 for (let k = 0; k < 24; k++) { add(39 + k, 'trunk' + k, 4800); add(90 + k, 'trunk' + k, 1400); if (k % 4) { add(63 + k, 'head' + k, 4800); add(114 + k, 'head' + k, 1400); } }
 add(140, 'heart0', 16000);
-for (const [i, t] of [[2, 1900], [3, 1500], [4, 1100], [5, 1700], [6, 1100], [7, 4500], [8, 9000], [10, 2000], [11, 2800], [19, 5000], [20, 7000], [21, 900], [22, 4000]]) add(141 + i, 'prop' + i, t);
+for (const [i, t] of [[2, 1900], [3, 1500], [4, 1100], [5, 1700], [6, 1100], [7, 4500], [8, 9000], [9, 9000], [10, 2000], [11, 2800], [19, 5000], [20, 7000], [21, 900], [22, 4000]]) add(141 + i, 'prop' + i, t);
+for (const [i, t] of [[138, 260], [139, 1400], [167, 300], [168, 5000], [169, 5000]]) add(i, 'odd' + i, t);
 for (let i = 0; i < 15; i++) { add(170 + i, 'crown' + i, 5800); add(185 + i, 'crown' + i, 1500); }
 await E.ready;
 // Corners to a quarter of a millimeter, then each stream coded for what it is, then the lot zipped.

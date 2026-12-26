@@ -51,22 +51,31 @@ pub fn build(id: u64, mut out: sculpt.Skin) {
         if !maul.is_wall(k) { armory.head(k).bake(if maul.role(k) == maul.HEAVY { 0.025 * far } else { 0.021 * far }, mut out) }
         return
     }
+    if id == SPIKE || id == SKULL || id == STAKE || id == CLUTCH || id == MAUL {
+        odd(id).bake(match id { STAKE => 0.03, SKULL => 0.028, MAUL => 0.032, _ => 0.024 }, mut out)
+    } else if id == HEART {
+        props.heart().bake(0.031, mut out)
+    } else if id < STAKE {
+        props.make((id - PROP).to_u32(), mut out)
+    } else if id < PLAIN {
+        armory.crown(maul.DUALS + ((id - CROWN) % 15).to_u32()).bake(if id < CROWN + 15 { 0.027 } else { 0.046 }, mut out)
+    } else {
+        land.plain(mut out)
+    }
+}
+
+/// The odd things: what is thrown, what sticks where it landed, and what bosses carry.
+pub fn odd(id: u64) -> sculpt.Clay {
+    let c = sculpt.Clay.new()
     if id == SPIKE {
-        let c = sculpt.Clay.new()
         c.of(sculpt.BONE, 0.55, 0.46, 0.33)
         c.soft(0.01, 0.002)
         c.limb(mesh.v(0.0, 0.0, -0.34), mesh.v(0.0, 0.0, 0.2), 0.022, 0.026)
         c.of(sculpt.IRON, 0.3, 0.28, 0.28)
         c.gem(mesh.v(0.0, 0.0, 0.12), mesh.v(0.0, 0.0, 0.42), 0.05)
-        c.bake(0.024, mut out)
     } else if id == SKULL {
-        let c = sculpt.Clay.new()
         armory.skull(mut c, mesh.v(0.0, 0.0, 0.0), 1.9, 0.0, 0.0)
-        c.bake(0.028, mut out)
-    } else if id == HEART {
-        props.heart().bake(0.031, mut out)
     } else if id == STAKE {
-        let c = sculpt.Clay.new()
         c.of(sculpt.BONE, 0.5, 0.41, 0.29)
         c.soft(0.01, 0.002)
         c.limb(mesh.v(0.0, -0.1, 0.0), mesh.v(0.0, 0.62, 0.0), 0.024, 0.028)
@@ -77,20 +86,10 @@ pub fn build(id: u64, mut out: sculpt.Skin) {
             let a: f32 = i.to_f32() * 2.0944
             c.web(mesh.v(0.0, 0.45, 0.0), mesh.v(0.0, 0.6, 0.0), mesh.v(a.cos() * 0.085, 0.62, a.sin() * 0.085), 0.008)
         }
-        c.bake(0.03, mut out)
     } else if id == CLUTCH {
-        let c = sculpt.Clay.new()
         creatures.clutch(mut c)
-        c.bake(0.024, mut out)
-    } else if id == MAUL {
-        let c = sculpt.Clay.new()
-        creatures.great_maul(mut c)
-        c.bake(0.032, mut out)
-    } else if id < STAKE {
-        props.make((id - PROP).to_u32(), mut out)
-    } else if id < PLAIN {
-        armory.crown(maul.DUALS + ((id - CROWN) % 15).to_u32()).bake(if id < CROWN + 15 { 0.027 } else { 0.046 }, mut out)
     } else {
-        land.plain(mut out)
+        creatures.great_maul(mut c)
     }
+    c
 }

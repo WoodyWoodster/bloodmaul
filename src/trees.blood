@@ -178,7 +178,7 @@ fn banner(mut out: sculpt.Skin, rgb: (f32, f32, f32)) {
 }
 
 /// The blood in the altar: a pool with a full, rounded edge, and six runs of it down the steps.
-fn basin(mut out: sculpt.Skin) {
+pub fn basin(mut out: sculpt.Skin) {
     let around: u32 = 48
     let from: u32 = out.count().to_u32()
     let dark: (f32, f32, f32) = (0.150, 0.004, 0.008)

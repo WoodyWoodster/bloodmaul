@@ -32,12 +32,14 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 "trunk" => (armory.trunk(id), 40, 1.0),
                 "head" => (armory.head(id), 80, 0.8),
                 "crown" => (armory.crown(maul.DUALS + id), 210, 0.8),
+                "odd" => (atlas.odd(id.to_u64()), 260, 0.7),
                 "heart" => (props.heart(), 200, 1.4),
                 _ => (props.clay(id), 160, 2.0),
             }
             c.quarry(seed + id, 0.030)
             c.age(seed + id, size)
             c.bake(h, mut s)
+            if what == "prop" && id == props.ALTAR { props.basin(mut s) }
         }
         // Corners, then triangles, as the game holds them.
         let b: Vec<u8> = Vec.with_capacity<u8>(s.verts.len() * 4 + s.index.len() * 4 + 8)
