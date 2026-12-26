@@ -76,6 +76,13 @@ fn duke() -> Rig {
     r.rest.push(mesh.v(-0.36, 1.02, 0.50))
     r.rest.push(mesh.v(-0.60, 1.86, -0.30))
     r.bones.push(Bone { a: 23, b: 24 })
+    // The long cloth, and a chain to each side with a skull on the end of it.
+    for q in [mesh.v(0.0, 0.830, 0.225), mesh.v(0.0, 0.705, 0.236), mesh.v(0.0, 0.580, 0.245), mesh.v(0.0, 0.450, 0.252)
+        mesh.v(0.150, 0.812, 0.150), mesh.v(0.150, 0.630, 0.158), mesh.v(-0.150, 0.812, 0.150), mesh.v(-0.150, 0.610, 0.158)] { r.rest.push(q) }
+    for (a, b) in [(25u32, 26u32), (26, 27), (27, 28), (29, 30), (31, 32)] {
+        r.hind.push(r.bones.len().to_u32())
+        r.bones.push(Bone { a, b })
+    }
     r
 }
 
@@ -356,21 +363,24 @@ fn shed(r: Rig, u: f32) -> Pose {
 
 /// Every frame of every boss's deed.
 fn deeds(mut out: Vec<f32>) {
-    for kind: u32 in 9..12 {
+    for one: u32 in 0..6 {
+        let kind: u32 = if one < 3 { 9 + one } else { 8 }
         let r = skeleton(kind)
+        let film: Vec<Pose> = []
         for f: u64 in 0..(ACT + 1) {
             let u: f32 = f.to_f32() / ACT.to_f32()
-            write_pose(r, match kind {
-                9 => slam(r, 9, 1.0, 0.16, u),
-                10 => shed(r, u),
-                _ => toll(r, u),
-            }, mut out)
+            film.push(match one {
+                0 => slam(r, 9, 1.0, 0.16, u),
+                1 => shed(r, u),
+                2 => toll(r, u),
+                3 => slam(r, 8, 1.24, 0.20, u),
+                4 => roar(r, u),
+                _ => quaff(r, u),
+            })
         }
+        let long: f32 = if one < 3 { maul.deed_time(kind) } else { [maul.SLAM, maul.ROAR, maul.DRINKING][(one - 3).to_u64()] }
+        for p in draped(r, kind, move film, long / ACT.to_f32(), walked(r, kind)[0]) { write_pose(r, p, mut out) }
     }
-    let r = skeleton(8)
-    for f: u64 in 0..(ACT + 1) { write_pose(r, slam(r, 8, 1.24, 0.20, f.to_f32() / ACT.to_f32()), mut out) }
-    for f: u64 in 0..(ACT + 1) { write_pose(r, roar(r, f.to_f32() / ACT.to_f32()), mut out) }
-    for f: u64 in 0..(ACT + 1) { write_pose(r, quaff(r, f.to_f32() / ACT.to_f32()), mut out) }
 }
 
 test "a deed starts and ends where the walk begins" {

@@ -1,0 +1,173 @@
+/// What hangs off a creature: rags, aprons, chains, a tail. None of it is animated. Each is a line
+/// of weights pinned at the top to the hips, and every walk, deed and death is played through once
+/// with gravity, air and the legs all pushing on them, and what they did is kept with the frames.
+namespace rig
+
+@derive(Copy)
+struct Strand {
+    /// The joint it is pinned at, and how many joints long it is.
+    top: u64
+    n: u64
+    /// How hard it holds its own shape: nothing for a chain, a lot for a tail.
+    stiff: f32
+    /// 1 in front of the legs and -1 behind.
+    face: f32
+    /// How much the air holds it back.
+    air: f32
+}
+
+fn strands(kind: u32) -> Vec<Strand> {
+    match kind {
+        0 => [Strand { top: 20, n: 3, stiff: 6.0, face: -1.0, air: 1.6 }],
+        3 => [Strand { top: 20, n: 3, stiff: 5.0, face: 1.0, air: 0.9 }],
+        9 => [Strand { top: 20, n: 3, stiff: 9.0, face: 1.0, air: 0.7 }],
+        11 => [Strand { top: 20, n: 3, stiff: 10.0, face: -1.0, air: 0.9 }],
+        8 => [
+            Strand { top: 20, n: 3, stiff: 34.0, face: -1.0, air: 1.4 }
+            Strand { top: 25, n: 4, stiff: 1.2, face: 1.0, air: 1.1 }
+            Strand { top: 29, n: 2, stiff: 0.0, face: 1.0, air: 0.15 }
+            Strand { top: 31, n: 2, stiff: 0.0, face: 1.0, air: 0.15 }
+        ],
+        _ => [],
+    }
+}
+
+/// How thick a thigh is, for cloth to lie over.
+priv fn thigh(kind: u32) -> f32 {
+    match kind {
+        0 => 0.050,
+        3 => 0.092,
+        9 => 0.150,
+        11 => 0.130,
+        _ => 0.165,
+    }
+}
+
+/// How long one cycle of a creature's walk lasts.
+priv fn lap(kind: u32) -> f32 { stride_of(kind) * maul.bulk(kind, false) / maul.creep_def(kind).speed }
+
+/// The nearest point to `q` on the line from `a` to `b`.
+priv fn nearest(q: mesh.V3, a: mesh.V3, b: mesh.V3) -> mesh.V3 {
+    let d = mesh.sub(b, a)
+    mesh.add(a, mesh.mul(d, std.f32.clamp(mesh.dot(mesh.sub(q, a), d) / std.f32.max(mesh.dot(d, d), 0.0001), 0.0, 1.0)))
+}
+
+struct Hang { now: Vec<mesh.V3>, old: Vec<mesh.V3> }
+
+/// Hanging still, as it would from this pose.
+priv fn hung(r: Rig, p: Pose) -> Hang {
+    let now: Vec<mesh.V3> = []
+    for i in 0..r.rest.len() { now.push(if i >= 20 { worn(r, p.at, i, (0, 1), (12, 16)) } else { p.at[i] }) }
+    Hang { old: now.clone(), now: move now }
+}
+
+/// From one frame to the next, `dt` apart, with the air going past at `wind`.
+priv fn Hang.swing(mut s: Hang, r: Rig, kind: u32, a: Pose, b: Pose, dt: f32, wind: f32) {
+    let steps: u32 = 10
+    let h: f32 = dt / steps.to_f32()
+    let g: f32 = if kind >= 8 { 6.6 } else { 8.8 }
+    let fat: f32 = thigh(kind)
+    for q in strands(kind) {
+        for k: u32 in 0..steps {
+            let u: f32 = (k + 1).to_f32() / steps.to_f32()
+            for i in q.top..(q.top + q.n) {
+                let home = mesh.mix(worn(r, a.at, i, (0, 1), (12, 16)), worn(r, b.at, i, (0, 1), (12, 16)), u)
+                if i == q.top {
+                    s.now[i] = home
+                    s.old[i] = home
+                    continue
+                }
+                let at = s.now[i]
+                let v = mesh.mul(mesh.sub(at, s.old[i]), 1.0 / h)
+                let pull = mesh.mul(mesh.sub(home, at), q.stiff)
+                let push = mesh.add(mesh.v(0.0, -g, 0.0), mesh.add(pull, mesh.mul(mesh.sub(mesh.v(0.0, 0.0, wind), v), q.air)))
+                s.old[i] = at
+                s.now[i] = mesh.add(at, mesh.add(mesh.mul(v, h * 0.998), mesh.mul(push, h * h)))
+            }
+            for _ in 0..6u32 {
+                for i in (q.top + 1)..(q.top + q.n) {
+                    let want: f32 = sculpt.len(mesh.sub(r.rest[i], r.rest[i - 1]))
+                    let d = mesh.sub(s.now[i], s.now[i - 1])
+                    let l: f32 = std.f32.max(sculpt.len(d), 0.0001)
+                    let fix = mesh.mul(d, (l - want) / l)
+                    let up: f32 = if i - 1 == q.top { 0.0 } else { 0.5 }
+                    s.now[i - 1] = mesh.add(s.now[i - 1], mesh.mul(fix, up))
+                    s.now[i] = mesh.sub(s.now[i], mesh.mul(fix, 1.0 - up))
+                    for leg: u64 in 0..4 {
+                        let j: u64 = 12 + (leg / 2) * 4 + leg % 2
+                        let near = nearest(s.now[i], mesh.mix(a.at[j], b.at[j], u), mesh.mix(a.at[j + 1], b.at[j + 1], u))
+                        let out = mesh.sub(s.now[i], near)
+                        let thick: f32 = if leg % 2 == 0 { fat } else { fat * 0.62 }
+                        let far: f32 = sculpt.len(out)
+                        if far >= thick { continue }
+                        // It is always the outside of the leg that pushes.
+                        out.z = q.face * std.f32.max(out.z * q.face, thick * 0.35)
+                        s.now[i] = mesh.add(s.now[i], mesh.mul(mesh.unit(out), thick - far))
+                    }
+                    if s.now[i].y < 0.02 { s.now[i].y = 0.02 }
+                }
+            }
+        }
+    }
+}
+
+priv fn Hang.keep(s: Hang, kind: u32, mut p: Pose) {
+    for q in strands(kind) { for i in q.top..(q.top + q.n) { p.at[i] = s.now[i] } }
+}
+
+/// A walk, gone round until what hangs from it swings the same way every time.
+fn walked(r: Rig, kind: u32) -> Vec<Pose> {
+    let film: Vec<Pose> = []
+    for f: u64 in 0..(WALK + 1) { film.push(walk(r, kind, (f % WALK).to_f32() / WALK.to_f32())) }
+    if strands(kind).len() == 0 { return film }
+    let t: f32 = lap(kind)
+    let s = hung(r, film[0])
+    for turn: u32 in 0..5 {
+        for f: u64 in 0..WALK {
+            s.swing(r, kind, film[f], film[f + 1], t / WALK.to_f32(), -(stride_of(kind)) / t)
+            if turn == 4 { s.keep(kind, mut film[f + 1]) }
+        }
+    }
+    s.keep(kind, mut film[0])
+    film
+}
+
+/// Anything else, `dt` between frames, starting from however it hung in `from`.
+fn draped(r: Rig, kind: u32, move film: Vec<Pose>, dt: f32, from: Pose) -> Vec<Pose> {
+    if strands(kind).len() == 0 { return film }
+    let s = hung(r, film[0])
+    let was = hung(r, from)
+    // Where it was against the hips, against the hips as they are now.
+    for q in strands(kind) {
+        for i in q.top..(q.top + q.n) {
+            s.now[i] = mesh.add(s.now[i], mesh.sub(from.at[i], was.now[i]))
+            s.old[i] = s.now[i]
+        }
+    }
+    s.keep(kind, mut film[0])
+    for f in 1..film.len() {
+        s.swing(r, kind, film[f - 1], film[f], dt, 0.0)
+        s.keep(kind, mut film[f])
+    }
+    film
+}
+
+test "what hangs keeps its length, stays out of the legs and swings the same way every step" {
+    for kind: u32 in [0u32, 3, 8, 9, 11] {
+        let r = skeleton(kind)
+        let film = walked(r, kind)
+        let moved: f32 = 0.0
+        for f: u64 in 0..WALK {
+            for q in strands(kind) {
+                for i in (q.top + 1)..(q.top + q.n) {
+                    let l: f32 = sculpt.len(mesh.sub(film[f].at[i], film[f].at[i - 1])) / sculpt.len(mesh.sub(r.rest[i], r.rest[i - 1]))
+                    assert l > 0.8 && l < 1.25
+                    let step: f32 = sculpt.len(mesh.sub(film[f + 1].at[i], film[f].at[i]))
+                    assert step < 0.16
+                    moved = std.f32.max(moved, step)
+                }
+            }
+        }
+        assert moved > 0.004
+    }
+}

@@ -495,7 +495,8 @@ pub fn walk(r: Rig, kind: u32, t: f32) -> Pose {
 
 /// Throw a creature and record it falling: `FALL` frames, thirty a second. The body is a set of
 /// weights held apart by its own bones.
-priv fn fall(r: Rig, kind: u32, turn: u32, mut out: Vec<f32>) {
+priv fn fall(r: Rig, kind: u32, turn: u32) -> Vec<Pose> {
+    let film: Vec<Pose> = []
     let start = walk(r, kind, if turn == 0 { 0.1 } else { 0.55 })
     let now: Vec<mesh.V3> = start.at.clone()
     let big: f32 = if kind >= 8 { 2.0 } else { 1.0 }
@@ -564,9 +565,10 @@ priv fn fall(r: Rig, kind: u32, turn: u32, mut out: Vec<f32>) {
             side = mesh.v(1.0, 0.0, 0.0)
             hip = side
         }
-        write_pose(r, Pose { at: now.clone(), side, hip }, mut out)
+        film.push(Pose { at: now.clone(), side, hip })
         let _ = frame
     }
+    film
 }
 
 priv fn tie(rest: Vec<mesh.V3>, mut now: Vec<mesh.V3>, b: Bone, only_apart: bool) {
@@ -586,9 +588,9 @@ pub fn record() -> Vec<f32> {
     let out: Vec<f32> = []
     for kind: u32 in 0..KINDS.to_u32() {
         let r = skeleton(kind)
-        for f: u64 in 0..(WALK + 1) { write_pose(r, walk(r, kind, (f % WALK).to_f32() / WALK.to_f32()), mut out) }
-        fall(r, kind, 0, mut out)
-        fall(r, kind, 1, mut out)
+        let steps = walked(r, kind)
+        for p in steps { write_pose(r, p, mut out) }
+        for (turn, f) in [(0u32, 2u64), (1u32, 13u64)] { for p in draped(r, kind, fall(r, kind, turn), 1.0 / 30.0, steps[f]) { write_pose(r, p, mut out) } }
     }
     deeds(mut out)
     out
@@ -613,7 +615,7 @@ test "planted feet never slide" {
 test "bones keep their length when a creature falls" {
     let r = skeleton(0)
     let frames: Vec<f32> = []
-    fall(r, 0, 0, mut frames)
+    for p in fall(r, 0, 0) { write_pose(r, p, mut frames) }
     assert frames.len() == FALL * MAX_BONES * 12
     // A bone's matrix is a pure turn, so its rows stay one long.
     for i in 0..frames.len() / 4 {

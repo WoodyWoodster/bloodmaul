@@ -155,10 +155,14 @@ fn thrall(mut c: sculpt.Clay, r: rig.Rig) {
         let d: f32 = 0.075 + mesh.hash(i * 5 + 3) * 0.055
         let q = off(at(r, 0), a.sin() * 0.076, 0.006, a.cos() * 0.066 + 0.006)
         let back: bool = a.cos() < -0.3
-        c.on(if back { 15 } else { 0 })
         c.of(sculpt.HIDE, 0.085 + mesh.hash(i) * 0.03, 0.020, 0.020)
         c.soft(0.004, 0.0012)
-        c.meat(q, off(q, a.sin() * 0.018, -d, a.cos() * 0.022), 0.0165, 0.004, 0.0065, mesh.v(a.sin(), 0.0, a.cos()), 0.42)
+        let hem = off(q, a.sin() * 0.018, -d, a.cos() * 0.022)
+        let way = mesh.v(a.sin(), 0.0, a.cos())
+        c.on(if back { 15 } else { 0 })
+        c.meat(q, mesh.mix(q, hem, 0.60), 0.0165, 0.004, 0.0120, way, 0.42)
+        c.on(if back { 16 } else { 0 })
+        c.meat(mesh.mix(q, hem, 0.45), hem, 0.0135, 0.002, 0.0065, way, 0.42)
     }
     // The maul, in the right fist: a tree's root ball bound in iron.
     c.on(8)

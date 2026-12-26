@@ -347,13 +347,25 @@ fn armor_of_duke(mut c: sculpt.Clay, r: rig.Rig, h: mesh.V3, fine: bool) {
         let x: f32 = (i.to_f32() - 2.0) * 0.046
         let d: f32 = 0.36 - x.abs() * 1.1 + mesh.hash(i * 3 + 7) * 0.07
         c.of(sculpt.HIDE, 0.150, 0.010, 0.012)
-        c.meat(mesh.v(x, 0.83, 0.225 - x.abs() * 0.20), mesh.v(x * 1.25, 0.83 - d, 0.250 - x.abs() * 0.12), 0.030, 0.008, 0.016, mesh.v(0.0, 0.0, 1.0), 0.50)
+        // In three lengths, each on its own bone, so that it can fold.
+        let top = mesh.v(x, 0.83, 0.225 - x.abs() * 0.20)
+        let hem = mesh.v(x * 1.25, 0.83 - d, 0.250 - x.abs() * 0.12)
+        for k: u32 in 0..3 {
+            let u0: f32 = std.f32.max(k.to_f32() / 3.0 - 0.05, 0.0)
+            let u1: f32 = std.f32.min((k + 1).to_f32() / 3.0 + 0.05, 1.0)
+            c.on(18 + k)
+            c.meat(mesh.mix(top, hem, u0), mesh.mix(top, hem, u1), 0.030 - u0 * 0.012, 0.004, 0.030 - u1 * 0.012, mesh.v(0.0, 0.0, 1.0), 0.50)
+        }
     }
     c.piece(48, 0.45)
+    c.on(22)
     chain(mut c, mesh.v(-0.150, 0.800, 0.150), 6, 0.018)
+    c.on(21)
     chain(mut c, mesh.v(0.150, 0.800, 0.150), 5, 0.018)
     c.piece(62, 0.30)
+    c.on(22)
     old_skull(mut c, mesh.v(-0.150, 0.610, 0.158), 0.85)
+    c.on(21)
     old_skull(mut c, mesh.v(0.150, 0.630, 0.158), 0.78)
     let _ = h
 }

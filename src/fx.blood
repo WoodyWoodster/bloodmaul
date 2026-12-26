@@ -472,6 +472,12 @@ pub fn Fx.step(mut fx: Fx, dt: f32) {
         let c = fx.corpses[b]
         if is_boss(c.kind) { fx.throes(c, c.t + dt) }
         c.t += dt
+        // Whatever hit it carries it on a little way.
+        if c.pin == 0 && !is_boss(c.kind) {
+            let push: f32 = (if c.kind == BRUTE { 1.1 } else { 2.4 }) * (-c.t / 0.16).exp() * dt
+            c.x += c.dir_x * push
+            c.z += c.dir_z * push
+        }
         if c.y > 0.0 { c.y = std.f32.max(c.y - dt * (0.6 + c.t * 9.0), 0.0) }
         if c.t > fall_time(c.kind) + lie_time(c.kind) + SINKING {
             let last: u64 = fx.corpses.len() - 1
