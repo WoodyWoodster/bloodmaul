@@ -1142,3 +1142,18 @@ pub fn Clay.nudge(mut c: Clay, layer: u32, by: mesh.V3, about: mesh.V3, k: f32) 
 pub fn Clay.dim(mut c: Clay, layer: u32, k: f32) {
     for i in 0..c.parts.len() { if c.parts[i].layer == layer && c.parts[i].glow != 0.0 { let q = c.parts[i]; q.b = mesh.mul(q.b, k); c.parts[i] = q } }
 }
+
+/// Only the shapes of one breakable piece of a creature, or with `g` 0 everything that stays on.
+pub fn Clay.piece_of(c: Clay, kind: u32, g: u32) -> Clay {
+    let o = Clay.new()
+    for q in c.parts { if maul.piece_of(kind, q.layer, q.bone) == g { o.parts.push(q) } }
+    o
+}
+/// Mark every corner from `from` on as belonging to a piece.
+pub fn Skin.mark(mut s: Skin, from: u64, g: u32) {
+    let i: u64 = from * 6 + 5
+    while i < s.verts.len() {
+        s.verts[i] = (s.verts[i] & 0xff1fffff) | (g << 21)
+        i += 6
+    }
+}

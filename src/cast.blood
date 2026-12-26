@@ -18,7 +18,13 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let h: f32 = num(a[2]).to_f32() * 0.0001
         let s = sculpt.Skin.new()
         if what == "demon" {
-            creatures.fine_of(id).bake(h, mut s)
+            let c = creatures.fine_of(id)
+            for g: u32 in 0..(maul.LOOSE + 1) {
+                if g > 0 && !maul.has_piece(id, g) { continue }
+                let from: u64 = s.count()
+                c.piece_of(id, g).bake(h, mut s)
+                s.mark(from, g)
+            }
             if id == maul.BAT { creatures.wings(4, mut s) }
         } else {
             let (c, seed, size): (sculpt.Clay, u32, f32) = match what {

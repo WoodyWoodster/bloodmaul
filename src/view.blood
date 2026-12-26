@@ -2,7 +2,7 @@
 /// things to draw for the host to hand to the GPU. The host never looks inside a match.
 namespace view
 
-pub const STRIDE: u64 = 16
+pub const STRIDE: u64 = 20
 const TILT: f32 = 1.0
 const LENS: f32 = 0.30
 const NOBODY: u32 = 99
@@ -473,11 +473,20 @@ struct Put {
     lean_x: f32 = 0.0, lean_z: f32 = 0.0
     burnt: f32 = 0.0
     seed: f32 = 0.0
+    /// Another frame it is still partly in, and how much. For armor in the air, how far it has turned.
+    from: f32 = 0.0
+    mix: f32 = 0.0
+    /// How badly hurt it is, 0 to 1, and which piece of it this is, if it is only a piece.
+    worn: f32 = 0.0
+    piece: f32 = 0.0
 }
+
+/// The frame of a creature's walk at a point in its step.
+priv fn stride(kind: u32, phase: f32) -> f32 { (kind.to_u64() * rig.ROWS).to_f32() + (phase - phase.floor()) * rig.WALK.to_f32() }
 
 fn Scene.put(mut v: Scene, id: u64, p: Put) {
     v.ids.push(id.to_u32())
-    for k in [p.x, p.y, p.z, p.yaw, p.scale, p.tall, p.row, p.flash, p.r, p.g, p.b, p.chill, p.lean_x, p.lean_z, p.burnt, p.seed] { v.inst.push(k) }
+    for k in [p.x, p.y, p.z, p.yaw, p.scale, p.tall, p.row, p.flash, p.r, p.g, p.b, p.chill, p.lean_x, p.lean_z, p.burnt, p.seed, p.from, p.mix, p.worn, p.piece] { v.inst.push(k) }
 }
 
 /// One streak, dot or bar. `solid` 0 glows, 1 is wet and lit, 2 is flat.
@@ -782,6 +791,10 @@ priv fn Scene.creature(mut v: Scene, c: maul.Creep, grade: u64, near: bool, bars
         lean_x: c.hit_x * j * 0.5 - c.yaw.sin() * jolt * (1.0 - j) + shake_x * 2.0, lean_z: c.hit_z * j * 0.5 - c.yaw.cos() * jolt * (1.0 - j) + shake_z * 2.0
         burnt: if c.burn_t > 0.0 { 0.22 } else { 0.0 }
         r: tint.0, g: tint.1, b: tint.2, seed: (c.uid % 97).to_f32() * 0.13
+        // It eases out of its step into whatever it stops to do, and back into the same step after.
+        from: stride(c.kind, c.phase)
+        mix: if c.busy > 0.0 { 1.0 - std.f32.smoothstep(0.0, 0.30, c.busy) * std.f32.smoothstep(0.0, 0.34, c.deed_long() - c.busy) } else { 0.0 }
+        worn: c.worn()
     }
     v.put((if c.kind == maul.BAT && big == atlas.HORDE { atlas.CROWD } else { big }) + c.kind.to_u64(), whole)
     if c.kind == maul.SEXTON { v.put(atlas.MAUL, whole) }
@@ -986,9 +999,22 @@ pub fn Scene.compose(mut v: Scene, g: maul.Game, mut fx: maul.Fx, me: u64, time:
             x: bx + shudder, y: up - sink * sink * 0.5 * c.scale * (if maul.is_boss(c.kind) { 1.6 } else { 0.7 }), z: bz, yaw: c.yaw, scale: c.scale
             row: (c.kind.to_u64() * rig.ROWS + rig.WALK + 1 + c.clip.to_u64() * rig.FALL).to_f32() + frame
             r: tint.0 * 0.25, g: tint.1 * 0.25, b: tint.2 * 0.25, burnt: c.burnt, chill: c.cold, flash: std.f32.max(0.5 - c.t * 5.0, 0.0)
+            // What it was doing when it died carries on into the fall, and dies away.
+            from: stride(c.kind, c.phase + c.pace * 0.11 * (1.0 - (-c.t / 0.11).exp()))
+            mix: 1.0 - std.f32.smoothstep(0.0, if maul.is_boss(c.kind) { 0.36 } else { 0.20 }, c.t), worn: 1.0
         }
         v.put(grade + c.kind.to_u64(), whole)
         if c.kind == maul.SEXTON { v.put(atlas.MAUL, whole) }
+    }
+    for s in fx.scraps {
+        if !v.seen[s.side.to_u64()] { continue }
+        let (ox, oz) = v.at[s.side.to_u64()]
+        let mid = maul.piece_at(s.kind, s.piece)
+        let gone: f32 = std.f32.max(s.t - maul.SCRAP_LIFE + 1.0, 0.0)
+        v.put(atlas.CROWD + s.kind.to_u64(), Put {
+            x: ox + s.x, y: s.y + s.up - gone * 0.2 * s.scale, z: oz + s.z, yaw: s.yaw, scale: s.scale, row: stride(s.kind, s.phase)
+            r: mid.x, g: mid.y, b: mid.z, from: s.turn, piece: s.piece.to_f32()
+        })
     }
     let lit: u32 = 0
     for one in fx.bits {
@@ -1251,7 +1277,7 @@ test "a frame holds every living thing once" {
     let _ = v.compose(g, mut fx, 0, 1.0, 0.016, 2, mut inst, mut runs, mut marks)
     let creeps: u32 = 0
     for k in 0..atlas.PLINTH { creeps += runs[k * 2 + 1] }
-    assert creeps == g.boards[0].live + fx.corpses.len().to_u32() && creeps > 100
+    assert creeps == g.boards[0].live + (fx.corpses.len() + fx.scraps.len()).to_u32() && creeps > 100
 }
 
 test "from far up, a map of War shows both Hearts, every gate and both camps" {

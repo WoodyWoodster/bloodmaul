@@ -1,0 +1,65 @@
+/// What breaks off a demon as it is hurt, and in what order. Each breakable piece has a number from
+/// 1 to 7, and goes once its owner has lost that many eighths of its health.
+namespace maul
+
+pub const LOOSE: u32 = 7
+
+/// Which breakable piece a shape belongs to, by the layer it was sculpted on and the bone it is tied
+/// to. 0 stays on to the end.
+pub fn piece_of(kind: u32, layer: u32, bone: u32) -> u32 {
+    match kind {
+        THRALL => if layer >= 10 && layer <= 13 && bone == 2 { 4 } else if bone == 3 && ((layer >= 14 && layer <= 17) || (layer >= 20 && layer <= 22)) { 2 } else { 0 },
+        BRUTE => if bone == 3 && layer >= 12 && layer <= 18 { 3 } else { 0 },
+        COLOSSUS => match layer {
+            23 | 27 | 56 | 70 | 71 => if bone == 3 { 1 } else if bone == 6 { 2 } else { 0 },
+            24 | 25 | 26 | 57 | 58 | 59 => if bone == 3 { 4 } else if bone == 6 { 5 } else { 0 },
+            32 | 33 | 34 => if bone == 9 { 3 } else if bone == 12 { 6 } else { 0 },
+            10 | 72 => if bone == 2 { 7 } else { 0 },
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// Does this creature have such a piece?
+pub fn has_piece(kind: u32, g: u32) -> bool {
+    match kind {
+        THRALL => g == 2 || g == 4,
+        BRUTE => g == 3,
+        COLOSSUS => g >= 1 && g <= LOOSE,
+        _ => false,
+    }
+}
+
+/// About where a piece sits on a creature at rest, which is what it turns over.
+pub fn piece_at(kind: u32, g: u32) -> mesh.V3 {
+    let r = rig.skeleton(kind).rest
+    match kind {
+        THRALL => if g == 4 { mesh.add(r[3], mesh.v(0.0, 0.0, -0.02)) } else { mesh.add(r[4], mesh.v(0.02, 0.01, 0.0)) },
+        BRUTE => r[4],
+        _ => match g {
+            1 | 4 => mesh.add(r[4], mesh.v(0.03, 0.03, 0.0)),
+            2 | 5 => mesh.add(r[8], mesh.v(-0.03, 0.03, 0.0)),
+            3 => mesh.add(r[12], mesh.v(0.05, -0.06, 0.08)),
+            6 => mesh.add(r[16], mesh.v(-0.05, -0.06, 0.08)),
+            _ => mesh.add(r[3], mesh.v(0.0, 0.10, 0.0)),
+        },
+    }
+}
+
+/// How badly hurt a creature is, 0 to 1. What a duke has drunk back heals nothing you can see.
+pub fn Creep.worn(c: Creep) -> f32 { std.f32.clamp(1.0 - c.hp / std.f32.max(c.full, 1.0) + c.drunk, 0.0, 1.0) }
+
+/// Whatever comes loose as a creature goes from `was` to `now` worn.
+fn Board.strip(b: Board, c: Creep, was: f32, now: f32) needs { Show } {
+    if c.kind != THRALL && c.kind != BRUTE && c.kind != COLOSSUS { return }
+    for g: u32 in 1..(LOOSE + 1) {
+        let at: f32 = g.to_f32() / 8.0
+        if was > at || now <= at || !has_piece(c.kind, g) { continue }
+        Show.scrap(Scrap {
+            kind: c.kind, piece: g, side: b.side, x: c.x, y: c.y, z: c.z, yaw: c.yaw, scale: bulk(c.kind, c.prize)
+            phase: c.phase - c.phase.floor(), t: 0.0, turn: 0.0, spin: 0.0, up: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, low: 0.0
+        })
+        if is_boss(c.kind) { Show.cue(16, c.x, 0.7, b.side) }
+    }
+}

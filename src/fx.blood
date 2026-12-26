@@ -8,6 +8,7 @@ pub service Show {
     fn cue(id: u32, x: f32, gain: f32, side: u32);
     fn beam(m: Beam);
     fn lay(c: Corpse);
+    fn scrap(c: Scrap);
     fn splat(side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u64);
     fn burst(side: u32, x: f32, y: f32, z: f32, n: u32, power: f32, size: f32, rgb: (f32, f32, f32), solid: f32, wet: bool);
     fn spray(side: u32, x: f32, y: f32, z: f32, dx: f32, dz: f32, power: f32);
@@ -26,6 +27,7 @@ pub layer Show.None: Show {
     fn cue(_id: u32, _x: f32, _gain: f32, _side: u32) {}
     fn beam(_m: Beam) {}
     fn lay(_c: Corpse) {}
+    fn scrap(_c: Scrap) {}
     fn splat(_side: u32, _x: f32, _z: f32, _r: f32, _amount: f32, _ch: u64) {}
     fn burst(_side: u32, _x: f32, _y: f32, _z: f32, _n: u32, _power: f32, _size: f32, _rgb: (f32, f32, f32), _solid: f32, _wet: bool) {}
     fn spray(_side: u32, _x: f32, _y: f32, _z: f32, _dx: f32, _dz: f32, _power: f32) {}
@@ -41,6 +43,7 @@ pub layer Show.Stage(on: view std.sync.Mutex<Fx>): Show {
     fn cue(id: u32, x: f32, gain: f32, side: u32) { on.with { mut fx => fx.cue(id, x, gain, side) } }
     fn beam(m: Beam) { on.with { mut fx => fx.beam(m) } }
     fn lay(c: Corpse) { on.with { mut fx => fx.lay(c) } }
+    fn scrap(c: Scrap) { on.with { mut fx => fx.scrap(c) } }
     fn splat(side: u32, x: f32, z: f32, r: f32, amount: f32, ch: u64) { on.with { mut fx => fx.splat(side, x, z, r, amount, ch) } }
     fn burst(side: u32, x: f32, y: f32, z: f32, n: u32, power: f32, size: f32, rgb: (f32, f32, f32), solid: f32, wet: bool) {
         on.with { mut fx => fx.burst(side, x, y, z, n, power, size, rgb, solid, wet) }
@@ -105,7 +108,30 @@ pub struct Corpse {
     pin: u32
     far: f32
     dir_x: f32, dir_z: f32
+    /// Where in its step it was, and how fast it was going through one.
+    phase: f32
+    pace: f32
 }
+/// A piece of armor on its way to the ground: whose, which, where they stood, and how it turns.
+@derive(Copy)
+pub struct Scrap {
+    kind: u32
+    piece: u32
+    side: u32
+    x: f32, y: f32, z: f32
+    yaw: f32
+    scale: f32
+    phase: f32
+    t: f32
+    turn: f32
+    spin: f32
+    /// How far it has gone from where it was worn, and how fast it is going.
+    up: f32
+    vx: f32, vy: f32, vz: f32
+    /// How far down it can go before it lands.
+    low: f32
+}
+pub const SCRAP_LIFE: f32 = 7.0
 /// How long the fall plays, then how long the body lies, then how long the snow takes it.
 pub const FALLING: f32 = 0.97
 pub const LYING: f32 = 1.3
@@ -119,6 +145,7 @@ pub struct Fx {
     bits: Vec<Bit>
     beams: Vec<Beam>
     corpses: Vec<Corpse>
+    scraps: Vec<Scrap>
     cues: Vec<Cue>
     stain: Vec<Vec<u8>>
     row: u64
@@ -130,7 +157,7 @@ pub struct Fx {
 pub fn Fx.new(sides: u64) -> Fx {
     let stain: Vec<Vec<u8>> = []
     for _ in 0..sides { stain.push(Vec.filled<u8>(SX * SZ * 2, 0)) }
-    Fx { rng: std.rand.seeded(5), bits: [], beams: [], corpses: [], cues: [], stain: move stain, row: 0, shake: 0.0, focus: 0 }
+    Fx { rng: std.rand.seeded(5), bits: [], beams: [], corpses: [], scraps: [], cues: [], stain: move stain, row: 0, shake: 0.0, focus: 0 }
 }
 
 /// What happens next door is felt, but only just.
@@ -154,6 +181,49 @@ pub fn Fx.lay(mut fx: Fx, move c: Corpse) {
         return
     }
     fx.corpses.push(c)
+}
+
+/// Armor torn loose: up and out, end over end.
+pub fn Fx.scrap(mut fx: Fx, c: Scrap) {
+    if fx.scraps.len() >= 40 { return }
+    let s = c
+    let big: f32 = s.scale * (if is_boss(s.kind) { 1.5 } else { 1.0 })
+    let at = piece_at(s.kind, s.piece)
+    let a: f32 = fx.rng.unit_f32() * 6.2832
+    let out: f32 = (0.7 + 1.1 * fx.rng.unit_f32()) * big
+    s.vx = a.cos() * out
+    s.vz = a.sin() * out
+    s.vy = (1.9 + 1.5 * fx.rng.unit_f32()) * big
+    s.spin = (6.0 + 8.0 * fx.rng.unit_f32()) * (if fx.rng.unit_f32() < 0.5 { -1.0 } else { 1.0 }) / big
+    s.low = std.f32.max(s.y + at.y * s.scale - 0.035 * big, 0.0)
+    fx.scraps.push(s)
+    let x: f32 = s.x + (at.x * s.yaw.cos() + at.z * s.yaw.sin()) * s.scale
+    let z: f32 = s.z + (at.z * s.yaw.cos() - at.x * s.yaw.sin()) * s.scale
+    fx.burst(s.side, x, s.y + at.y * s.scale, z, if is_boss(s.kind) { 14 } else { 5 }, 2.6 * big, 0.030 * big, (2.2, 1.0, 0.30), 0.0, false)
+    fx.burst(s.side, x, s.y + at.y * s.scale, z, if is_boss(s.kind) { 16 } else { 5 }, 2.2 * big, 0.055 * big, (0.34, 0.006, 0.012), 1.0, true)
+}
+
+/// Fall, bounce once or twice, lie there.
+fn Scrap.fall(mut s: Scrap, dt: f32) {
+    s.t += dt
+    s.vy -= 9.8 * dt
+    s.x += s.vx * dt
+    s.z += s.vz * dt
+    s.up += s.vy * dt
+    s.turn += s.spin * dt
+    if s.up > -s.low || s.vy > 0.0 { return }
+    s.up = -s.low
+    if s.vy < -0.9 {
+        s.vy *= -0.30
+        s.vx *= 0.52
+        s.vz *= 0.52
+        s.spin *= 0.45
+    } else {
+        s.vy = 0.0
+        s.vx = 0.0
+        s.vz = 0.0
+        s.spin = 0.0
+    }
 }
 
 /// A splash on the stain map. `ch` 0 is blood and 1 is trodden snow. Blood lands as a ragged pool
@@ -410,6 +480,19 @@ pub fn Fx.step(mut fx: Fx, dt: f32) {
         } else {
             fx.corpses[b] = c
             b += 1
+        }
+    }
+    let q: u64 = 0
+    while q < fx.scraps.len() {
+        let c = fx.scraps[q]
+        c.fall(dt)
+        if c.t > SCRAP_LIFE {
+            let last: u64 = fx.scraps.len() - 1
+            fx.scraps[q] = fx.scraps[last]
+            fx.scraps.truncate(last)
+        } else {
+            fx.scraps[q] = c
+            q += 1
         }
     }
     // Fresh snow settles a few rows at a time: tracks fill in, and old blood dries and dulls but

@@ -454,7 +454,9 @@ fn Board.die(mut b: Board, i: u64) needs { Show } {
     if b.live < 90 { Show.cue(last_words(c.kind), c.x, 0.5 + c.radius, b.side) }
     if big { Show.shake(b.side, 0.7) }
     let body = Corpse {
-        kind: c.kind, clip: c.uid % 2, side: b.side, x: c.x, y: c.y, z: c.z, yaw: c.yaw, scale: bulk(c.kind, c.prize)
+        // It falls the way that starts nearest the step it was in the middle of.
+        kind: c.kind, clip: if b.stepping(c) { 0 } else { 1 }, side: b.side, x: c.x, y: c.y, z: c.z, yaw: c.yaw, scale: bulk(c.kind, c.prize)
+        phase: c.phase - c.phase.floor(), pace: if c.busy > 0.0 { 0.0 } else { c.speed / (rig.stride_of(c.kind) * bulk(c.kind, c.prize)) }
         elem: c.elem, t: 0.0, pin: 0, far: 0.0, dir_x: c.hit_x, dir_z: c.hit_z, burnt: if c.burn_t > 0.0 { 0.8 } else { 0.0 }, cold: if c.slow_t > 0.0 { std.f32.min(c.slow * 1.6, 0.9) } else { 0.0 }
     }
     if c.jolt > 0.9 && !big && c.kind != CLOT && c.kind != CLOTLING { b.pin(mut body) }
@@ -463,6 +465,12 @@ fn Board.die(mut b: Board, i: u64) needs { Show } {
         b.spill(c, CLOTLING, 3, c.full * 0.32, c.bounty * 0.25)
     }
     if c.kind == MATRON { b.burst_open(c) }
+}
+
+/// Is a creature nearer the first of its two ways of falling, by where it is in its step?
+priv fn Board.stepping(_b: Board, c: Creep) -> bool {
+    let u: f32 = c.phase - c.phase.floor()
+    u < 0.325 || u > 0.825
 }
 
 /// Run through: the bolt carries the body on until it meets a tower, or the ground.
@@ -512,8 +520,10 @@ pub fn Board.hurt(mut b: Board, i: u64, dmg: f32, kind: u32) -> bool needs { Sho
     let m: f32 = versus(ea, b.creeps[i].elem)
     if eb != NO_ELEM { m = std.f32.max(m, versus(eb, b.creeps[i].elem)) }
     if b.touch[cell_at(b.creeps[i].x, b.creeps[i].z)] & 32 != 0 { m = m * 1.08 }
+    let was: f32 = b.creeps[i].worn()
     b.creeps[i].hp -= if b.creeps[i].is_duke() { b.creeps[i].bear(dmg * m) } else { dmg * m }
     b.creeps[i].flash = 1.0
+    if b.live < 160 { b.strip(b.creeps[i], was, b.creeps[i].worn()) }
     if b.creeps[i].hp <= 0.0 {
         b.die(i)
         return true
@@ -804,7 +814,9 @@ priv fn Board.walk(mut b: Board) needs { Show } {
             if c.bleed_t <= 0.0 { c.bleed = 0.0 }
             if (b.tick + c.uid) % 9 == 0 { Show.splat(b.side, c.x, c.z, 0.09, 0.35, 0) }
         }
+        let was: f32 = c.worn()
         c.hp -= if c.is_duke() { c.bear(dot) } else { dot }
+        if b.live < 160 { b.strip(c, was, c.worn()) }
         if c.hp <= 0.0 {
             b.creeps[i] = c
             b.die(i)

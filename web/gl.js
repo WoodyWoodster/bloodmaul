@@ -53,7 +53,7 @@ vec3 tone(vec3 c) { c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14)
 `;
 const MOVE = `
 layout(location=0) in vec3 aPos; layout(location=1) in vec4 aNor; layout(location=2) in vec4 aCol; layout(location=3) in uvec4 aBone;
-layout(location=4) in vec4 iA; layout(location=5) in vec4 iB; layout(location=6) in vec4 iC; layout(location=7) in vec4 iD;
+layout(location=4) in vec4 iA; layout(location=5) in vec4 iB; layout(location=6) in vec4 iC; layout(location=7) in vec4 iD; layout(location=8) in vec4 iE;
 uniform highp sampler2D uPose; uniform float uCheap;
 mat4x3 bone(uint b, int row) { int x = int(b) * 3; vec4 p = texelFetch(uPose, ivec2(x, row), 0), q = texelFetch(uPose, ivec2(x + 1, row), 0), r = texelFetch(uPose, ivec2(x + 2, row), 0);
   return mat4x3(p.x, q.x, r.x, p.y, q.y, r.y, p.z, q.z, r.z, p.w, q.w, r.w); }
@@ -63,9 +63,22 @@ mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0, -s, 0, 1, 0
 void pose(out vec3 p, out mat3 m) {
   p = aPos; m = mat3(1.0); vec3 n = aNor.xyz; uint b = aBone.y; float t = uTime + iD.w;
   if (iB.z >= 0.0 && b < 200u) {
+    // The top of the second bone's number says which breakable piece this belongs to.
+    uint g = aBone.z >> 5, c = aBone.z & 31u;
+    if (iE.w > 0.5 ? float(g) != iE.w : g > 0u && iE.z > float(g) * 0.125) { p = vec3(0.0, -40.0, 0.0); return; }
     int f = int(iB.z); mat4x3 k = bone(b, f);
-    if (uCheap < 0.5) { float u = fract(iB.z), w = float(aBone.w) / 255.0; k = lerp(k, bone(b, f + 1), u); if (w > 0.02 && aBone.z < 200u) k = lerp(k, lerp(bone(aBone.z, f), bone(aBone.z, f + 1), u), w); }
+    if (uCheap < 0.5) {
+      float u = fract(iB.z), w = float(aBone.w) / 255.0; k = lerp(k, bone(b, f + 1), u); if (w > 0.02) k = lerp(k, lerp(bone(c, f), bone(c, f + 1), u), w);
+      if (iE.w < 0.5 && iE.y > 0.004) {
+        int q = int(iE.x); float z = fract(iE.x); mat4x3 e = lerp(bone(b, q), bone(b, q + 1), z); if (w > 0.02) e = lerp(e, lerp(bone(c, q), bone(c, q + 1), z), w);
+        k = lerp(k, e, iE.y);
+      }
+    }
     p = k * vec4(p, 1.0); m = mat3(k[0], k[1], k[2]);
+    if (iE.w > 0.5) { // Loose in the air: turning over its own middle.
+      vec3 o = k * vec4(iC.rgb, 1.0), a = vec3(0.89, 0.28, 0.36), d = p - o; float s = sin(iE.x), h = cos(iE.x); p = o + d * h + cross(a, d) * s + a * dot(a, d) * (1.0 - h);
+      for (int i = 0; i < 3; i++) m[i] = m[i] * h + cross(a, m[i]) * s + a * dot(a, m[i]) * (1.0 - h);
+    }
   } else if (b >= 200u) {
     if (b == 201u) { m = rotY(t * 1.1); p = m * p; }
     else if (b == 206u) { m = rotY(-t * 1.7); p = m * p; }
@@ -80,11 +93,11 @@ void pose(out vec3 p, out mat3 m) {
   mat3 r = rotY(iA.w); p = r * p; p += iA.xyz; m = r * m;
 }`;
 const V_BODY = COMMON + MOVE + `
-out vec3 vW, vL, vX, vY, vM; flat out uint vMat; out vec4 vC; out float vAO; flat out vec4 vI; flat out vec3 vT; flat out float vCast;
+out vec3 vW, vL, vX, vY, vM; flat out uint vMat; out vec4 vC; out float vAO; flat out vec4 vI; flat out vec3 vT; flat out float vCast, vH;
 void main() { vec3 p; mat3 m; pose(p, m); p.xz -= vec2(0.0); vW = p; vL = aPos; vX = m[0]; vY = m[1]; vM = aNor.xyz; vC = vec4(aCol.rgb * aCol.rgb, aCol.a > 0.998 ? -1.0 : aCol.a * 4.0); vAO = aNor.w; vMat = aBone.x;
-  vI = vec4(iB.w, iC.w, iD.z, iB.z); vT = iC.rgb; vCast = aBone.y == 205u ? 1.0 : aBone.y == 208u ? -1.0 : 0.0; gl_Position = uCam * vec4(p, 1.0); }`;
+  vI = vec4(iB.w, iC.w, iD.z, iB.z); vT = iC.rgb; vH = iB.z >= 0.0 && iE.w < 0.5 ? iE.z : 0.0; vCast = aBone.y == 205u ? 1.0 : aBone.y == 208u ? -1.0 : 0.0; gl_Position = uCam * vec4(p, 1.0); }`;
 const F_BODY = COMMON + `
-in vec3 vW, vL, vX, vY, vM; flat in uint vMat; in vec4 vC; in float vAO; flat in vec4 vI; flat in vec3 vT; flat in float vCast; out vec4 o;
+in vec3 vW, vL, vX, vY, vM; flat in uint vMat; in vec4 vC; in float vAO; flat in vec4 vI; flat in vec3 vT; flat in float vCast, vH; out vec4 o;
 // Tile size, how deep its relief is, metalness, roughness scale. One row a material, in Blood's order.
 const vec4 STUFF[10] = vec4[10](vec4(1.05, 1.0, 0.0, 1.0), vec4(1.5, 0.8, 0.0, 0.85), vec4(2.6, 0.75, 0.0, 0.92), vec4(1.7, 0.6, 0.88, 0.85), vec4(1.6, 1.0, 0.0, 1.0),
   vec4(2.1, 0.9, 0.0, 1.0), vec4(1.1, 0.45, 0.0, 1.0), vec4(1.9, 1.0, 0.0, 0.85), vec4(2.3, 0.4, 0.95, 0.7), vec4(0.6, 0.0, 0.0, 0.4));
@@ -109,6 +122,14 @@ void main() {
     glow = mix(vec3(0.02, 0.0, 0.003), vec3(1.5, 0.03, 0.05), k * smoothstep(0.05, 0.7, r)) + vec3(1.7, 0.16, 0.08) * smoothstep(0.82, 1.1, r); alb = vec3(0.0); ao = 1.0; }
   // Snow settles on what faces up, thickest where the surface is rough.
   float snow = 0.0; if (vI.w < -1.5 && vI.w > -9.0 && vMat != 9u && vMat != 7u) { snow = smoothstep(0.46, 0.60, n.y + (t.r - 0.5) * 0.9 + (textureLod(uTile, vec3(vW.xz * 0.9, 9.0), 2.0).r - 0.47) * 3.2) * 0.92; if (vMat == 5u) snow *= vCast < -0.5 ? 0.0 : 0.16; n = normalize(mix(n, normalize(m * normalize(vM)), snow * 0.8)); alb = mix(alb, vec3(0.62, 0.66, 0.74), snow); rough = mix(rough, 0.75, snow); metal *= 1.0 - snow; }
+  // Hurt, it opens up: the low places in the skin go first, wet inside and dark round the edge.
+  if (vH > 0.04 && (vMat == 2u || vMat == 5u)) {
+    bool big = vI.w >= 680.0; vec3 y = vL * (big ? 7.0 : 17.0); y += 0.55 * sin(y.yzx * 2.3 + 1.1); float f = 0.5 + 0.23 * (sin(y.x + 2.1 * sin(y.z * 0.8 + y.y * 0.5)) + sin(y.y * 1.1 + 1.7 * sin(y.x * 0.9 - y.z)));
+    // Torn along the grain of the skin, so the edge is ragged and flaps are left standing.
+    f = f * 0.60 + (1.0 - t.r) * 0.62 - 0.05; float e = 1.02 - vH * 0.52, k = smoothstep(e - 0.022, e + 0.022, f), rim = smoothstep(e - 0.13, e - 0.01, f) * (1.0 - k), deep = smoothstep(e, e + 0.24, f);
+    vec3 meat = mix(vec3(0.300, 0.010, 0.012), vec3(0.075, 0.002, 0.003), deep); meat = mix(meat, vec3(0.52, 0.17, 0.11), smoothstep(0.58, 0.82, t.r) * 0.6);
+    alb = mix(alb * (1.0 - 0.72 * rim), meat, k); rough = mix(mix(rough, 0.42, rim), 0.15 + 0.22 * t.r, k); ao *= 1.0 - 0.5 * deep;
+  }
   float chill = max(vI.y, 0.0); alb = mix(alb, vec3(0.30, 0.52, 0.72) * (0.6 + t.r * 0.8), chill * 0.8); rough = mix(rough, 0.18, chill * 0.7); metal *= 1.0 - chill;
   // Blood thrown over a tower runs and dries.
   float gore = max(-vI.z, 0.0); if (gore > 0.0 && vMat != 9u) { float k = smoothstep(0.78 - gore * 0.5, 0.86 - gore * 0.46, t.r * 0.62 + 0.38 * (0.5 + 0.5 * sin(vL.x * 13.0 + 2.0 * sin(vL.z * 9.0 + vL.y * 4.0)) * sin(vL.y * 11.0 + vL.z * 7.0))); alb = mix(alb, vec3(0.15, 0.004, 0.008), k); rough = mix(rough, 0.16, k); metal *= 1.0 - k; }
@@ -293,7 +314,7 @@ export function makeRenderer(canvas, blood) {
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, true, 24, 12);
   gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 24, 16); gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_BYTE, 24, 20);
   gl.bindBuffer(gl.ARRAY_BUFFER, ibo);
-  for (let i = 4; i < 8; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
+  for (let i = 4; i < 9; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   const mvao = gl.createVertexArray(); gl.bindVertexArray(mvao);
   gl.bindBuffer(gl.ARRAY_BUFFER, qbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -334,8 +355,8 @@ export function makeRenderer(canvas, blood) {
     main = target(w, h); chain = []; let a = w, b = h;
     for (let i = 0; i < 5 && Math.min(a, b) > 24; i++) { a = a >> 1; b = b >> 1; chain.push(target(a, b)); }
   };
-  const PLAIN = count - 1, SZ = 64;
-  const at = off => { for (let i = 0; i < 4; i++) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, SZ, off + i * 16); };
+  const PLAIN = count - 1, SZ = 80;
+  const at = off => { for (let i = 0; i < 5; i++) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, SZ, off + i * 16); };
   const run = (runs, m, g) => { const n = runs[m * 2 + 1]; if (!n || !sizes[m]) return; at(runs[m * 2] * SZ); if (g) gl.uniform1f(g.u.uCheap, m >= 24 && m < 36 ? 1 : 0); gl.drawElementsInstanced(gl.TRIANGLES, sizes[m], gl.UNSIGNED_INT, first[m] * 4, n); };
   const tex = (u, i, t) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u, i); };
   const common = (g, s) => { gl.useProgram(g.p); if (g.u.uCam) gl.uniformMatrix4fv(g.u.uCam, false, s.mats.subarray(0, 16)); if (g.u.uSun) gl.uniformMatrix4fv(g.u.uSun, false, s.mats.subarray(16, 32));
@@ -357,7 +378,7 @@ export function makeRenderer(canvas, blood) {
     pave(d) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, pave); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 240, 456, gl.RGBA, gl.UNSIGNED_BYTE, d); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); },
     draw(s) {
       let n = 0; for (let m = 0; m < count; m++) n += s.runs[m * 2 + 1];
-      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, ibo); gl.bufferData(gl.ARRAY_BUFFER, s.inst.subarray(0, n * 16), gl.DYNAMIC_DRAW);
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, ibo); gl.bufferData(gl.ARRAY_BUFFER, s.inst.subarray(0, n * 20), gl.DYNAMIC_DRAW);
       gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, light); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 60, 92, gl.RGB, gl.FLOAT, s.light);
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, shFbo); gl.viewport(0, 0, SH, SH); gl.clear(gl.DEPTH_BUFFER_BIT);

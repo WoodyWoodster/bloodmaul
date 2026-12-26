@@ -5,7 +5,7 @@ export async function wake(bytes) {
   const P = n => { const p = e.blood_alloc(n, 16) >>> 0; if (!p) throw new Error('out of memory'); return p; };
   const f32 = (p, n) => new Float32Array(e.memory.buffer, p, n), u32 = (p, n) => new Uint32Array(e.memory.buffer, p, n), u8 = (p, n) => new Uint8Array(e.memory.buffer, p, n);
   const MAX = 14000, N = e.bm_models(), LIGHT = 60 * 92 * 3;
-  const pInst = P(MAX * 64), pRuns = P(N * 8), pMarks = P(6000 * 48), pMats = P(512), pHud = P(256), pCue = P(1024), pStain = P(260 * 440 * 2), pWave = P(64), pLight = P(LIGHT * 4);
+  const pInst = P(MAX * 80), pRuns = P(N * 8), pMarks = P(6000 * 48), pMats = P(512), pHud = P(256), pCue = P(1024), pStain = P(260 * 440 * 2), pWave = P(64), pLight = P(LIGHT * 4);
   const scratch = (bytes, f) => { const p = P(bytes), r = f(p); e.blood_free(p, bytes); return r; };
   return {
     e, models: null, surfaces: [], poses: null,
@@ -25,8 +25,8 @@ export async function wake(bytes) {
     // One of Blood's springs as a CSS timing, so the page moves the way the field does.
     ease: id => scratch(4 * 40, p => { const s = e.bm_ease(id, p, 40); return { ms: Math.round(s * 1000), css: 'linear(0,' + [...f32(p, 40)].map((v, i) => i === 39 ? 1 : +v.toFixed(3)).join() + ')' }; }),
     catalog: () => scratch(24000, p => JSON.parse(new TextDecoder().decode(u8(p, e.bm_catalog(p, 24000)).slice()))),
-    portrait(kind, level) { e.bm_portrait(kind, level, pInst, MAX * 16, pRuns, N * 2); return { inst: f32(pInst, 160).slice(), runs: u32(pRuns, N * 2).slice() }; },
-    frame(h, me, t, dt, fine) { const marks = e.bm_frame(h, me, t, dt, fine, pInst, MAX * 16, pRuns, N * 2, pMarks, 72000, pMats, 128, pLight, LIGHT); return { marks, side: f32(pMats, 128)[38], inst: f32(pInst, MAX * 16), runs: u32(pRuns, N * 2), mark: f32(pMarks, 72000), mats: f32(pMats, 128), light: f32(pLight, LIGHT) }; },
+    portrait(kind, level) { e.bm_portrait(kind, level, pInst, MAX * 20, pRuns, N * 2); return { inst: f32(pInst, 200).slice(), runs: u32(pRuns, N * 2).slice() }; },
+    frame(h, me, t, dt, fine) { const marks = e.bm_frame(h, me, t, dt, fine, pInst, MAX * 20, pRuns, N * 2, pMarks, 72000, pMats, 128, pLight, LIGHT); return { marks, side: f32(pMats, 128)[38], inst: f32(pInst, MAX * 20), runs: u32(pRuns, N * 2), mark: f32(pMarks, 72000), mats: f32(pMats, 128), light: f32(pLight, LIGHT) }; },
     hud(h, me, cell) { e.bm_hud(h, me, cell, pHud, 64); return f32(pHud, 64); },
     party: (mode, seed, hard, me, joining, seats) => scratch(64, p => { u32(p, seats.length).set(seats); return e.bm_party(mode, seed, hard, me, joining ? 1 : 0, p, seats.length); }),
     watch: (mode, seed, hard, seats) => scratch(64, p => { u32(p, seats.length).set(seats); return e.bm_watch(mode, seed, hard, p, seats.length); }),
