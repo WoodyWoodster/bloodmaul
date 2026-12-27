@@ -65,7 +65,7 @@ const boot = async saved => {
   // nothing: a phone saving battery holds 30 frames whatever is drawn.
   const STEPS = [[2, 1], [1, 1], [1, 0.84], [0, 0.7], [0, 0.58]]; let grade = 0, seen = 0, pace = 16, before = 0, settled = false;
   const layout = () => {
-    const w = innerWidth, hh = innerHeight, r = Math.min(devicePixelRatio || 1, w < 700 ? 2 : 1.5) * STEPS[grade][1]; gfx.resize(Math.round(w * r), Math.round(hh * r));
+    const w = innerWidth, hh = innerHeight, r = Math.min(devicePixelRatio || 1, w < 700 ? 2 : 1.5) * STEPS[grade][1]; gfx.resize(Math.round(w * r), Math.round(hh * r), STEPS[grade][0] > 0);
     bars = mode === DEMO ? [hh * 0.2, hh * 0.24] : [$('top').offsetHeight, $('tray').offsetHeight + parseFloat(getComputedStyle($('dock')).paddingBottom)];
   };
   const judge = dt => {

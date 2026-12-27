@@ -72,6 +72,8 @@ fn sexton(mut c: sculpt.Clay, r: rig.Rig) {
         let z: f32 = [-0.20f32, -0.17, -0.24, -0.42][i]
         let turn: f32 = [0.5f32, -0.12, -0.55, 0.2][i]
         let k: f32 = [0.9f32, 1.2, 0.85, 0.95][i]
+        // Each comes off on its own.
+        c.piece(90 + [2u32, 6, 1, 4][i], 1.0)
         stone_ink(mut c, [1.7f32, 2.0, 1.5, 1.8][i])
         c.soft(0.012, 0.007)
         c.box(mesh.v(x, y, z), 0.14 * k, 0.21 * k, 0.045 * k, 0.012, turn)
@@ -87,6 +89,7 @@ fn sexton(mut c: sculpt.Clay, r: rig.Rig) {
     c.soft(0.01, 0.003)
     c.limb(mesh.v(-0.13, 1.35, -0.33), mesh.v(-0.17, 1.92, -0.42), 0.026, 0.026)
     c.limb(mesh.v(-0.31, 1.70, -0.37), mesh.v(-0.01, 1.76, -0.42), 0.026, 0.026)
+    c.piece(0, 1.0)
     // A mask of beaten iron with a slot to see through, under a gravedigger's hat.
     c.on(2)
     drowned(mut c, 1.15)
@@ -123,7 +126,7 @@ fn sexton(mut c: sculpt.Clay, r: rig.Rig) {
         let a: f32 = i.to_f32() * 0.7854 + 0.39
         c.ball(off(h, a.sin() * 0.137, 0.055, a.cos() * 0.137), 0.015, 0.015, 0.015)
     }
-    c.piece(0, 1.0)
+    c.piece(93, 1.0)
     c.of(sculpt.HIDE, 0.030, 0.023, 0.022)
     c.soft(0.022, 0.004)
     let brim = off(h, 0.0, 0.15, -0.075)
@@ -217,6 +220,7 @@ fn sexton(mut c: sculpt.Clay, r: rig.Rig) {
     c.soft(0.014, 0.004)
     c.ring(mesh.v(0.0, 0.67, 0.03), mesh.v(0.0, 1.0, -0.12), 0.285, 0.036)
     deathhead(mut c, mesh.v(-0.27, 0.56, 0.26), 1.15, 1.0)
+    c.piece(95, 1.0)
     let lamp = mesh.v(0.37, 0.50, 0.2)
     c.of(sculpt.GLASS, 1.0, 1.0, 1.0)
     c.lit(-1.0)
@@ -230,6 +234,7 @@ fn sexton(mut c: sculpt.Clay, r: rig.Rig) {
     }
     c.post(off(lamp, 0.0, -0.09, 0.0), off(lamp, 0.0, -0.066, 0.0), 0.078, 0.074)
     c.limb(off(lamp, 0.0, 0.075, 0.0), off(lamp, 0.0, 0.13, 0.0), 0.075, 0.018)
+    c.piece(0, 1.0)
 }
 
 /// The maul, cast apart from him so that the two never melt together: a haft
@@ -320,10 +325,12 @@ fn matron(mut c: sculpt.Clay, r: rig.Rig) {
     c.soft(0.016, 0.006)
     for i: u32 in 0..4 {
         let u: f32 = i.to_f32()
+        c.piece(if i < 2 { 93 } else { 91 }, 1.0)
         let q = off(s0, 0.0, 0.27 - (u - 1.0) * (u - 1.0) * 0.035, 0.25 - u * 0.17)
         c.ball(q, 0.115 - u * 0.012, 0.055, 0.085)
         c.limb(off(q, 0.0, 0.03, -0.02), off(q, 0.0, 0.16 - u * 0.012, -0.11), 0.034, 0.002)
     }
+    c.piece(0, 1.0)
     // Forequarters: armor over a narrow waist.
     c.on(1)
     chitin(mut c, 1.0)
@@ -335,9 +342,11 @@ fn matron(mut c: sculpt.Clay, r: rig.Rig) {
         for s: u32 in 0..2 {
             let k: f32 = side(s)
             let z: f32 = 0.18 - i.to_f32() * 0.18
+            c.piece(if s == 0 { 92 } else { 95 }, 1.0)
             c.limb(mesh.v(0.13 * k, 0.68, z), mesh.v(0.25 * k, 0.80, z - 0.06), 0.034, 0.002)
         }
     }
+    c.piece(0, 1.0)
     // What stands up out of her is nearly a woman: ribs, a wasted belly, a long neck.
     c.on(2)
     milk(mut c, 0.92)
@@ -383,6 +392,7 @@ fn matron(mut c: sculpt.Clay, r: rig.Rig) {
     }
     c.soft(0.014, 0.003)
     for i: u32 in 0..11 {
+        c.piece(if i > 5 { 94 } else { 96 }, 1.0)
         let a: f32 = (i.to_f32() - 5.0) * 0.36
         let long: f32 = 0.47 - (i.to_f32() - 5.0).abs() * 0.026 - (if i % 2 == 1 { 0.13 } else { 0.0 })
         c.of(sculpt.BONE, 0.22, 0.14, 0.115)
@@ -390,6 +400,7 @@ fn matron(mut c: sculpt.Clay, r: rig.Rig) {
         let foot = off(h, o.x * 0.085, 0.03 + o.y * 0.095, -0.075)
         c.horn([foot, off(foot, o.x * long * 0.5, o.y * long * 0.5, -0.09), off(foot, o.x * long, o.y * long, -0.07)], 0.026, 0.002)
     }
+    c.piece(0, 1.0)
     // Hair, or something like it, down her back.
     c.of(sculpt.HIDE, 0.045, 0.032, 0.035)
     c.soft(0.03, 0.006)
@@ -514,7 +525,9 @@ fn knell(mut c: sculpt.Clay, r: rig.Rig) {
         c.soft(0.008, 0.002)
         c.ring(mesh.v(0.30 * k, 1.62, -0.196), mesh.v(0.13 * k, 1.0, -0.05), 0.05, 0.022)
         c.ring(mesh.v(0.395 * k, 2.33, -0.235), mesh.v(0.13 * k, 1.0, -0.05), 0.05, 0.02)
+        c.piece(if s == 0 { 91 } else { 95 }, 1.0)
         chain(mut c, mesh.v(0.56 * k, 2.49, -0.25), 6, 0.036)
+        c.piece(0, 1.0)
         // Where they go in.
         c.of(sculpt.GORE, 0.18, 0.012, 0.014)
         c.soft(0.03, 0.005)
@@ -525,6 +538,7 @@ fn knell(mut c: sculpt.Clay, r: rig.Rig) {
     c.limb(mesh.v(-0.66, 2.53, -0.24), mesh.v(0.66, 2.56, -0.26), 0.058, 0.052)
     // A row of candles along the beam, and small skulls.
     for i: u32 in 0..5 {
+        c.piece(if i < 2 { 92 } else if i > 2 { 93 } else { 96 }, 1.0)
         let q = mesh.v((i.to_f32() - 2.0) * 0.25, 2.59 + (if i % 2 == 0 { 0.0 } else { 0.01 }), -0.25)
         if i % 2 == 1 {
             deathhead(mut c, off(q, 0.0, 0.05, 0.01), 1.15, 1.0)
@@ -538,9 +552,12 @@ fn knell(mut c: sculpt.Clay, r: rig.Rig) {
         c.soft(0.002, 0.0)
         c.limb(off(q, 0.0, 0.125, 0.0), off(q, 0.0, 0.215, 0.0), 0.024, 0.002)
     }
+    c.piece(0, 1.0)
     bell(mut c, at(r, 23), at(r, 24))
     // A cowl, a skull in it with its eyes bound, and the jaw hanging.
     c.on(2)
+    // The cowl tears away and leaves the skull bare.
+    c.piece(94, 1.0)
     c.of(sculpt.HIDE, 0.10, 0.055, 0.06)
     c.soft(0.04, 0.007)
     let h = off(at(r, 3), 0.0, -0.02, -0.02)

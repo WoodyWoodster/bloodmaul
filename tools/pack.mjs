@@ -10,6 +10,8 @@ if (fs.existsSync('web/flesh.js')) {
 const G = 'cast/', out = [], add = (m, f, t) => { const p = G + f + '.pack'; if (!fs.existsSync(p)) { if (had.has(m)) out.push([m, null]); else console.log('missing', f); return; } const d = `cast/_${m}.bin`; if (!process.env.KEEP || !fs.existsSync(d)) x('node', ['tools/slim.mjs', p, d, String(t)]); out.push([m, d]); };
 // demons: one up close, one for a crowd
 [[0, 18000, 3200], [1, 16000, 2600], [2, 9000, 2100], [3, 34000, 7000], [4, 9000, 1500], [5, 8000, 1800], [6, 5000, 1200], [7, 7000, 1500], [9, 44000, 13000], [10, 50000, 10000], [11, 52000, 8000]].forEach(([k, a, b]) => { add(k, 'demon' + k, a); add(12 + k, 'demon' + k, b); });
+// and one for when the whole map is in view
+[600, 560, 520, 1100, 420, 480, 360, 420, 2600, 2400, 2000, 1800].forEach((t, k) => { if (k !== 4 && k !== 2) add(24 + k, 'demon' + k, t); });
 add(8, 'demon8', 70000); add(20, 'demon8', 14000);
 for (let l = 1; l < 4; l++) { add(35 + l, 'plinth' + l, 4200); add(86 + l, 'plinth' + l, 1300); }
 for (let k = 0; k < 24; k++) { add(39 + k, 'trunk' + k, 4800); add(90 + k, 'trunk' + k, 1400); if (k % 4) { add(63 + k, 'head' + k, 4800); add(114 + k, 'head' + k, 1400); } }

@@ -17,6 +17,8 @@ pub fn piece_of(kind: u32, layer: u32, bone: u32) -> u32 {
             10 | 72 => if bone == 2 { 7 } else { 0 },
             _ => 0,
         },
+        // The other three are sculpted with their loose pieces already numbered.
+        SEXTON | MATRON | KNELL => if layer > 90 && layer <= 90 + LOOSE { layer - 90 } else { 0 },
         _ => 0,
     }
 }
@@ -27,6 +29,7 @@ pub fn has_piece(kind: u32, g: u32) -> bool {
         THRALL => g == 2 || g == 4,
         BRUTE => g == 3,
         COLOSSUS => g >= 1 && g <= LOOSE,
+        SEXTON | MATRON | KNELL => g >= 1 && g <= 6,
         _ => false,
     }
 }
@@ -37,6 +40,9 @@ pub fn piece_at(kind: u32, g: u32) -> mesh.V3 {
     match kind {
         THRALL => if g == 4 { mesh.add(r[3], mesh.v(0.0, 0.0, -0.02)) } else { mesh.add(r[4], mesh.v(0.02, 0.01, 0.0)) },
         BRUTE => r[4],
+        SEXTON => [mesh.v(0.31, 1.46, -0.24), mesh.v(-0.30, 1.49, -0.20), mesh.v(0.0, 1.43, 0.35), mesh.v(0.04, 1.49, -0.41), mesh.v(0.37, 0.50, 0.20), mesh.v(0.03, 1.66, -0.17)][(g - 1).to_u64() % 6],
+        MATRON => [mesh.v(0.0, 0.96, -0.98), mesh.v(0.16, 0.71, -0.02), mesh.v(0.0, 1.02, -0.64), mesh.v(0.15, 1.59, 0.23), mesh.v(-0.16, 0.71, -0.01), mesh.v(-0.13, 1.61, 0.23)][(g - 1).to_u64() % 6],
+        KNELL => [mesh.v(0.56, 2.36, -0.25), mesh.v(-0.35, 2.65, -0.25), mesh.v(0.35, 2.65, -0.24), mesh.v(0.0, 1.66, 0.13), mesh.v(-0.56, 2.36, -0.25), mesh.v(0.0, 2.65, -0.25)][(g - 1).to_u64() % 6],
         _ => match g {
             1 | 4 => mesh.add(r[4], mesh.v(0.03, 0.03, 0.0)),
             2 | 5 => mesh.add(r[8], mesh.v(-0.03, 0.03, 0.0)),
@@ -52,7 +58,7 @@ pub fn Creep.worn(c: Creep) -> f32 { std.f32.clamp(1.0 - c.hp / std.f32.max(c.fu
 
 /// Whatever comes loose as a creature goes from `was` to `now` worn.
 fn Board.strip(b: Board, c: Creep, was: f32, now: f32) needs { Show } {
-    if c.kind != THRALL && c.kind != BRUTE && c.kind != COLOSSUS { return }
+    if !has_piece(c.kind, 2) && !has_piece(c.kind, 3) { return }
     for g: u32 in 1..(LOOSE + 1) {
         let at: f32 = g.to_f32() / 8.0
         if was > at || now <= at || !has_piece(c.kind, g) { continue }
